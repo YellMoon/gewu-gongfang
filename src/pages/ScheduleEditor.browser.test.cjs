@@ -161,6 +161,14 @@ async function expectValue(locator, value) {
 
     const readSaved = () => page.evaluate(() => window.dbService.getAllSchedules());
     await load();
+    const jump = page.locator('.schedule-toolbar__jump-date');
+    assert((await jump.boundingBox()).width <= 36);
+    await jump.getByRole('textbox', { name: '选择日期' }).focus();
+    await page.keyboard.press('Enter');
+    await page.locator('.ant-picker-dropdown:visible [title="2026-11-30"]').click();
+    await page.locator('[data-date="2026-11-30"]').first().waitFor();
+    assert.equal(await page.locator('[data-date]').first().getAttribute('data-date'), '2026-11-30');
+    await page.getByRole('button', { name: /^本\s*周$/ }).click();
     const teacherSwitch = page.locator('.calendar-title__teacher');
     await teacherSwitch.click();
     await page.locator('.ant-select-item-option-content').getByText('林老师', { exact: true }).click();

@@ -76,3 +76,25 @@
   font-size: inherit;
   font-weight: inherit;
 }
+
+.schedule-toolbar .schedule-toolbar__jump-date {
+  width: 34px;
+  padding-inline: 0;
+  cursor: pointer;
+}
+.schedule-toolbar__jump-date .ant-picker-input {
+  justify-content: center;
+}
+.schedule-toolbar__jump-date .ant-picker-input > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.schedule-toolbar__jump-date .ant-picker-suffix {
+  margin: 0;
+  color: #42556c;
+  font-size: 16px;
+  pointer-events: none;
+}

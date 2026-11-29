@@ -1983,7 +1983,10 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
                 <Button onClick={goToday}>本周</Button>
                 <Button onClick={goNextWeek}>下一周</Button>
                 <DatePicker
-                  placeholder="选择日期"
+                  className="schedule-toolbar__jump-date"
+                  aria-label="选择日期"
+                  placeholder=""
+                  inputReadOnly
                   value={highlightedDate || undefined}
                   onChange={(date) => {
                     if (!date) return;
@@ -1992,7 +1995,7 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
                   }}
                   format="YYYY-MM-DD"
                   allowClear={false}
-                  title="选择后跳转到该日期所在周，并高亮该日"
+                  title={highlightedDate ? "选择日期（" + highlightedDate.format("YYYY-MM-DD") + "）" : "选择日期"}
                 />
                 <Divider type="vertical" />
                 <Button
