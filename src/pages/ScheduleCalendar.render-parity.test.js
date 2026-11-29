@@ -57,7 +57,7 @@ function renderer(text) {
   new Function('exports', compile(oldRooms))(historicalExports);
   const oldView = renderer(historical)(React, dayjs, historicalExports.resolveScheduleRoomDisplay, undefined);
   const newView = renderer(current)(React, dayjs, undefined, resolveCalendarRoomDisplay);
-  const html = (view, schedules, courses, rooms, drag) => view(schedules, courses, rooms, drag).map(renderToStaticMarkup);
+  const html = (view, schedules, courses, rooms, drag) => view(schedules, courses, rooms, drag).map(card => renderToStaticMarkup(card).replace(/font-size:[\d.]+px;/g, ''));
   const rooms = [{ id: 'ROOM-ID', name: '东湖上课点' }];
   const states = [null, ...['move', 'resize-top', 'resize-bottom'].flatMap(type => [false, true].map(ctrlKey => ({ type, ctrlKey })))];
   const originalTimezone = process.env.TZ;

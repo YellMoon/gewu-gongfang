@@ -1,0 +1,78 @@
+.app-shell__content--course-calendar > div:first-child,
+.app-shell__content--course-calendar .course-calendar-page,
+.course-calendar-page .workbench-layout {
+  height: 100%;
+  min-height: 0;
+}
+
+.course-calendar-page {
+  background: white url('./calendar-mountains.png') center bottom / 100% auto no-repeat;
+  border-radius: 8px;
+}
+
+.course-calendar-page .workbench-layout__body {
+  grid-template-columns: clamp(185px, 18vw, 272px) minmax(0, 1fr);
+}
+
+.course-calendar-page .workbench-layout__sidebar,
+.course-calendar-page .schedule-workspace__board {
+  background: rgba(255, 255, 255, .32);
+  box-shadow: none;
+}
+
+.calendar-course-list {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  padding: 14px;
+}
+
+.calendar-course-list h4 { font-size: 18px; }
+.course-calendar-page .schedule-workspace__board { padding: 12px; }
+.course-calendar-page .schedule-workspace__board > [data-anchor] { min-width: 0; }
+.calendar-weeks { min-width: 620px; }
+.calendar-week-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+
+.course-calendar-page .schedule-workspace__toolbar { box-shadow: none; }
+.course-calendar-page .schedule-workspace__toolbar .ant-card-body { overflow-x: auto; }
+.schedule-toolbar { white-space: nowrap; }
+.schedule-toolbar .ant-picker { width: 123px; }
+.schedule-toolbar .ant-divider-vertical { margin-inline: 3px; }
+
+.calendar-title { display: inline-flex; align-items: baseline; font-size: 24px; font-weight: 700; }
+.calendar-title .calendar-title__teacher {
+  position: relative;
+  color: inherit;
+  font: inherit;
+  height: auto;
+}
+.calendar-title__teacher::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -2px;
+  height: 3px;
+  pointer-events: none;
+  background: #1689dc;
+  border-radius: 65% 30% 80% 25%;
+  transform: rotate(-1deg);
+}
+.calendar-title .calendar-title__teacher .ant-select-selector {
+  font: inherit;
+  padding-inline: 0;
+}
+.calendar-title__teacher .ant-select-selection-item,
+.calendar-title__teacher .ant-select-selection-placeholder { padding-inline-end: 0 !important; }
+.calendar-title__teacher:has(input:focus-visible) { outline: 2px solid #1689dc; outline-offset: 3px; }
+
+@media (max-width: 1280px) {
+  .schedule-toolbar .ant-picker { width: 117px; }
+  .schedule-toolbar .ant-btn { padding-inline: 9px; }
+  .course-calendar-page .workbench-layout__body { grid-template-columns: 185px minmax(0, 1fr); }
+}
+
+.calendar-title .calendar-title__teacher .ant-select-selection-item,
+.calendar-title .calendar-title__teacher .ant-select-selection-placeholder {
+  font-size: inherit;
+  font-weight: inherit;
+}

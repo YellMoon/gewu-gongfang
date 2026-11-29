@@ -21,7 +21,7 @@ const types = {};
 new Function('exports', compile(fs.readFileSync(path.join(root, 'src/types/index.ts'), 'utf8')))(types);
 function sidebarFrom(text) {
   const ast = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const wanted = new Map(['SIDEBAR_WIDTH', 'stripCourseSystemPrefix', 'getCourseDisplayName', 'Sidebar'].map(name => [name, null]));
+  const wanted = new Map([...(text.includes('const SIDEBAR_WIDTH') ? ['SIDEBAR_WIDTH'] : []), 'stripCourseSystemPrefix', 'getCourseDisplayName', 'Sidebar'].map(name => [name, null]));
   function visit(node) {
     if ((ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node)) && wanted.has(node.name?.getText(ast))) {
       wanted.set(node.name.getText(ast), (ts.isVariableDeclaration(node) ? 'const ' : '') + node.getText(ast) + ';');
@@ -37,21 +37,20 @@ function view(Component, props) {
   const dom = new JSDOM(renderToStaticMarkup(React.createElement(Component, props)));
   const document = dom.window.document;
   const result = {
-    width: document.body.firstElementChild.style.width,
-    headings: [...document.querySelectorAll('h4')].map(el => el.textContent),
-    cards: [...document.querySelectorAll('[draggable]')].map(el => ({
-      lines: [...el.children].map(line => line.textContent),
+    headings: [...document.querySelectorAll('h4')].map(el => el.textContent).filter(text => text !== '选择老师'),
+    cards: [...document.querySelectorAll('[draggable]')].map((el, index) => ({
+      lines: [...el.children].map((line, i) => Component === OldSidebar && i === 0 ? (index + 1) + '. ' + line.textContent : line.textContent),
       draggable: el.getAttribute('draggable'), style: el.getAttribute('style'),
     })),
     empty: ['暂无未结课程', '请先选择老师'].filter(text => document.body.textContent.includes(text)),
-    selectors: document.querySelectorAll('.ant-select').length,
   };
   dom.window.close();
   return result;
 }
+const OldSidebar = sidebarFrom(historical);
 (async () => {
   const { buildAuthorityBackedBrowserCache } = await import('../services/authorityProjectionCacheAdapter.mjs');
-  const OldSidebar = sidebarFrom(historical), Sidebar = sidebarFrom(current);
+  const Sidebar = sidebarFrom(current);
   const teachers = [{ id: 'teacher-a', name: '林老师' }, { id: 'teacher-b', name: '周老师' }];
   const courses = [
     { id: 'INTERNAL-A', teacher_id: 'teacher-a', active: true, name: '2026 秋学期 初二物理', display_name: '初二物理', year: 2026, semester: '秋学期', room_name: '东湖上课点', type: types.CourseType.ONE_ON_ONE },
@@ -69,8 +68,7 @@ function view(Component, props) {
       'cloud-derived sidebar must preserve the original same-data display and filtering');
   }
   const selected = view(Sidebar, { teachers, courses: cache.courses, selectedTeacherId: 'teacher-a' });
-  assert.equal(selected.width, '220px');
-  assert.deepEqual(selected.headings, ['选择老师', '未结课程 (3)']);
+  assert.deepEqual(selected.headings, ['未结课程 (3)']);
   assert.deepEqual(selected.cards.map(card => card.lines), [
     ['1. 初二物理', '2026 年 秋学期', '东湖上课点 一对一'],
     ['2. 双人讨论课', '2025 年 春学期', '西湖上课点 一对二'],

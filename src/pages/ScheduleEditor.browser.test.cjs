@@ -68,18 +68,20 @@ async function expectValue(locator, value) {
       body: '<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><title>课程表</title><div id="root"></div></html>',
     }));
 
+    await page.route('**/calendar-mountains.png', route => route.fulfill({ path: path.join(root, 'src/pages/calendar-mountains.png') }));
+
     async function load(activeCourse = course) {
       await page.goto('http://localhost:9876/');
       for (const script of [
         'react/umd/react.production.min.js', 'react-dom/umd/react-dom.production.min.js',
         'dayjs/dayjs.min.js', 'dayjs/plugin/weekOfYear.js', 'dayjs/plugin/isoWeek.js', 'antd/dist/antd.min.js',
       ]) await page.addScriptTag({ path: path.join(root, 'node_modules', script) });
-      for (const style of ['src/index.css', 'src/pages/ScheduleEditor.css']) {
+      for (const style of ['src/index.css', 'src/pages/ScheduleCalendar.css', 'src/pages/ScheduleEditor.css']) {
         await page.addStyleTag({ path: path.join(root, style) });
       }
       await page.evaluate(({ modules, dependencies, entry, course }) => {
         const external = {
-          react: window.React, antd: window.antd, dayjs: window.dayjs,
+          react: window.React, 'react-dom': window.ReactDOM, antd: window.antd, dayjs: window.dayjs,
           'dayjs/plugin/weekOfYear': window.dayjs_plugin_weekOfYear,
           'dayjs/plugin/isoWeek': window.dayjs_plugin_isoWeek,
           uuid: { v4: () => crypto.randomUUID() },
@@ -107,7 +109,7 @@ async function expectValue(locator, value) {
             return saved();
           },
           getAllCourses: () => [course],
-          getAllTeachers: () => [{ id: 'teacher', name: '刘老师' }],
+          getAllTeachers: () => [{ id: 'teacher', name: '刘老师' }, { id: 'other', name: '林老师' }],
           getAllRooms: () => [{ id: 'room', name: '和睦' }],
           getAllStudents: () => [{ id: 'a', name: '张同学' }, { id: 'b', name: '李同学' }],
         };
@@ -159,6 +161,14 @@ async function expectValue(locator, value) {
 
     const readSaved = () => page.evaluate(() => window.dbService.getAllSchedules());
     await load();
+    const teacherSwitch = page.locator('.calendar-title__teacher');
+    await teacherSwitch.click();
+    await page.locator('.ant-select-item-option-content').getByText('林老师', { exact: true }).click();
+    await page.getByText('暂无未结课程', { exact: true }).waitFor();
+    await teacherSwitch.getByTitle('林老师', { exact: true }).waitFor();
+    await teacherSwitch.click();
+    await page.locator('.ant-select-item-option-content').getByText('刘老师', { exact: true }).click();
+    await page.locator('.calendar-course-list [draggable=true]').waitFor();
     await page.getByRole('button', { name: /^排\s*课$/ }).click();
     const create = page.getByRole('dialog', { name: '新建排课' });
     await select(create, '老师', '刘老师');

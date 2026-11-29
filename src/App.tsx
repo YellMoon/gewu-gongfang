@@ -56,6 +56,7 @@ let dbService: any = null;
 const App: React.FC = () => {
   const [currentPage, setCurrentPage] = useState<PageKey>(DEFAULT_PAGE);
   const [questionBankSubject, setQuestionBankSubject] = useState('物理');
+  const [calendarTitleHost, setCalendarTitleHost] = useState<HTMLSpanElement | null>(null);
   const [pageContext, setPageContext] = useState<NavigationContext>(undefined);
   const [dbLoaded, setDbLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -155,7 +156,7 @@ const App: React.FC = () => {
 
     switch (currentPage) {
       case 'today': return <TodayWorkbench onNavigate={navigateTo} />;
-      case 'course-calendar': return <LazyPage><ScheduleCalendar context={pageContext as any} /></LazyPage>;
+      case 'course-calendar': return <LazyPage><ScheduleCalendar titleHost={calendarTitleHost} context={pageContext as any} /></LazyPage>;
       case 'schedule-list': return <ScheduleList />;
       case 'course-info': return <CourseList />;
       case 'student': return <StudentList />;
@@ -188,7 +189,7 @@ const App: React.FC = () => {
   };
 
   return (
-    <AppShell currentPage={currentPage} onNavigate={navigateTo} onRefresh={refreshCurrentPage} questionBankSubject={questionBankSubject} onQuestionBankSubjectChange={setQuestionBankSubject}>
+    <AppShell calendarTitleRef={setCalendarTitleHost} currentPage={currentPage} onNavigate={navigateTo} onRefresh={refreshCurrentPage} questionBankSubject={questionBankSubject} onQuestionBankSubjectChange={setQuestionBankSubject}>
       <div key={`${currentPage}-${refreshKey}`}>
         {renderPage()}
       </div>

@@ -23,7 +23,7 @@ interface ScheduleEvent {
   course_year?: string; course_semester?: string;
 }
 
-const CW = 140; const SH = SLOT_HEIGHT; const GAP = 8; const MIN_H = 8; const MAX_H = 23;
+const SH = SLOT_HEIGHT; const MIN_H = 8; const MAX_H = 23;
 
 const slot = timeToSlot;
 const fmt = (h: number, m: number) => `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
@@ -177,7 +177,12 @@ export default function useBatchSelection(
     if (!c || phase === 'idle') return;
     const onScroll = () => setScrollTick(t => t + 1);
     c.addEventListener('scroll', onScroll, { passive: true });
-    return () => c.removeEventListener('scroll', onScroll);
+    const observer = new ResizeObserver(onScroll);
+    observer.observe(c);
+    return () => {
+      observer.disconnect();
+      c.removeEventListener('scroll', onScroll);
+    };
   }, [containerRef, phase]);
 
   useEffect(() => {
@@ -224,7 +229,7 @@ export default function useBatchSelection(
   const setRooms = useCallback((r: any[]) => { roomsRef.current = r; }, []);
 
   // 鑾峰彇鐩爣day鍒楀湪container涓殑瀹為檯浣嶇疆锛堣法鍛ㄦ崲琛屾纭級
-  function getTargetDayPosition(targetDayIdx: number, container: HTMLElement): { left: number; bodyTop: number; minStartSlot: number } | null {
+  function getTargetDayPosition(targetDayIdx: number, container: HTMLElement): { left: number; width: number; bodyTop: number; minStartSlot: number } | null {
     if (!twoWeeksRef.current[targetDayIdx]) return null;
     const targetDate = twoWeeksRef.current[targetDayIdx];
     const dateStr = targetDate.format('YYYY-MM-DD');
@@ -233,10 +238,10 @@ export default function useBatchSelection(
     const anchor = container.querySelector('[data-anchor="true"]') as HTMLElement;
     if (!anchor) return null;
     const ar = anchor.getBoundingClientRect();
-    const dr = dayEl.getBoundingClientRect();
     const body = dayEl.querySelector('[data-day-body="true"]') as HTMLElement;
-    const bodyTop = body ? body.getBoundingClientRect().top - ar.top : 0;
-    return { left: dr.left - ar.left, bodyTop, minStartSlot: getBodyMinStartSlot(body) };
+    if (!body) return null;
+    const rect = body.getBoundingClientRect();
+    return { left: rect.left - ar.left, width: rect.width, bodyTop: rect.top - ar.top, minStartSlot: getBodyMinStartSlot(body) };
   }
 
   // 璁＄畻涓ゅ懆鏃ユ湡
@@ -302,12 +307,7 @@ export default function useBatchSelection(
         h: rb.h,
       });
     } else {
-      setGhost({
-        l: rb.l + dragOff.d * (CW + GAP),
-        t: rb.t + dragOff.s * SH,
-        w: rb.w,
-        h: rb.h,
-      });
+      setGhost(null);
     }
   }, [rb, phase, dragOff, sel, containerRef, scrollTick]);
 
@@ -336,30 +336,20 @@ export default function useBatchSelection(
       const { hour: neh, minute: nem } = slotToTime(newEndSlot);
 
       // 璁＄畻鐩爣day鐨勫疄闄匘OM浣嶇疆锛堟敮鎸佽法鍛ㄦ崲琛岋級
-      let absLeft = (od - sel.ds) * (CW + GAP) + 4; // fallback
-      let absTop = (origStartSlot - sel.ss) * SH;
-      if (container) {
-        const targetDayIdx = od + dd;
-        const tPos = getTargetDayPosition(targetDayIdx, container);
-        // 鑾峰彇鐭╁舰妗嗚捣濮嬪垪鐨勭洰鏍囦綅缃紙浣滀负鍙傝€冮敋鐐癸級
-        const anchorDayIdx = sel.ds + dd;
-        const anchorPos = getTargetDayPosition(anchorDayIdx, container);
-        if (tPos && anchorPos) {
-          // 棰勮妗嗙浉瀵逛簬ghost瀹瑰櫒鐨勪綅缃?          //   left: 璇剧▼鎵€鍦ㄧ洰鏍囧垪left - ghost瀹瑰櫒left + 4px鍐呰竟璺?          absLeft = tPos.left - anchorPos.left + 4;
-          //   top: 璇剧▼鎵€鍦ㄨbodyTop + 璇剧▼鏃堕棿鍋忕Щ - 鐭╁舰妗嗚捣濮媌odyTop - 鐭╁舰妗嗘椂闂村亸绉?          //        = (origStartSlot - sel.ss) * SH + (tPos.bodyTop - anchorPos.bodyTop)
-          const ghostTop = anchorPos.bodyTop + slotToDisplayTop(sel.ss + ds, anchorPos.minStartSlot);
-          const courseTop = tPos.bodyTop + slotToDisplayTop(origStartSlot + ds, tPos.minStartSlot);
-          absTop = courseTop - ghostTop;
-        }
-      }
+      if (!container) return null;
+      const target = getTargetDayPosition(od + dd, container);
+      const anchor = getTargetDayPosition(sel.ds + dd, container);
+      if (!target || !anchor) return null;
+      const ghostTop = anchor.bodyTop + slotToDisplayTop(sel.ss + ds, anchor.minStartSlot);
+      const courseTop = target.bodyTop + slotToDisplayTop(newStartSlot, target.minStartSlot);
       console.log('[BatchDrag] 璇剧▼:', s.course_name||cid, '鍘熸椂闂?',fmt(sh,sm)+'-'+fmt(eh,em),
         'origSlot=',origStartSlot, 'ds=',ds, 'newSlot=',newStartSlot, '鏂版椂闂?',fmt(nsh,nsm)+'-'+fmt(neh,nem));
       return {
         id: cid,
-        rd: od - sel.ds,
-        rt: absTop,
+        width: target.width - 8,
+        rt: courseTop - ghostTop,
         rh: Math.max(20, (origEndSlot - origStartSlot) * SH),
-        left: absLeft,
+        left: target.left - anchor.left + 4,
         name: s.course_name || coursesRef.current.find(c => c.id === s.course_id)?.name || '课程',
         room: resolveScheduleRoomDisplay(s, coursesRef.current.find(c => c.id === s.course_id) || {}, roomsRef.current),
         sh: nsh, sm: nsm, eh: neh, em: nem,
@@ -775,14 +765,14 @@ export default function useBatchSelection(
           </Dropdown>
         )}
         {phase === 'dragging' && ghost && (
-          <div style={{ position: 'absolute', left: ghost.l, top: ghost.t, width: ghost.w, height: ghost.h, border: '2px dashed #faad14', background: 'rgba(250,173,20,0.12)', borderRadius: 4, zIndex: 102, pointerEvents: 'none' }}>
+          <div style={{ position: 'absolute', left: ghost.l, top: ghost.t, width: ghost.w, height: ghost.h, outline: '2px dashed #faad14', background: 'rgba(250,173,20,0.12)', borderRadius: 4, zIndex: 102, pointerEvents: 'none' }}>
             <div style={{ position: 'absolute', top: oob ? -28 : -24, left: 4, background: oob ? '#ff4d4f' : '#faad14', color: '#fff', padding: '1px 8px', borderRadius: 10, fontSize: 11, whiteSpace: 'nowrap', fontWeight: oob ? 'bold' : 'normal' }}>
               {oob ? '超出范围' : `${isCopy ? '复制中' : '移动中'} · 松开确认`}
             </div>
             {previews.map((p: any) => (
-              <div key={p.id} style={{ position: 'absolute', left: p.left ?? (p.rd * (CW + GAP) + 4), top: p.rt, width: CW - 8, height: p.rh, background: isCopy ? 'rgba(82,196,26,0.25)' : 'rgba(24,144,255,0.25)', border: isCopy ? '2px dashed #52c41a' : '2px dashed #1890ff', borderRadius: 6, padding: 2, fontSize: 12, overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', boxShadow: isCopy ? '0 4px 20px rgba(82,196,26,0.3)' : '0 4px 20px rgba(24,144,255,0.3)' }}>
-                <div style={{ fontWeight: 'bold', lineHeight: 1.2, color: isCopy ? '#52c41a' : '#1890ff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: CW - 16, textAlign: 'center' }}>{isCopy ? '复制 ' : ''}{p.name}</div>
-                <div style={{ fontSize: 10, color: '#666', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: CW - 16, textAlign: 'center', marginTop: 2 }}>
+              <div key={p.id} style={{ position: 'absolute', boxSizing: 'border-box', left: p.left, top: p.rt, width: p.width, height: p.rh, background: isCopy ? 'rgba(82,196,26,0.25)' : 'rgba(24,144,255,0.25)', border: isCopy ? '2px dashed #52c41a' : '2px dashed #1890ff', borderRadius: 6, padding: 2, fontSize: 12, overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', boxShadow: isCopy ? '0 4px 20px rgba(82,196,26,0.3)' : '0 4px 20px rgba(24,144,255,0.3)' }}>
+                <div style={{ fontWeight: 'bold', lineHeight: 1.2, color: isCopy ? '#52c41a' : '#1890ff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%', textAlign: 'center' }}>{isCopy ? '复制 ' : ''}{p.name}</div>
+                <div style={{ fontSize: 10, color: '#666', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%', textAlign: 'center', marginTop: 2 }}>
                   {p.room && <span>{p.room} </span>}
                   <span style={{ color: '#ff4d4f', fontWeight: 'bold', background: 'rgba(255,77,79,0.15)', padding: '0 2px', borderRadius: 2 }}>{fmt(p.sh, p.sm)}</span>
                   <span style={{ color: '#666' }}>-</span>

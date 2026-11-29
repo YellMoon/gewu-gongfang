@@ -22,6 +22,7 @@ interface AppShellProps {
   onNavigate: (page: NavigationInput) => void;
   onRefresh: () => void;
   children: React.ReactNode;
+  calendarTitleRef?: React.Ref<HTMLSpanElement>;
   questionBankSubject?: string;
   onQuestionBankSubjectChange?: (subject: string) => void;
 }
@@ -33,7 +34,7 @@ const selectedKeyForPage = (page: PageKey): PageKey => {
   return page;
 };
 
-const AppShell: React.FC<AppShellProps> = ({ currentPage, onNavigate, onRefresh, children, questionBankSubject, onQuestionBankSubjectChange }) => {
+const AppShell: React.FC<AppShellProps> = ({ currentPage, onNavigate, onRefresh, children, calendarTitleRef, questionBankSubject, onQuestionBankSubjectChange }) => {
   const account = useContext(DesktopAccountContext);
   const [navOpen, setNavOpen] = useState(false);
   const [navPinned, setNavPinned] = useState(false);
@@ -180,7 +181,7 @@ const AppShell: React.FC<AppShellProps> = ({ currentPage, onNavigate, onRefresh,
                 items: HIGH_SCHOOL_SUBJECTS.map(subject => ({ key: subject, label: subject + '题库' })),
                 onClick: ({ key }) => onQuestionBankSubjectChange(key),
               }}><button className="qb-subject-title-button" type="button" aria-label="选择科目题库">{questionBankSubject}{currentPage === 'question-bank-edit' ? '编辑与打标' : '题库'}<DownOutlined /></button></Dropdown>
-              : currentNavItem.label}
+              : currentPage === 'course-calendar' && calendarTitleRef ? <span ref={calendarTitleRef} /> : currentNavItem.label}
             titleActions={currentPage === 'question-bank-tools' ? <>
               <Button icon={<FileSearchOutlined />} onClick={() => onNavigate('question-bank-preview')}>题库</Button>
               <Button type="primary" icon={<FileWordOutlined />} onClick={() => onNavigate('question-bank-paper')}>去组卷</Button>

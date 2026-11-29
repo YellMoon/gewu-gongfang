@@ -29,6 +29,7 @@ const schedule = declarations('src/pages/ScheduleCalendar.tsx'), course = declar
     await page.route('http://regression.test/', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<html lang="zh-CN"><head><meta charset="UTF-8"><title>Schedule interaction regression</title></head><body><div id="root"></div></body></html>' }));
     await page.goto('http://regression.test/');
     for (const file of ['react/umd/react.production.min.js','react-dom/umd/react-dom.production.min.js','dayjs/dayjs.min.js','dayjs/plugin/isoWeek.js','antd/dist/antd.min.js']) await page.addScriptTag({ path: path.join(root, 'node_modules', file) });
+    await page.addStyleTag({ path: path.join(root, 'src/pages/ScheduleCalendar.css') });
     await page.evaluate(({ calendar, handlers, startField }) => {
       const React = window.React, dayjs = window.dayjs; dayjs.extend(window.dayjs_plugin_isoWeek);
       const env = { React, dayjs, ...React, Dropdown: window.antd.Dropdown, holidays2026: [],

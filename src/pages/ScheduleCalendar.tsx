@@ -2,6 +2,8 @@ import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import {
   Modal, Form, InputNumber, Select, DatePicker, TimePicker, Divider, Card, Button, message, Space, Dropdown
 } from 'antd';
+import { createPortal } from 'react-dom';
+import './ScheduleCalendar.css';
 import type { MenuProps } from 'antd';
 import dayjs, { Dayjs } from 'dayjs';
 import { CourseType, ScheduleStatus, Course, Teacher, Student, BillingUnit, TeacherFeeMode, StudentCoursePricing, StudentAttendanceStatus } from '../types';
@@ -31,7 +33,6 @@ const MAX_END_HOUR = 23;
 const SLOT_DURATION = 5;
 const SLOT_HEIGHT = 2.5;
 const COLUMN_WIDTH = 140;
-const SIDEBAR_WIDTH = 220;
 const DEFAULT_DURATION_HOURS = 2;
 const WEEK_GRID_BODY_HEIGHT = ((MAX_END_HOUR - MIN_START_HOUR) * 60 / SLOT_DURATION) * SLOT_HEIGHT;
 const WEEK_GRID_TITLE_HEIGHT = 30;
@@ -534,11 +535,11 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
 
   return (
     <div style={{
-      width: COLUMN_WIDTH,
-      border: '2px solid #d9d9d9',
+      minWidth: 0,
+      border: '1px solid #d9d9d9',
       borderRadius: 8,
       overflow: 'hidden',
-      background: isToday ? '#e6f7ff' : (isHoliday ? '#fff1f0' : 'white'),
+      background: 'transparent',
       borderColor: isHighlighted ? '#faad14' : (isToday ? '#1890ff' : '#d9d9d9'),
       boxShadow: isHighlighted ? '0 0 0 3px rgba(250, 173, 20, 0.22)' : undefined,
       transition: 'border-color 0.18s ease, box-shadow 0.18s ease'
@@ -565,7 +566,7 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
         ref={dayBodyRef}
         data-day-body="true"
         data-min-start-slot={minStartSlot}
-        style={{ position: 'relative', height: bodyHeight, background: 'white' }}
+        style={{ position: 'relative', height: bodyHeight }}
         onDrop={handleDrop}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -712,7 +713,7 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
                     alignItems: 'center'
                   }}>
                     <div style={{
-                      fontSize: 12,
+                      fontSize: 14,
                       fontWeight: 'bold',
                       color: textColor,
                       overflow: 'hidden',
@@ -727,7 +728,7 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
                     </div>
 
                     <div style={{
-                      fontSize: 10,
+                      fontSize: 12,
                       color: textColor,
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
@@ -790,7 +791,7 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
       {dragState && dragState.type === 'move' && dragState.ghostVisible && (() => {
         const durationSlots = dragState.endSlot - dragState.startSlot;
         const ghostHeight = Math.max(24, durationSlots * SLOT_HEIGHT);
-        const ghostWidth = COLUMN_WIDTH - 8;
+        const ghostWidth = (dayBodyRef.current?.clientWidth ?? COLUMN_WIDTH) - 8;
         
         // 鈶?铏氬奖鏃堕棿鍩轰簬涓婅竟娌?ghostY=currentY-ghostHeight/2)璁＄畻锛岃€岄潪榧犳爣涓績
         let ghostStartSlot = 0;
@@ -969,7 +970,7 @@ const OneWeekRow: React.FC<{
       <div style={{ fontSize: 14, fontWeight: 'bold', marginBottom: 8, color: '#666' }}>
         {weekLabel}: {startMonday.format('M月D日')} ~ {startMonday.add(6, 'day').format('M月D日')}
       </div>
-      <div style={{ display: 'flex', gap: 8 }}>
+      <div className="calendar-week-days">
         {weekDays.map((day, idx) => (
           <DailyView
             key={idx}
@@ -1033,7 +1034,7 @@ const TwoWeeksView: React.FC<TwoWeeksViewProps> = ({
   });
 
   return (
-    <div style={{ minHeight: '100%', paddingRight: 8 }}>
+    <div className="calendar-weeks">
       <OneWeekRow
         startMonday={currentMonday}
         weekLabel="本周"
@@ -1086,14 +1087,12 @@ interface SidebarProps {
   teachers: Teacher[];
   selectedTeacherId: string | undefined;
   courses: Course[];
-  onTeacherChange: (teacherId: string | undefined) => void;
 }
 
 const Sidebar: React.FC<SidebarProps> = ({
   teachers,
   selectedTeacherId,
-  courses,
-  onTeacherChange
+  courses
 }) => {
   const filteredCourses = (courses || []).filter(c =>
     c.active === true && (!selectedTeacherId || c.teacher_id === selectedTeacherId)
@@ -1109,34 +1108,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   }
 
   return (
-    <div style={{
-      width: SIDEBAR_WIDTH,
-      borderRight: '1px solid #d9d9d9',
-      padding: 16,
-      background: '#fafafa',
-      display: 'flex',
-      flexDirection: 'column',
-      flexShrink: 0,
-      overflow: 'hidden'
-    }}>
-      {teachers.length > 0 && (
-        <div style={{ flexShrink: 0 }}>
-          <h4 style={{ margin: '0 0 8px 0' }}>选择老师</h4>
-          <Select
-            style={{ width: '100%', marginBottom: 8 }}
-            placeholder="选择老师"
-            allowClear
-            showSearch
-            value={selectedTeacherId}
-            onChange={onTeacherChange}
-            options={teachers.map(t => ({ label: t.name, value: t.id }))}
-            filterOption={(input, option) =>
-              (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
-            }
-          />
-          <Divider style={{ margin: '8px 0' }} />
-        </div>
-      )}
+    <div className="calendar-course-list">
       {selectedTeacherId && (
         <div style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden', minHeight: 0 }}>
           <h4 style={{ margin: '0 0 8px 0', flexShrink: 0 }}>
@@ -1169,15 +1141,15 @@ const Sidebar: React.FC<SidebarProps> = ({
               e.currentTarget.style.boxShadow = 'none';
             }}
           >
-            <div style={{ fontWeight: 'bold', fontSize: 13, color: '#1890ff' }}>
+            <div style={{ fontWeight: 'bold', fontSize: 14, color: '#1677bb' }}>
               {index + 1}. {getCourseDisplayName(course)}
             </div>
-            <div style={{ fontSize: 11, color: '#666', marginTop: 1 }}>
+            <div style={{ fontSize: 12, color: '#555', marginTop: 1 }}>
               {course.year || course.name?.match(/^(\d{4})/)?.[1] || '-'} 年{' '}
               {course.semester || course.name?.match(/^\d{4}\s+(\S+学期)/)?.[1] || '-'}
             </div>
             {course.type !== undefined && (
-              <div style={{ fontSize: 11, color: '#666', marginTop: 1 }}>
+              <div style={{ fontSize: 12, color: '#555', marginTop: 1 }}>
                 {course.room_name && `${course.room_name} `}{course.type === CourseType.ONE_ON_ONE ? '一对一' : course.type === CourseType.ONE_ON_TWO ? '一对二' : '班课'}
               </div>
             )}
@@ -1202,9 +1174,10 @@ const Sidebar: React.FC<SidebarProps> = ({
 
 interface ScheduleCalendarProps {
   context?: CourseCalendarContext;
+  titleHost?: HTMLSpanElement | null;
 }
 
-const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context }) => {
+const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost }) => {
   const [schedules, setSchedules] = useState<ScheduleEvent[]>([]);
   const containerRef = React.useRef<HTMLDivElement>(null);
   const schedulesHydratedRef = useRef(false);
@@ -1976,21 +1949,36 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context }) => {
 
   const upcomingHolidays = getUpcomingHolidays();
 
+  const teacherTitle = (
+    <span className="calendar-title">
+      <Select
+        aria-label="切换课程表老师"
+        className="calendar-title__teacher"
+        variant="borderless" suffixIcon={null} showSearch allowClear
+        placeholder="选择老师" value={selectedTeacherId}
+        popupMatchSelectWidth={false} optionFilterProp="label"
+        options={teachers.map(t => ({ value: t.id, label: t.name }))}
+        onChange={setSelectedTeacherId}
+      />
+      {selectedTeacherId ? '的课程表' : '课程表'}
+    </span>
+  );
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div className="course-calendar-page">
+      {titleHost ? createPortal(teacherTitle, titleHost) : <h1>{teacherTitle}</h1>}
       <WorkbenchLayout
         sidebar={
           <Sidebar
             teachers={teachers}
             selectedTeacherId={selectedTeacherId}
             courses={courses}
-            onTeacherChange={setSelectedTeacherId}
           />
         }
         canvas={
           <div className="schedule-workspace">
             <Card size="small" className="schedule-workspace__toolbar">
-              <Space wrap>
+              <Space className="schedule-toolbar" size={6}>
                 <Button onClick={goPrevWeek}>上一周</Button>
                 <Button onClick={goToday}>本周</Button>
                 <Button onClick={goNextWeek}>下一周</Button>
@@ -2004,7 +1992,6 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context }) => {
                   }}
                   format="YYYY-MM-DD"
                   allowClear={false}
-                  style={{ width: 140 }}
                   title="选择后跳转到该日期所在周，并高亮该日"
                 />
                 <Divider type="vertical" />
@@ -2016,8 +2003,9 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context }) => {
                 <Button
                   onClick={redo}
                   disabled={history.future.length === 0}
-                  title="重做 (Ctrl+Y)"
-                >重做</Button>
+                  title="恢复 (Ctrl+Y)"
+                >恢复</Button>
+                <Button type="primary" onClick={handleAddSchedule}>排课</Button>
                 <Divider type="vertical" />
                 <DatePicker
                   placeholder="开始日期"
@@ -2025,7 +2013,6 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context }) => {
                   onChange={(date) => setRefreshDateRange(prev => updateRefreshDateRangeBoundary(prev, 'start', date) as [Dayjs, Dayjs])}
                   format="YYYY-MM-DD"
                   allowClear={false}
-                  style={{ width: 130 }}
                 />
                 <DatePicker
                   placeholder="截止日期"
@@ -2033,7 +2020,6 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context }) => {
                   onChange={(date) => setRefreshDateRange(prev => updateRefreshDateRangeBoundary(prev, 'end', date) as [Dayjs, Dayjs])}
                   format="YYYY-MM-DD"
                   allowClear={false}
-                  style={{ width: 130 }}
                 />
                 <Button
                   onClick={handleRefreshCourseInfo}
@@ -2041,8 +2027,6 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context }) => {
                 >
                   刷新课程信息
                 </Button>
-                <Divider type="vertical" />
-                <Button type="primary" onClick={handleAddSchedule}>排课</Button>
               </Space>
             </Card>
             <div className="schedule-workspace__board" ref={containerRef}>

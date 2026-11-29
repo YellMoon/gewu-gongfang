@@ -50,7 +50,7 @@ createRoot(document.getElementById('root')).render(<Fixture />);
     mode: 'development', devtool: false, entry,
     output: { path: out, filename: 'bundle.js' },
     resolve: { extensions: ['.tsx', '.ts', '.js', '.mjs'], modules: [path.join(root, 'node_modules'), 'node_modules'] },
-    module: { rules: [{ test: /\.tsx?$/, exclude: /node_modules/, use: { loader: require.resolve('babel-loader'), options: { presets: [require.resolve('@babel/preset-typescript'), require.resolve('@babel/preset-react')] } } }] },
+    module: { rules: [{ test: /\.css$/, use: ['style-loader', 'css-loader'] }, { test: /\.tsx?$/, exclude: /node_modules/, use: { loader: require.resolve('babel-loader'), options: { presets: [require.resolve('@babel/preset-typescript'), require.resolve('@babel/preset-react')] } } }] },
     optimization: { minimize: false },
   }, (error, stats) => error || stats.hasErrors() ? reject(error || Error(stats.toString({ all: false, errors: true }))) : resolve()));
   const server = http.createServer((req, res) => {
@@ -59,7 +59,7 @@ createRoot(document.getElementById('root')).render(<Fixture />);
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
-  const page = await browser.newPage({ viewport: { width: 1100, height: 1050 } });
+  const page = await browser.newPage({ viewport: { width: 1100, height: 740 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   try {
@@ -74,6 +74,24 @@ createRoot(document.getElementById('root')).render(<Fixture />);
       await page.mouse.up();
       await page.getByText(/已选 2 节/).waitFor();
     }
+    // Drag both lessons into the second week after scrolling. The fixture uses
+    // 100px day columns so the legacy fixed 140px preview would fail here.
+    await select();
+    await page.mouse.move(x + 30, y + 80);
+    await page.mouse.down();
+    await page.evaluate(() => window.scrollTo(0, 150));
+    const nextWeek = await page.locator('[data-day-body]').nth(9).boundingBox();
+    await page.mouse.move(nextWeek.x + 30, nextWeek.y + 80, { steps: 14 });
+    const preview = page.getByText('移动中 · 松开确认').locator('..').locator(':scope > div').nth(1);
+    await preview.waitFor();
+    const box = await preview.boundingBox();
+    assert(Math.abs(box.x - nextWeek.x - 4) < 1 && Math.abs(box.width - nextWeek.width + 8) < 1);
+    await page.mouse.up();
+    await page.waitForFunction(() => window.__schedules.some(s => s.start_time === '2026-11-25T02:00:00.000Z'));
+    assert.equal(await page.evaluate(() => window.__schedules[1].start_time), '2026-11-26T03:00:00.000Z');
+    await page.setViewportSize({ width: 1100, height: 1050 });
+    await page.reload();
+    await page.waitForFunction(() => window.__schedules?.length === 2);
     await select();
     await page.mouse.click(x + 30, y + 80, { button: 'right' });
     await page.getByRole('menuitem', { name: '复制课程（Ctrl+C）' }).click();
