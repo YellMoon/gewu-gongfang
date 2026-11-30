@@ -31,6 +31,7 @@
 .calendar-course-list h4 { font-size: 18px; }
 .course-calendar-page .schedule-workspace__board { padding: 12px; }
 .course-calendar-page .schedule-workspace__board > [data-anchor] { min-width: 0; }
+.calendar-weeks > section + section { margin-top: 16px; }
 .calendar-weeks { min-width: 620px; }
 .calendar-week-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
 

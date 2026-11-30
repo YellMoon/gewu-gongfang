@@ -1,0 +1,34 @@
+.app-shell__content--schedule-list {
+  background: #fff url('./calendar-mountains.png') center bottom -9vw / 100% auto no-repeat;
+  container-type: inline-size;
+}
+.app-shell__content--schedule-list .data-page-layout__toolbar,
+.app-shell__content--schedule-list .data-page-layout__table {
+  border-radius: 10px;
+  border-color: #dbe5ef;
+  box-shadow: none;
+}
+.schedule-list-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(84px, 120px)) minmax(120px, 165px) minmax(235px, 275px) auto auto;
+  align-items: center;
+  justify-content: start;
+  gap: 10px;
+}
+.schedule-list-filters > * { min-width: 0; }
+.app-shell__content--schedule-list .ant-table-thead > tr > th {
+  text-align: center;
+  background: #edf3fa;
+}
+.app-shell__content--schedule-list .ant-table-tbody > tr > td {
+  text-align: center;
+  border-color: #e3eaf1;
+}
+.app-shell__content--schedule-list .ant-tag { margin-inline-end: 0; }
+@container (max-width: 990px) {
+  .schedule-list-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container (max-width: 650px) {
+  .schedule-list-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .schedule-list-filters .ant-picker { grid-column: 1 / -1; }
+}

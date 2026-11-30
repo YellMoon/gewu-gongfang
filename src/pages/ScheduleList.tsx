@@ -1,7 +1,8 @@
 ﻿import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-  Button, DatePicker, Tag, Space, message
+  Button, DatePicker, Tag, message
 } from 'antd';
+import './ScheduleList.css';
 import Table from '../components/NumberedTable';
 import { newestFirst } from '../utils/listOrder';
 import { SearchOutlined, DownloadOutlined } from '@ant-design/icons';
@@ -307,40 +308,40 @@ const ScheduleList: React.FC = () => {
     };
   };
 
+  const visibleSchedules = useMemo(() => newestFirst(filteredSchedules, row => row.start_time), [filteredSchedules]);
+
   const columns: ColumnsType<any> = [
-    { title: '日期', key: 'date', width: 100, render: (_, record) => dayjs(record.start_time).format('YYYY-MM-DD') },
-    { title: '时间', key: 'time', width: 120, render: (_, record) => {
+    { title: '日期', key: 'date', width: 98, render: (_, record) => dayjs(record.start_time).format('YYYY-MM-DD') },
+    { title: '时间', key: 'time', width: 116, render: (_, record) => {
       const s = dayjs(record.start_time);
       const e = dayjs(record.end_time);
       return `${s.format('HH:mm')} - ${e.format('HH:mm')}`;
     } },
-    { title: '年份', key: 'course_year', width: 80, render: (_, record) => getCourseMeta(record).year },
-    { title: '学期', key: 'course_semester', width: 90, render: (_, record) => getCourseMeta(record).semester },
-    { title: '课程', dataIndex: 'course_id', key: 'course_id', width: 160, render: (id: string) => getCourseName(id) },
-    { title: '老师', key: 'teacher', width: 90, render: (_, record) => {
+    { title: '年份', key: 'course_year', width: 62, render: (_, record) => getCourseMeta(record).year },
+    { title: '学期', key: 'course_semester', width: 72, render: (_, record) => getCourseMeta(record).semester },
+    { title: '课程', dataIndex: 'course_id', key: 'course_id', width: 150, render: (id: string) => getCourseName(id) },
+    { title: '老师', key: 'teacher', width: 70, render: (_, record) => {
       const course = courses.find(c => c.id === record.course_id);
       return getTeacherName(course?.teacher_id || '');
     } },
-    { title: '学生', key: 'students', width: 160, render: (_, record) => {
+    { title: '学生', key: 'students', width: 132, render: (_, record) => {
       const course = courses.find(c => c.id === record.course_id);
       const studentIds: string[] = record.student_ids || course?.student_pricings?.map((p: any) => p.student_id) || [];
       return studentIds.map((id: string) => getStudentName(id)).join(', ');
     } },
-    { title: '状态', dataIndex: 'status', key: 'status', width: 80, render: (_: any, record) => <Tag color={getScheduleStatusColor(record)}>{getScheduleStatusText(record)}</Tag> },
-    { title: '教室', dataIndex: 'room', key: 'room', width: 120 },
-    { title: '备注', dataIndex: 'notes', key: 'notes', width: 160, ellipsis: true },
+    { title: '状态', dataIndex: 'status', key: 'status', width: 78, render: (_: any, record) => <Tag color={getScheduleStatusColor(record)}>{getScheduleStatusText(record)}</Tag> },
+    { title: '教室', dataIndex: 'room', key: 'room', width: 76 },
+    { title: '备注', dataIndex: 'notes', key: 'notes', width: 102, ellipsis: true },
   ];
 
   return (
     <DataPageLayout
       toolbar={(
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-          <Space wrap size={12} align="center">
+        <div className="schedule-list-filters">
             <AutoCloseSelect
               placeholder="老师"
               allowClear
               showSearch
-              style={{ width: 130 }}
               value={filterTeacher}
               onChange={(val: string | undefined) => setFilterTeacher(val)}
               options={draftFilterOptions.teachers}
@@ -352,7 +353,6 @@ const ScheduleList: React.FC = () => {
               placeholder="学生"
               allowClear
               showSearch
-              style={{ width: 130 }}
               value={filterStudent}
               onChange={(val: string | undefined) => setFilterStudent(val)}
               options={draftFilterOptions.students}
@@ -364,7 +364,6 @@ const ScheduleList: React.FC = () => {
               placeholder="年份"
               allowClear
               showSearch
-              style={{ width: 110 }}
               value={filterYear}
               onChange={(val: number | undefined) => setFilterYear(val)}
               options={draftFilterOptions.years}
@@ -376,7 +375,6 @@ const ScheduleList: React.FC = () => {
               placeholder="学期"
               allowClear
               showSearch
-              style={{ width: 110 }}
               value={filterSemester}
               onChange={(val: string | undefined) => setFilterSemester(val)}
               options={draftFilterOptions.semesters}
@@ -388,7 +386,6 @@ const ScheduleList: React.FC = () => {
               placeholder="课程名"
               allowClear
               showSearch
-              style={{ width: 160 }}
               value={filterCourseName}
               onChange={(val: string | undefined) => setFilterCourseName(val)}
               options={draftFilterOptions.courses}
@@ -397,7 +394,6 @@ const ScheduleList: React.FC = () => {
               }
             />
             <RangePicker
-              style={{ width: 240 }}
               placeholder={['开始日期', '结束日期']}
               value={filterDateRange as any}
               onChange={(val) => setFilterDateRange(val as [dayjs.Dayjs, dayjs.Dayjs])}
@@ -408,19 +404,15 @@ const ScheduleList: React.FC = () => {
             <Button icon={<DownloadOutlined />} onClick={handleExport}>
               导出
             </Button>
-          </Space>
-          <Space>
-            <span style={{ color: '#666' }}>共 {filteredSchedules.length} 条记录</span>
-          </Space>
         </div>
       )}
       table={(
         <Table
           columns={columns}
-          dataSource={filteredSchedules}
+          dataSource={visibleSchedules}
           rowKey="id"
-          pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t: number) => `共 ${t} 条` }}
-          scroll={{ x: 1280 }}
+          pagination={{ defaultPageSize: 20, showSizeChanger: true, showTotal: (t: number) => `共 ${t} 条` }}
+          scroll={{ x: 1100 }}
           size="small"
         />
       )}

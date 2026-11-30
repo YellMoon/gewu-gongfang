@@ -901,7 +901,6 @@ interface TwoWeeksViewProps {
 
 const OneWeekRow: React.FC<{
   startMonday: Dayjs;
-  weekLabel: string;
   schedules: ScheduleEvent[];
   courses: Course[];
   rooms: any[];
@@ -922,7 +921,6 @@ const OneWeekRow: React.FC<{
   courseColorMap?: Record<string, string>;
 }> = ({
   startMonday,
-  weekLabel,
   schedules,
   courses,
   rooms,
@@ -966,10 +964,7 @@ const OneWeekRow: React.FC<{
   });
 
   return (
-    <div style={{ marginBottom: 16 }}>
-      <div style={{ fontSize: 14, fontWeight: 'bold', marginBottom: 8, color: '#666' }}>
-        {weekLabel}: {startMonday.format('M月D日')} ~ {startMonday.add(6, 'day').format('M月D日')}
-      </div>
+    <section aria-label={startMonday.format('YYYY年M月D日') + '起的一周'}>
       <div className="calendar-week-days">
         {weekDays.map((day, idx) => (
           <DailyView
@@ -999,7 +994,7 @@ const OneWeekRow: React.FC<{
           />
         ))}
       </div>
-    </div>
+    </section>
   );
 };
 
@@ -1037,7 +1032,6 @@ const TwoWeeksView: React.FC<TwoWeeksViewProps> = ({
     <div className="calendar-weeks">
       <OneWeekRow
         startMonday={currentMonday}
-        weekLabel="本周"
         schedules={filteredSchedules}
         courses={courses}
         rooms={rooms}
@@ -1059,7 +1053,6 @@ const TwoWeeksView: React.FC<TwoWeeksViewProps> = ({
       />
       <OneWeekRow
         startMonday={currentMonday.add(1, 'week')}
-        weekLabel="下周"
         schedules={filteredSchedules}
         courses={courses}
         rooms={rooms}
