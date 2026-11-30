@@ -1,21 +1,21 @@
-:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school) {
+:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school, .app-shell__content--address) {
   background: white url('../pages/calendar-mountains.png') center bottom -9vw / 100% auto no-repeat;
 }
-:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school) .data-page-layout { gap: 0; }
-:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school) .data-page-layout__toolbar,
-:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school) .data-page-layout__table {
+:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school, .app-shell__content--address) .data-page-layout { gap: 0; }
+:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school, .app-shell__content--address) .data-page-layout__toolbar,
+:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school, .app-shell__content--address) .data-page-layout__table {
   border-color: #dbe5ef;
   box-shadow: none;
 }
-:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school) .data-page-layout__toolbar { border-radius: 10px 10px 0 0; }
-:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school) .data-page-layout__table {
+:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school, .app-shell__content--address) .data-page-layout__toolbar { border-radius: 10px 10px 0 0; }
+:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school, .app-shell__content--address) .data-page-layout__table {
   border-top: 0;
   border-radius: 0 0 10px 10px;
 }
-:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school) .ant-table-thead > tr > th { background: #edf3fa; }
-:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school) .ant-tag { margin-inline-end: 0; }
+:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school, .app-shell__content--address) .ant-table-thead > tr > th { background: #edf3fa; }
+:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school, .app-shell__content--address) .ant-tag { margin-inline-end: 0; }
 
-:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school) .data-page-layout__toolbar .ant-card-body {
+:is(.app-shell__content--course-info, .app-shell__content--student, .app-shell__content--teacher, .app-shell__content--school, .app-shell__content--address) .data-page-layout__toolbar .ant-card-body {
   min-height: 86px;
   justify-content: center;
   padding: 12px 16px;

@@ -5,10 +5,11 @@ import {
   Space, message, Popconfirm, Statistic
 } from 'antd';
 import Table from '../components/NumberedTable';
-import { PlusOutlined, EditOutlined, DeleteOutlined, EnvironmentOutlined } from '@ant-design/icons';
+import { EnvironmentOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { Room } from '../types';
 import DataPageLayout from '../layout/DataPageLayout';
+import ListToolbar from '../layout/ListToolbar';
 
 const RoomManager: React.FC = () => {
   const [rooms, setRooms] = useState<Room[]>([]);
@@ -202,9 +203,9 @@ const RoomManager: React.FC = () => {
       width: 150,
       render: (_, record) => (
         <Space size="small">
-          <Button type="link" icon={<EditOutlined />} onClick={() => handleEdit(record)}>编辑</Button>
+          <Button type="link" onClick={() => handleEdit(record)}>编辑</Button>
           <Popconfirm title="确定删除吗？" onConfirm={() => handleDelete(record.id)}>
-            <Button type="link" danger icon={<DeleteOutlined />}>删除</Button>
+            <Button type="link" danger>删除</Button>
           </Popconfirm>
         </Space>
       ),
@@ -222,8 +223,8 @@ const RoomManager: React.FC = () => {
   return (
     <DataPageLayout
       toolbar={(
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
-          <Space size={18} wrap>
+        <ListToolbar addLabel="添加地址" onAdd={handleAdd}>
+          <div className="list-toolbar__statistics">
             <Statistic title="地址总数" value={rooms.length} />
             <Statistic
               title="关联课程数"
@@ -233,9 +234,8 @@ const RoomManager: React.FC = () => {
               title="未关联课程数"
               value={courses.filter((c: any) => !c.room_name && !c.room_id).length}
             />
-          </Space>
-          <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>添加地址</Button>
-        </div>
+          </div>
+        </ListToolbar>
       )}
       table={(
         <Table
