@@ -1,0 +1,24 @@
+.app-shell__content--course-info {
+  background: white url('./calendar-mountains.png') center bottom -9vw / 100% auto no-repeat;
+}
+.app-shell__content--course-info .data-page-layout { gap: 0; }
+.app-shell__content--course-info .data-page-layout__toolbar,
+.app-shell__content--course-info .data-page-layout__table {
+  border-color: #dbe5ef;
+  box-shadow: none;
+}
+.app-shell__content--course-info .data-page-layout__toolbar { border-radius: 10px 10px 0 0; }
+.app-shell__content--course-info .data-page-layout__table {
+  border-top: 0;
+  border-radius: 0 0 10px 10px;
+}
+.course-list-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.course-list-filters .ant-select { width: 120px; }
+.app-shell__content--course-info .ant-table-thead > tr > th { background: #edf3fa; }
+.app-shell__content--course-info .ant-tag { margin-inline-end: 0; }
+.course-list-actions .ant-btn { padding-inline: 2px; }

@@ -3,9 +3,10 @@ import {
   Button, Form, Input, InputNumber, Modal, Select as AntSelect,
   Space, message, Popconfirm, Tag, Row, Col, Divider
 } from 'antd';
+import './CourseList.css';
 import Table from '../components/NumberedTable';
 import { newestFirst } from '../utils/listOrder';
-import { PlusOutlined, EditOutlined, DeleteOutlined, PlusCircleOutlined, MinusCircleOutlined } from '@ant-design/icons';
+import { PlusOutlined, PlusCircleOutlined, MinusCircleOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { Course, CourseType, CourseSourceType, Institution, BillingUnit, TeacherFeeMode, ServiceType, Teacher, StudentCoursePricing, Student } from '../types';
 import AutoCloseSelect from '../components/AutoCloseSelect';
@@ -49,6 +50,11 @@ const serviceTypeMap: Record<ServiceType, string> = {
   [ServiceType.IN_CENTER]: '中心内',
   [ServiceType.AT_HOME]: '上门',
 };
+
+function displayCourseFee(price: number | string | null | undefined, record: Course) {
+  if (price == null || String(price).trim() === '') return '—';
+  return String(price) + (billingUnitMap[record.billing_unit] ?? '元');
+}
 
 const CourseList: React.FC = () => {
   const [courses, setCourses] = useState<Course[]>([]);
@@ -401,52 +407,46 @@ const CourseList: React.FC = () => {
   };
 
   const columns: ColumnsType<Course> = [
-    { title: '年份', dataIndex: 'year', key: 'year', width: 80 },
-    { title: '学期', dataIndex: 'semester', key: 'semester', width: 80 },
-    { title: '课程名称', dataIndex: 'name', key: 'name', width: 180 },
+    { title: '年份', dataIndex: 'year', key: 'year', width: 58 },
+    { title: '学期', dataIndex: 'semester', key: 'semester', width: 64 },
+    { title: '课程名称', dataIndex: 'name', key: 'name', width: 132 },
     { 
       title: '课程类型', 
       dataIndex: 'type', 
       key: 'type',
-      width: 90,
+      width: 80,
       render: (type: CourseType) => <Tag color="blue">{courseTypeMap[type]}</Tag>
     },
     { 
       title: '课程来源', 
       dataIndex: 'source_type', 
       key: 'source_type',
-      width: 100,
-      render: (sourceType: CourseSourceType) => (
+      width: 84,
+      render: (sourceType: CourseSourceType) => courseSourceTypeMap[sourceType] ? (
         <Tag color={sourceType === CourseSourceType.SELF ? 'green' : 'orange'}>
           {courseSourceTypeMap[sourceType]}
         </Tag>
-      )
+      ) : '—'
     },
     { 
       title: '学费', 
       dataIndex: 'price_tuition', 
       key: 'price_tuition',
-      width: 100,
-      render: (price: number, record: Course) => {
-        const unit = billingUnitMap[record.billing_unit];
-        return `¥${price}${unit}`;
-      }
+      width: 84,
+      render: displayCourseFee
     },
     { 
       title: '课时费', 
       dataIndex: 'price_teacher', 
       key: 'price_teacher',
-      width: 100,
-      render: (price: number, record: Course) => {
-        const unit = billingUnitMap[record.billing_unit];
-        return `¥${price}${unit}`;
-      }
+      width: 84,
+      render: displayCourseFee
     },
     { 
       title: '状态',
       dataIndex: 'active',
       key: 'active',
-      width: 100,
+      width: 76,
       render: (active: boolean, record: Course) => (
         <Button
           size="small"
@@ -462,21 +462,21 @@ const CourseList: React.FC = () => {
       title: '默认时长', 
       dataIndex: 'default_duration_minutes', 
       key: 'default_duration_minutes',
-      width: 90,
+      width: 82,
       render: (v: number) => v ? (v === 40 || v === 80 ? `${v}分钟` : `${(v / 60).toFixed(1)}小时`) : '-'
     },
-    { title: '上课地址', dataIndex: 'room_name', key: 'room_name', width: 100 },
-    { title: '老师', dataIndex: 'teacher_name', key: 'teacher_name', width: 100 },
-    { title: '学生', key: 'students', width: 180, ellipsis: true, render: (_, record) => getCourseStudentNames(record) },
+    { title: '上课地址', dataIndex: 'room_name', key: 'room_name', width: 80 },
+    { title: '老师', dataIndex: 'teacher_name', key: 'teacher_name', width: 64 },
+    { title: '学生', key: 'students', width: 78, ellipsis: true, render: (_, record) => getCourseStudentNames(record) },
     {
       title: '操作',
       key: 'action',
-      width: 150,
+      width: 92,
       render: (_, record) => (
-        <Space size="small">
-          <Button type="link" icon={<EditOutlined />} onClick={() => handleEdit(record)}>编辑</Button>
+        <Space size={4} className="course-list-actions">
+          <Button type="link" onClick={() => handleEdit(record)}>编辑</Button>
           <Popconfirm title="确定删除吗？" onConfirm={() => handleDelete(record.id)}>
-            <Button type="link" danger icon={<DeleteOutlined />}>删除</Button>
+            <Button type="link" danger>删除</Button>
           </Popconfirm>
         </Space>
       ),
@@ -494,55 +494,50 @@ const CourseList: React.FC = () => {
     <>
     <DataPageLayout
       toolbar={
-        <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
-          <Space wrap size={12}>
-            <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>添加课程</Button>
-            <Select
-              placeholder="筛选课程类型"
-              allowClear
-              style={{ width: 140 }}
-              value={filterType}
-              onChange={setFilterType}
-            >
-              <Option value={CourseType.ONE_ON_ONE}>一对一</Option>
-              <Option value={CourseType.ONE_ON_TWO}>一对二</Option>
-              <Option value={CourseType.GROUP}>小组课</Option>
-              <Option value={CourseType.LARGE_CLASS}>大班课</Option>
-            </Select>
-            <Select
-              placeholder="筛选课程来源"
-              allowClear
-              style={{ width: 140 }}
-              value={filterSource}
-              onChange={setFilterSource}
-            >
-              <Option value={CourseSourceType.SELF}>自有课程</Option>
-              <Option value={CourseSourceType.INSTITUTION}>机构排课</Option>
-              <Option value={CourseSourceType.MIXED}>混合班</Option>
-            </Select>
-            <Select
-              placeholder="筛选状态"
-              allowClear
-              style={{ width: 140 }}
-              value={filterActive}
-              onChange={setFilterActive}
-            >
-              <Option value={true}>未结课</Option>
-              <Option value={false}>已结课</Option>
-            </Select>
-            <Select
-              placeholder="筛选老师"
-              allowClear
-              showSearch
-              style={{ width: 180 }}
-              value={filterTeacher}
-              onChange={setFilterTeacher}
-            >
-              {teachers.map(t => (
-                <Option key={t.id} value={t.id}>{t.name}</Option>
-              ))}
-            </Select>
-          </Space>
+        <div className="course-list-filters">
+          <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>添加课程</Button>
+          <Select
+            placeholder="课程类型"
+            allowClear
+            value={filterType}
+            onChange={setFilterType}
+          >
+            <Option value={CourseType.ONE_ON_ONE}>一对一</Option>
+            <Option value={CourseType.ONE_ON_TWO}>一对二</Option>
+            <Option value={CourseType.GROUP}>小组课</Option>
+            <Option value={CourseType.LARGE_CLASS}>大班课</Option>
+          </Select>
+          <Select
+            placeholder="课程来源"
+            allowClear
+            value={filterSource}
+            onChange={setFilterSource}
+          >
+            <Option value={CourseSourceType.SELF}>自有课程</Option>
+            <Option value={CourseSourceType.INSTITUTION}>机构排课</Option>
+            <Option value={CourseSourceType.MIXED}>混合班</Option>
+          </Select>
+          <Select
+            placeholder="状态"
+            allowClear
+            value={filterActive}
+            onChange={setFilterActive}
+          >
+            <Option value={true}>未结课</Option>
+            <Option value={false}>已结课</Option>
+          </Select>
+          <Select
+            placeholder="老师"
+            allowClear
+            showSearch
+            optionFilterProp="children"
+            value={filterTeacher}
+            onChange={setFilterTeacher}
+          >
+            {teachers.map(t => (
+              <Option key={t.id} value={t.id}>{t.name}</Option>
+            ))}
+          </Select>
         </div>
       }
       table={
@@ -551,7 +546,8 @@ const CourseList: React.FC = () => {
           dataSource={filteredCourses} 
           rowKey="id"
           pagination={{ pageSize: 20 }}
-          scroll={{ x: 1580 }}
+          size="small"
+          scroll={{ x: 1090 }}
         />
       }
     />
