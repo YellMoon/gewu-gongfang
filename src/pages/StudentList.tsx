@@ -5,13 +5,13 @@ import {
   Space, message, Popconfirm, Tag, Row, Col, Divider, Statistic
 } from 'antd';
 import Table from '../components/NumberedTable';
-import { PlusOutlined } from '@ant-design/icons';
 import './StudentList.css';
 import type { ColumnsType } from 'antd/es/table';
 import { Student, StudentSource, Institution, Payment, Consumption, PaymentType } from '../types';
 import { calculateGrade } from '../utils/helpers';
 import AutoCloseSelect from '../components/AutoCloseSelect';
 import DataPageLayout from '../layout/DataPageLayout';
+import ListToolbar from '../layout/ListToolbar';
 import { studentContactFormValues } from '../services/studentContactDraftProjection.mjs';
 import { newestFirst } from '../utils/listOrder';
 
@@ -434,25 +434,26 @@ const StudentList: React.FC = () => {
   return (
     <DataPageLayout
       toolbar={
-        <div className="student-list-summary">
-          <Statistic title="学生总数" value={students.length} />
-          <Statistic
-            title="总剩余课时"
-            value={studentsWithBalance.reduce((sum, s) => sum + s.balance_hours, 0)}
-            suffix="课时"
-          />
-          <Statistic
-            title="总账户余额"
-            value={studentsWithBalance.reduce((sum, s) => sum + s.balance_money, 0)}
-            prefix="¥"
-            precision={2}
-          />
-          <Statistic
-            title="课时不足5的学生数"
-            value={studentsWithBalance.filter(s => s.balance_hours > 0 && s.balance_hours < 5).length}
-          />
-          <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>添加学生</Button>
-        </div>
+        <ListToolbar addLabel="添加学生" onAdd={handleAdd}>
+          <div className="student-list-summary">
+            <Statistic title="学生总数" value={students.length} />
+            <Statistic
+              title="总剩余课时"
+              value={studentsWithBalance.reduce((sum, s) => sum + s.balance_hours, 0)}
+              suffix="课时"
+            />
+            <Statistic
+              title="总账户余额"
+              value={studentsWithBalance.reduce((sum, s) => sum + s.balance_money, 0)}
+              prefix="¥"
+              precision={2}
+            />
+            <Statistic
+              title="课时不足5的学生数"
+              value={studentsWithBalance.filter(s => s.balance_hours > 0 && s.balance_hours < 5).length}
+            />
+          </div>
+        </ListToolbar>
       }
       table={
         <Table 

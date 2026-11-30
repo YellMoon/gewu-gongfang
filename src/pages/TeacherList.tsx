@@ -6,11 +6,11 @@ import {
   Space, message, Popconfirm, Row, Col, Statistic
 } from 'antd';
 import Table from '../components/NumberedTable';
-import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { Teacher } from '../types';
 import AutoCloseSelect from '../components/AutoCloseSelect';
 import DataPageLayout from '../layout/DataPageLayout';
+import ListToolbar from '../layout/ListToolbar';
 
 const Select = AutoCloseSelect as typeof AntSelect;
 const { Option } = Select;
@@ -195,9 +195,9 @@ const TeacherList: React.FC = () => {
       width: 150,
       render: (_, record) => (
         <Space size="small">
-          <Button type="link" icon={<EditOutlined />} onClick={() => handleEdit(record)}>编辑</Button>
+          <Button type="link" onClick={() => handleEdit(record)}>编辑</Button>
           <Popconfirm title="确定删除吗？" onConfirm={() => handleDelete(record.id)}>
-            <Button type="link" danger icon={<DeleteOutlined />}>删除</Button>
+            <Button type="link" danger>删除</Button>
           </Popconfirm>
         </Space>
       ),
@@ -216,27 +216,17 @@ const TeacherList: React.FC = () => {
   return (
     <DataPageLayout
       toolbar={
-        <>
-        <Row gutter={16}>
-          <Col span={6}>
-            <Statistic title="老师总数" value={teachers.length} prefix="👨‍🏫" />
-          </Col>
-        </Row>
-        <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between' }}>
-          <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>添加老师</Button>
-        </div>
-        </>
+        <ListToolbar addLabel="添加老师" onAdd={handleAdd}>
+          <Statistic title="老师总数" value={teachers.length} />
+        </ListToolbar>
       }
       table={
-        <>
-        
         <Table 
           columns={columns} 
           dataSource={teachers} 
           rowKey="id"
           pagination={{ pageSize: 20 }}
         />
-        </>
       }
       modalOpen={modalVisible}
       modalTitle={editingTeacher ? '编辑老师' : '添加老师'}

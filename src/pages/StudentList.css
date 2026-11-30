@@ -1,48 +1,21 @@
-.app-shell__content--student {
-  background: white url('./calendar-mountains.png') center bottom -9vw / 100% auto no-repeat;
-}
-.app-shell__content--student .data-page-layout { gap: 0; }
-.app-shell__content--student .data-page-layout__toolbar,
-.app-shell__content--student .data-page-layout__table {
-  border-color: #dbe5ef;
-  box-shadow: none;
-}
-.app-shell__content--student .data-page-layout__toolbar { border-radius: 10px 10px 0 0; }
-.app-shell__content--student .data-page-layout__table {
-  border-top: 0;
-  border-radius: 0 0 10px 10px;
-}
-.app-shell__content--student .ant-table-thead > tr > th { background: #edf3fa; }
-.app-shell__content--student .ant-tag { margin-inline-end: 0; }
 .student-list-actions .ant-btn { padding-inline: 2px; }
 
 .student-list-actions .ant-divider { margin-inline: 0; }
 
 .student-list-summary {
   display: grid;
-  grid-template-columns: repeat(4, minmax(max-content, 1fr)) auto;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: center;
   gap: 12px;
-  padding-block: 4px;
 }
 .student-list-summary .ant-statistic + .ant-statistic {
   border-inline-start: 1px solid #dbe5ef;
   padding-inline-start: clamp(12px, 2vw, 32px);
 }
-.student-list-summary .ant-statistic-title { color: #526378; }
-.student-list-summary .ant-statistic-content {
-  color: #152e4b;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.25;
-}
-.student-list-summary .ant-btn { justify-self: end; }
-
 @media (max-width: 760px) {
   .student-list-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .student-list-summary .ant-statistic:nth-child(3) {
     padding-inline-start: 0;
     border-inline-start: 0;
   }
-  .student-list-summary .ant-btn { justify-self: start; }
 }

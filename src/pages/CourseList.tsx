@@ -6,7 +6,7 @@ import {
 import './CourseList.css';
 import Table from '../components/NumberedTable';
 import { newestFirst } from '../utils/listOrder';
-import { PlusOutlined, PlusCircleOutlined, MinusCircleOutlined } from '@ant-design/icons';
+import { PlusCircleOutlined, MinusCircleOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { Course, CourseType, CourseSourceType, Institution, BillingUnit, TeacherFeeMode, ServiceType, Teacher, StudentCoursePricing, Student } from '../types';
 import AutoCloseSelect from '../components/AutoCloseSelect';
@@ -14,6 +14,7 @@ import { resolveCourseRoomSelection } from '../services/courseRoomSelection.mjs'
 import { getColorForRoom } from '../utils/courseColors';
 import { filterCourses } from '../utils/courseFilters';
 import DataPageLayout from '../layout/DataPageLayout';
+import ListToolbar from '../layout/ListToolbar';
 import { readSchedulesFromPrimaryStore, replaceSchedulesInPrimaryStore } from '../utils/scheduleStorage.mjs';
 import { getEligibleCourseStudents, sanitizeCourseStudentPricings } from '../utils/coursePricingRules.mjs';
 
@@ -494,51 +495,52 @@ const CourseList: React.FC = () => {
     <>
     <DataPageLayout
       toolbar={
-        <div className="course-list-filters">
-          <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>添加课程</Button>
-          <Select
-            placeholder="课程类型"
-            allowClear
-            value={filterType}
-            onChange={setFilterType}
-          >
-            <Option value={CourseType.ONE_ON_ONE}>一对一</Option>
-            <Option value={CourseType.ONE_ON_TWO}>一对二</Option>
-            <Option value={CourseType.GROUP}>小组课</Option>
-            <Option value={CourseType.LARGE_CLASS}>大班课</Option>
-          </Select>
-          <Select
-            placeholder="课程来源"
-            allowClear
-            value={filterSource}
-            onChange={setFilterSource}
-          >
-            <Option value={CourseSourceType.SELF}>自有课程</Option>
-            <Option value={CourseSourceType.INSTITUTION}>机构排课</Option>
-            <Option value={CourseSourceType.MIXED}>混合班</Option>
-          </Select>
-          <Select
-            placeholder="状态"
-            allowClear
-            value={filterActive}
-            onChange={setFilterActive}
-          >
-            <Option value={true}>未结课</Option>
-            <Option value={false}>已结课</Option>
-          </Select>
-          <Select
-            placeholder="老师"
-            allowClear
-            showSearch
-            optionFilterProp="children"
-            value={filterTeacher}
-            onChange={setFilterTeacher}
-          >
-            {teachers.map(t => (
-              <Option key={t.id} value={t.id}>{t.name}</Option>
-            ))}
-          </Select>
-        </div>
+        <ListToolbar addLabel="添加课程" onAdd={handleAdd}>
+          <div className="course-list-filters">
+            <Select
+              placeholder="课程类型"
+              allowClear
+              value={filterType}
+              onChange={setFilterType}
+            >
+              <Option value={CourseType.ONE_ON_ONE}>一对一</Option>
+              <Option value={CourseType.ONE_ON_TWO}>一对二</Option>
+              <Option value={CourseType.GROUP}>小组课</Option>
+              <Option value={CourseType.LARGE_CLASS}>大班课</Option>
+            </Select>
+            <Select
+              placeholder="课程来源"
+              allowClear
+              value={filterSource}
+              onChange={setFilterSource}
+            >
+              <Option value={CourseSourceType.SELF}>自有课程</Option>
+              <Option value={CourseSourceType.INSTITUTION}>机构排课</Option>
+              <Option value={CourseSourceType.MIXED}>混合班</Option>
+            </Select>
+            <Select
+              placeholder="状态"
+              allowClear
+              value={filterActive}
+              onChange={setFilterActive}
+            >
+              <Option value={true}>未结课</Option>
+              <Option value={false}>已结课</Option>
+            </Select>
+            <Select
+              placeholder="老师"
+              allowClear
+              showSearch
+              optionFilterProp="children"
+              value={filterTeacher}
+              onChange={setFilterTeacher}
+            >
+              {teachers.map(t => (
+                <Option key={t.id} value={t.id}>{t.name}</Option>
+              ))}
+            </Select>
+          </div>
+        </ListToolbar>
       }
       table={
         <Table 
