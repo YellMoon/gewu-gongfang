@@ -5,7 +5,8 @@ import {
   Space, message, Popconfirm, Tag, Row, Col, Divider, Statistic
 } from 'antd';
 import Table from '../components/NumberedTable';
-import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
+import { PlusOutlined } from '@ant-design/icons';
+import './StudentList.css';
 import type { ColumnsType } from 'antd/es/table';
 import { Student, StudentSource, Institution, Payment, Consumption, PaymentType } from '../types';
 import { calculateGrade } from '../utils/helpers';
@@ -408,12 +409,12 @@ const StudentList: React.FC = () => {
     {
       title: '操作',
       key: 'action',
-      width: 150,
+      width: 100,
       render: (_, record) => (
-        <Space size="small">
-          <Button type="link" icon={<EditOutlined />} onClick={() => handleEdit(record)}>编辑</Button>
+        <Space size={4} split={<Divider type="vertical" />} className="student-list-actions">
+          <Button type="link" onClick={() => handleEdit(record)}>编辑</Button>
           <Popconfirm title="确定删除吗？" onConfirm={() => handleDelete(record.id)}>
-            <Button type="link" danger icon={<DeleteOutlined />}>删除</Button>
+            <Button type="link" danger>删除</Button>
           </Popconfirm>
         </Space>
       ),
@@ -433,39 +434,25 @@ const StudentList: React.FC = () => {
   return (
     <DataPageLayout
       toolbar={
-        <>
-        <Row gutter={16}>
-          <Col span={6}>
-            <Statistic title="学生总数" value={students.length} prefix="👨‍🎓" />
-          </Col>
-          <Col span={6}>
-            <Statistic 
-              title="总剩余课时" 
-              value={studentsWithBalance.reduce((sum, s) => sum + s.balance_hours, 0)} 
-              suffix="课时"
-            />
-          </Col>
-          <Col span={6}>
-            <Statistic 
-              title="总账户余额" 
-              value={studentsWithBalance.reduce((sum, s) => sum + s.balance_money, 0)} 
-              prefix="¥"
-              precision={2}
-            />
-          </Col>
-          <Col span={6}>
-            <Statistic 
-              title="课时不足5的学生数" 
-              value={studentsWithBalance.filter(s => s.balance_hours > 0 && s.balance_hours < 5).length} 
-              prefix="⚠️"
-              valueStyle={{ color: '#cf1322' }}
-            />
-          </Col>
-        </Row>
-        <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between' }}>
+        <div className="student-list-summary">
+          <Statistic title="学生总数" value={students.length} />
+          <Statistic
+            title="总剩余课时"
+            value={studentsWithBalance.reduce((sum, s) => sum + s.balance_hours, 0)}
+            suffix="课时"
+          />
+          <Statistic
+            title="总账户余额"
+            value={studentsWithBalance.reduce((sum, s) => sum + s.balance_money, 0)}
+            prefix="¥"
+            precision={2}
+          />
+          <Statistic
+            title="课时不足5的学生数"
+            value={studentsWithBalance.filter(s => s.balance_hours > 0 && s.balance_hours < 5).length}
+          />
           <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>添加学生</Button>
         </div>
-        </>
       }
       table={
         <Table 
@@ -473,7 +460,8 @@ const StudentList: React.FC = () => {
           dataSource={studentsWithBalance} 
           rowKey="id"
           pagination={{ pageSize: 20 }}
-          scroll={{ x: 1200 }}
+          size="small"
+          scroll={{ x: 1000 }}
         />
       }
       modalOpen={modalVisible}
