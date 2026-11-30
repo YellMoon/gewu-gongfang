@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Button, Form, Input, Space, Popconfirm, message, Tag, Statistic, Select as AntSelect } from 'antd'; // UTF-8
 import Select from '../components/AutoCloseSelect';
 import Table from '../components/NumberedTable';
-import { PlusOutlined, DeleteOutlined, EditOutlined } from '@ant-design/icons';
+import ListToolbar from '../layout/ListToolbar';
 import DataPageLayout from '../layout/DataPageLayout';
 
 let dbService: any = null;
@@ -38,7 +38,7 @@ const SchoolManager: React.FC = () => {
 
   const loadData = () => {
     const data = dbService.getAllSchools();
-    setSchools(data.sort((a: School, b: School) => b.count - a.count));
+    setSchools([...data].sort((a: School, b: School) => b.count - a.count));
   };
 
   const handleAdd = () => {
@@ -114,11 +114,11 @@ const SchoolManager: React.FC = () => {
       width: 120,
       render: (_: any, record: School) => (
         <Space>
-          <Button type="link" size="small" icon={<EditOutlined />} onClick={() => handleEdit(record)}>
+          <Button type="link" size="small" onClick={() => handleEdit(record)}>
             编辑
           </Button>
           <Popconfirm title="确定删除该学校或联盟？" onConfirm={() => handleDelete(record.id)}>
-            <Button type="link" danger size="small" icon={<DeleteOutlined />}>
+            <Button type="link" danger size="small">
               删除
             </Button>
           </Popconfirm>
@@ -130,15 +130,12 @@ const SchoolManager: React.FC = () => {
   return (
     <DataPageLayout
       toolbar={(
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
-          <Space size={18} wrap>
+        <ListToolbar addLabel="添加学校或联盟" onAdd={handleAdd}>
+          <div className="list-toolbar__statistics">
             <Statistic title="学校或联盟总数" value={schools.length} />
             <Statistic title="关联学生" value={schools.filter(school => school.kind !== 'alliance').reduce((sum, school) => sum + Number(school.count || 0), 0)} suffix="人" />
-          </Space>
-          <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
-            添加学校或联盟
-          </Button>
-        </div>
+          </div>
+        </ListToolbar>
       )}
       table={(
         <Table
