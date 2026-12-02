@@ -1,5 +1,5 @@
 // Auto-generated - do not edit
-// Updated: 2026-11-30T07:55:08.394Z
-// Build: 20261130-1555
-export const APP_VERSION = "8.42.8";
-export const BUILD_TAG = "20261130-1555";
+// Updated: 2026-12-02T02:18:45.108Z
+// Build: 20261202-1018
+export const APP_VERSION = "8.42.9";
+export const BUILD_TAG = "20261202-1018";

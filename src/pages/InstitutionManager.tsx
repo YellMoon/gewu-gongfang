@@ -4,7 +4,7 @@ import {
   Space, message, Popconfirm, Row, Col, Statistic
 } from 'antd';
 import Table from '../components/NumberedTable';
-import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
+import ListToolbar from '../layout/ListToolbar';
 import type { ColumnsType } from 'antd/es/table';
 import { Institution } from '../types';
 import DataPageLayout from '../layout/DataPageLayout';
@@ -26,7 +26,7 @@ const InstitutionManager: React.FC = () => {
     const data = dbService.getAllInstitutions();
     const studentsData = dbService.getAllStudents();
     const coursesData = dbService.getAllCourses();
-    setInstitutions(data);
+    setInstitutions([...data]);
     setStudents(studentsData);
     setCourses(coursesData);
   };
@@ -82,7 +82,7 @@ const InstitutionManager: React.FC = () => {
       dataIndex: 'revenue_share', 
       key: 'revenue_share',
       width: 100,
-      render: (share?: number) => share ? `${share}%` : '-'
+      render: (share?: number) => share != null ? `${share}%` : '-'
     },
     {
       title: '操作',
@@ -90,9 +90,9 @@ const InstitutionManager: React.FC = () => {
       width: 150,
       render: (_, record) => (
         <Space size="small">
-          <Button type="link" icon={<EditOutlined />} onClick={() => handleEdit(record)}>编辑</Button>
+          <Button type="link" onClick={() => handleEdit(record)}>编辑</Button>
           <Popconfirm title="确定删除吗？" onConfirm={() => handleDelete(record.id)}>
-            <Button type="link" danger icon={<DeleteOutlined />}>删除</Button>
+            <Button type="link" danger>删除</Button>
           </Popconfirm>
         </Space>
       ),
@@ -102,8 +102,8 @@ const InstitutionManager: React.FC = () => {
   return (
     <DataPageLayout
       toolbar={(
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
-          <Space size={18} wrap>
+        <ListToolbar addLabel="添加机构" onAdd={handleAdd}>
+          <div className="list-toolbar__statistics">
             <Statistic 
               title="机构总数" 
               value={institutions.length} 
@@ -116,9 +116,8 @@ const InstitutionManager: React.FC = () => {
               title="机构关联课程数" 
               value={courses.filter((c: any) => c.institution_id).length} 
             />
-          </Space>
-          <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>添加机构</Button>
-        </div>
+          </div>
+        </ListToolbar>
       )}
       table={(
         <Table 
