@@ -5,7 +5,8 @@ import {
   Space, message, Popconfirm, Tag, Row, Col, DatePicker, Statistic
 } from 'antd';
 import Table from '../components/NumberedTable';
-import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
+import ListToolbar from '../layout/ListToolbar';
+import dayjs from 'dayjs';
 import type { ColumnsType } from 'antd/es/table';
 import { Payment, Student, PaymentType } from '../types';
 import AutoCloseSelect from '../components/AutoCloseSelect';
@@ -29,7 +30,7 @@ const PaymentList: React.FC = () => {
     }
     const paymentsData = dbService.getAllPayments();
     const studentsData = dbService.getAllStudents();
-    setPayments(paymentsData);
+    setPayments([...paymentsData]);
     setStudents(studentsData);
   };
 
@@ -48,7 +49,7 @@ const PaymentList: React.FC = () => {
 
   const handleEdit = (payment: Payment) => {
     setEditingPayment(payment);
-    form.setFieldsValue(payment);
+    form.setFieldsValue({ ...payment, payment_date: payment.payment_date ? dayjs(payment.payment_date) : null });
     setModalVisible(true);
   };
 
@@ -132,9 +133,9 @@ const PaymentList: React.FC = () => {
       width: 150,
       render: (_, record) => (
         <Space size="small">
-          <Button type="link" icon={<EditOutlined />} onClick={() => handleEdit(record)}>编辑</Button>
+          <Button type="link" onClick={() => handleEdit(record)}>编辑</Button>
           <Popconfirm title="确定删除吗？" onConfirm={() => handleDelete(record.id)}>
-            <Button type="link" danger icon={<DeleteOutlined />}>删除</Button>
+            <Button type="link" danger>删除</Button>
           </Popconfirm>
         </Space>
       ),
@@ -146,8 +147,8 @@ const PaymentList: React.FC = () => {
   return (
     <DataPageLayout
       toolbar={(
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
-          <Space size={18} wrap>
+        <ListToolbar addLabel="添加缴费记录" onAdd={handleAdd}>
+          <div className="list-toolbar__statistics">
             <Statistic 
               title="总缴费笔数" 
               value={payments.length} 
@@ -166,9 +167,8 @@ const PaymentList: React.FC = () => {
               title="课时缴费笔数" 
               value={payments.filter(p => p.payment_type === PaymentType.HOURS).length} 
             />
-          </Space>
-          <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>添加缴费记录</Button>
-        </div>
+          </div>
+        </ListToolbar>
       )}
       table={(
         <Table 
