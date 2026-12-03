@@ -28,6 +28,20 @@ function availableBill(account:any, endDate?:string) {
 function billedAmount(bill:{balanceMinor:string}) {
   return formatMinor((-BigInt(bill.balanceMinor)).toString());
 }
+export function fundAccountTotals(valuations:any[],currency:string,endDate?:string) {
+  const groups=new Map<string,{count:number;priced:number;value:bigint}>();
+  for(const v of valuations){
+    if(v.currency!==currency)continue;
+    const group=groups.get(v.financialAccountId)||{count:0,priced:0,value:0n};
+    group.count++;
+    if(v.complete&&v.balanceMinor!=null&&v.latestNavDate&&(!endDate||v.latestNavDate<=endDate)){
+      group.priced++;
+      group.value+=BigInt(v.balanceMinor);
+    }
+    groups.set(v.financialAccountId,group);
+  }
+  return groups;
+}
 const TYPES: Record<string, string> = { cash: '现金', bank: '银行账户', savings: '储蓄', debit_card: '借记卡', credit_card: '信用卡', wallet: '电子钱包', loan: '贷款', investment: '证券与基金', insurance: '保险', receivable: '应收款', property: '不动产', precious_metal: '贵金属', retirement: '养老金', other: '其他资产' };
 const KINDS: Record<string, string> = { expense: '消费', income: '收入', transfer: '转账', refund: '退款', loan_drawdown: '借款到账', debt_payment: '还款/月供', interest: '利息', fee: '手续费', unknown: '待分类' };
 const client = createPersonalFinanceClient();
@@ -87,7 +101,7 @@ export function FinanceFundValuations({valuations,startDate,endDate}:{valuations
       {title:'基金',render:(_:any,v:any)=><>{v.fundName}<div className="finance-muted">{v.fundCode} · {v.currency}</div></>},
       {title:'最新可计算净值日',dataIndex:'latestNavDate',render:(v:any)=>v||'未知'},
       {title:'已识别批次估值',dataIndex:'balanceMinor',render:formatMinor},{title:'批次累计净收益',dataIndex:'cumulativeNetReturnMinor',render:formatMinor},
-      {title:'覆盖与依据',render:(_:any,v:any)=><>{v.unitsInferred?'含推算转换份额':v.complete?'确认份额与公开净值':'估值依据尚不完整'}<Tag>待核对</Tag></>}
+      {title:'估值依据',render:(_:any,v:any)=>v.complete?(v.unitsInferred?'含推算转换份额':'确认份额与公开净值'):v.issues?.some((i:any)=>i.reason==='official_nav_unavailable')?'缺少净值':'待补估值依据'}
     ]}/></>;
 }
 export function nativeAssociationDateExplanation(a:any){
@@ -316,6 +330,7 @@ export default function PersonalFinancePanel() {
   const observationLabel = (o: any) => `${o.date} ${accountLabel(accountMap.get(o.financialAccountId)) || o.financialAccountId} ${o.provider} ${o.currency || ''} ${formatMinor(o.amountMinor)} ${o.description} · 交易号 ${o.sourceTransactionId || '无'} · 资金尾号 ${o.paymentAccountHint || '无'}`;
   const balanceEndDate=period?.[1]?.format('YYYY-MM-DD');
   const selectedCurrency=currency;
+  const fundTotals=fundAccountTotals(view.fundValuations||[],selectedCurrency,balanceEndDate);
   const totals=view.currencyTotals[selectedCurrency]||{incomeMinor:'0',consumptionMinor:'0'},balances=view.portfolioBalances[selectedCurrency];
   const accountRows=useMemo(()=>assetRegister.accounts.filter((a:any)=>(!selected.length||selected.includes(a.id))&&a.currency===selectedCurrency).map((a:any)=>({...a,...view.accountStats[a.id],group:accountGroup(a)})).sort((a:any,b:any)=>a.group.localeCompare(b.group,'zh-CN')||accountLabel(a).localeCompare(accountLabel(b),'zh-CN')),[assetRegister,selected,selectedCurrency,view.accountStats]);
   // UTF-8: brokerage cash is a cloud fact, separate from portfolio market value.
@@ -484,6 +499,11 @@ export default function PersonalFinancePanel() {
       </div>
       <FinanceBalanceGroups mortgages={view.mortgages} accountStats={view.accountStats} accounts={assetRegister.accounts} endDate={balanceEndDate} groups={view.balanceGroups||[]} currency={selectedCurrency} ready={financeReady} onSelect={setSelected}/>
       {reviewReady&&<div className="finance-review-summary" role="status"><span><strong>待核对 {review.pendingTransactionCount} 笔</strong>{review.pendingAccountIssueCount>0&&<> · 账户异常 {review.pendingAccountIssueCount} 项</>}</span><Button type="link" onClick={()=>setActiveTab('review')}>查看原因与原件</Button></div>}
+      {financeReady&&Array.from(fundTotals,([id,group])=><section key={id} className="finance-chart" aria-label="基金持仓估值">
+        <div className="finance-toolbar"><h3>{accountLabel(accountMap.get(id))} · 已识别批次估值</h3><Button size="small" onClick={()=>{setSelected([id]);setActiveTab('funds');}}>查看逐只基金</Button></div>
+        <strong className="finance-value">{group.priced?formatMinor(String(group.value)):'待补净值'}</strong>
+        <span className="finance-muted">　{selectedCurrency} · {group.count} 只中 {group.priced} 只可估值</span>
+      </section>)}
       {financeReady&&<div className="finance-charts">
         <section className="finance-chart"><div className="finance-toolbar"><h3>收入与支出趋势</h3><Select aria-label="趋势粒度" value={granularity} style={{width:115}} onChange={setGranularity} options={[{value:'auto',label:'自动粒度'},{value:'day',label:'按日'},{value:'week',label:'按周'},{value:'month',label:'按月'}]}/></div><FinanceTrend rows={trend} currency={selectedCurrency} granularity={effectiveGranularity} onSelect={showPeriodTransactions}/></section>
         <section className="finance-chart"><div className="finance-toolbar"><h3>支出分类</h3><Button size="small" onClick={()=>setCategoryDisplay(categoryDisplay==='chart'?'table':'chart')}>{categoryDisplay==='chart'?'查看分类表':'查看分类图'}</Button></div>{categoryDisplay==='chart'?<>{categories.slice(0,7).map((r:any)=><button type="button" key={r.id} className="finance-category-row" onClick={()=>openTransactions(r.category)} aria-label={'查看分类 '+r.category+' 流水'}><span className="finance-category-label"><span>{r.category==='Uncategorized'?'未分类':r.category}</span><span className="finance-number">{formatMinor(r.amount)}</span></span><span className="finance-category-track"><span className="finance-category-fill" style={{width:Number((BigInt(r.amount)<0n?-BigInt(r.amount):BigInt(r.amount))*10000n/categoryMax)/100+'%',background:BigInt(r.amount)<0n?'#1677ff':undefined}}/></span></button>)}{!categories.length&&<p>所选期间暂无支出分类。</p>}<Button type="link" size="small" onClick={()=>setCategoryDisplay('table')}>全部分类及上期对比</Button></>:<Table size="small" rowKey="id" dataSource={categories} pagination={{pageSize:5,showSizeChanger:false}} columns={[{title:'类别',dataIndex:'category',render:(v:string)=><Button type="link" size="small" onClick={()=>openTransactions(v)}>{v==='Uncategorized'?'未分类':v}</Button>},{title:'本期',dataIndex:'amount',align:'right',render:formatMinor},{title:'上期同长度',dataIndex:'previous',align:'right',render:formatMinor}]}/>}</section>
@@ -495,12 +515,14 @@ export default function PersonalFinancePanel() {
         <div className="finance-toolbar"><h4>{group} <span className="finance-muted">{items.length} 个</span></h4></div>
         <div className={'finance-account-grid'+(expandedGroups.includes(group)||accountSearch?' is-expanded':'')}>{(expandedGroups.includes(group)||accountSearch?items:items.slice(0,3)).map((a:any)=>{const included=!selected.length||selected.includes(a.id);
           const bill=availableBill(a,balanceEndDate);
+          const fund=a.balanceMinor==null?fundTotals.get(a.id):undefined;
+          const cashMovement=a.balanceMinor==null&&['bank','savings','debit_card'].includes(a.type)&&!a.balanceExcludedReason&&(BigInt(a.cashInMinor||0)>0n||BigInt(a.cashOutMinor||0)>0n);
           const showBill=a.balanceMinor==null && a.estimatedBalanceMinor==null && !!bill && !a.securities;
           return <article key={a.id} className={'finance-account-card'+(included?' is-included':'')}>
           <div className="finance-account-card-head"><Button type="link" onClick={()=>setAccountDetail(a.id)}>{accountLabel(a)}</Button><label className="finance-combine"><input type="checkbox" aria-label={'加入组合 '+accountLabel(a)} checked={selected.includes(a.id)} onChange={e=>setSelected(ids=>e.target.checked?[...new Set([...ids,a.id])]:ids.filter(id=>id!==a.id))}/>组合</label></div>
           <div className="finance-muted">{TYPES[a.type]||a.type} · {a.currency}{a.maskedIdentifier?' · 尾号 '+a.maskedIdentifier:''}</div>
-          <div className="finance-account-balance"><span className="finance-muted">{a.securities?'最近已导入的证券现金余额':showBill?'已出账应还':'所选期末余额'}</span><strong className="finance-number">{!financeReady?'—':!included?'未纳入统计':a.securities?formatMinor(a.securities.cashBalanceMinor):a.balanceMinor!=null?formatMinor(a.balanceMinor):a.estimatedBalanceMinor!=null?'估算 '+formatMinor(a.estimatedBalanceMinor):showBill?billedAmount(bill):'待核对'}</strong></div>
-          <p className="finance-account-evidence">{!financeReady?'加载中…':!included?'未纳入统计':a.securities?'现金截至 '+(a.securities.cashBalanceAsOf||'未知') :a.balanceAnchor?<>{a.balanceStatus==='derived'?'余额依据与流水推算':evidenceLabel(a.balanceAnchor)} · {dayjs(a.balanceAnchor.asOf).format('YYYY-MM-DD')}</>:a.estimatedBalanceMinor!=null?'估算 · '+(a.estimateAsOf||'日期待核对'):showBill?'账单截至 '+bill.asOf.slice(0,10)+' · 总欠款待核对':'缺少余额依据'}</p>
+          <div className="finance-account-balance"><span className="finance-muted">{fund?'已识别基金批次估值':cashMovement?'期间净流入':a.securities?'最近已导入的证券现金余额':showBill?'已出账应还':'所选期末余额'}</span><strong className="finance-number">{!financeReady?'—':!included?'未纳入统计':fund?.priced?formatMinor(String(fund.value)):cashMovement?formatMinor(a.netCashFlowMinor):a.securities?formatMinor(a.securities.cashBalanceMinor):a.balanceMinor!=null?formatMinor(a.balanceMinor):a.estimatedBalanceMinor!=null?'估算 '+formatMinor(a.estimatedBalanceMinor):showBill?billedAmount(bill):'待核对'}</strong></div>
+          <p className="finance-account-evidence">{!financeReady?'加载中…':!included?'未纳入统计':cashMovement?'期初余额待补':fund?fund.count+' 只中 '+fund.priced+' 只可估值':a.securities?'现金截至 '+(a.securities.cashBalanceAsOf||'未知') :a.balanceAnchor?<>{a.balanceStatus==='derived'?'余额依据与流水推算':evidenceLabel(a.balanceAnchor)} · {dayjs(a.balanceAnchor.asOf).format('YYYY-MM-DD')}</>:a.estimatedBalanceMinor!=null?'估算 · '+(a.estimateAsOf||'日期待核对'):showBill?'账单截至 '+bill.asOf.slice(0,10)+' · 总欠款待核对':'缺少余额依据'}</p>
           {financeReady&&included?<dl className="finance-account-period"><div><dt>期间收入</dt><dd>{formatMinor(a.incomeMinor)}</dd></div><div><dt>期间支出</dt><dd>{formatMinor(a.consumptionMinor)}</dd></div></dl>:<p className="finance-muted">{financeReady?'未加入当前统计组合':'加载中…'}</p>}
           <Space wrap><Button size="small" onClick={()=>{setSelected([a.id]);openTransactions();}}>看流水</Button><Button size="small" onClick={()=>setAccountDetail(a.id)}>详情</Button></Space>
         </article>;})}</div>
@@ -511,8 +533,8 @@ export default function PersonalFinancePanel() {
       <Table rowKey="id" aria-label="账户收支与余额" dataSource={accountRows} pagination={{pageSize:12,showSizeChanger:false}} scroll={{x:980}} columns={[
         {title:'账户',dataIndex:'label',width:240,render:(_:any,a:any)=><><Button type="link" size="small" onClick={()=>setAccountDetail(a.id)}>{accountLabel(a)}</Button><div className="finance-muted">{a.group} · {TYPES[a.type]||a.type}</div></>},
         {title:'期间收入',dataIndex:'incomeMinor',align:'right',render:formatMinor},{title:'期间支出',dataIndex:'consumptionMinor',align:'right',render:formatMinor},
-        {title:'期末余额',dataIndex:'balanceMinor',align:'right',render:(v:any,a:any)=><span className="finance-number">{v==null?(a.estimatedBalanceMinor!=null?<>估算 {formatMinor(a.estimatedBalanceMinor)}<br/><small>非银行确认余额</small></>:availableBill(a,balanceEndDate)?<>账单应还 {billedAmount(a.verifiedBalance)}<br/><small>总欠款待核对</small></>:'待核对'):formatMinor(v)}</span>},
-        {title:'余额依据与时点',render:(_:any,a:any)=>a.balanceAnchor?<><div>{a.balanceStatus==='derived'?'余额依据与流水推算':evidenceLabel(a.balanceAnchor)}</div><div className="finance-muted">{dayjs(a.balanceAnchor.asOf).format('YYYY-MM-DD HH:mm')}</div></>:<span className="finance-muted">{availableBill(a,balanceEndDate)?'账单截至 '+a.verifiedBalance.asOf.slice(0,10):'尚无可用余额依据'}</span>},
+        {title:'期末余额',dataIndex:'balanceMinor',align:'right',render:(v:any,a:any)=><span className="finance-number">{v==null&&fundTotals.get(a.id)?.priced?'基金批次 '+formatMinor(String(fundTotals.get(a.id)!.value)):v==null?(a.estimatedBalanceMinor!=null?<>估算 {formatMinor(a.estimatedBalanceMinor)}<br/><small>非银行确认余额</small></>:availableBill(a,balanceEndDate)?<>账单应还 {billedAmount(a.verifiedBalance)}<br/><small>总欠款待核对</small></>:'待核对'):formatMinor(v)}</span>},
+        {title:'余额依据与时点',render:(_:any,a:any)=>a.balanceAnchor?<><div>{a.balanceStatus==='derived'?'余额依据与流水推算':evidenceLabel(a.balanceAnchor)}</div><div className="finance-muted">{dayjs(a.balanceAnchor.asOf).format('YYYY-MM-DD HH:mm')}</div></>:<span className="finance-muted">{fundTotals.has(a.id)?'按逐只基金净值日估算':availableBill(a,balanceEndDate)?'账单截至 '+a.verifiedBalance.asOf.slice(0,10):'尚无可用余额依据'}</span>},
         {title:'操作',render:(_:any,a:any)=><Space direction="vertical" size={0}><Button type="link" size="small" onClick={()=>{setSelected([a.id]);setAccountDetail(undefined);}}>仅看此账户</Button><Button type="link" size="small" onClick={()=>setAccountDetail(a.id)}>详情 / 核对余额</Button></Space>},
       ]}/>
       </details>
@@ -537,7 +559,7 @@ export default function PersonalFinancePanel() {
     </>}
     {activeTab==='securities'&&financeReady&&<FinanceSecurities registers={(view.securities||[]).filter((r:any)=>r.currency===selectedCurrency&&(!selected.length||selected.includes(r.financialAccountId)))} periods={view.securitiesPeriodSummary||[]} accounts={ledger.accounts} startDate={startDate} endDate={endDate}/>}
     {activeTab==='funds'&&financeReady&&<>
-      <FinanceFundValuations valuations={(view.fundValuations||[]).filter((v:any)=>v.currency===selectedCurrency)} startDate={startDate} endDate={endDate}/>
+      <FinanceFundValuations valuations={(view.fundValuations||[]).filter((v:any)=>v.currency===selectedCurrency)} startDate={period?.[0]?.format('YYYY-MM-DD')||''} endDate={balanceEndDate||''}/>
       {/* UTF-8: the product heading is rendered once below. */}
       <h3 className="finance-section-title">产品累计资料</h3>
               <Table rowKey="key" dataSource={productRows} pagination={{pageSize:10,showSizeChanger:false}} scroll={{x:1150}} columns={[

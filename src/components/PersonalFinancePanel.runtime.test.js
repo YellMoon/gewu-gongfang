@@ -97,7 +97,7 @@ async function panel() {
     assert.ok(Object.hasOwn(dependencies,moduleName),'unexpected component dependency: '+moduleName);return dependencies[moduleName];
   },loaded,loaded.exports,FileReaderFake,{randomUUID:()=>`synthetic-uuid-${++uuid}`},document,FormDataFake,window,window.setInterval,window.clearInterval);
   const render=()=>{cursor=0;const tree=loaded.exports.default();pendingEffects.splice(0).forEach(fn=>fn());return tree;};
-  const h={render,readers,calls,writes,messages,modals,responses,formValues,window,
+  const h={fundAccountTotals:loaded.exports.fundAccountTotals,render,readers,calls,writes,messages,modals,responses,formValues,window,
     settle:async()=>{render();await new Promise(r=>setTimeout(r,230));await tick();render();},
     expand:async(table,row)=>{if(!table.props.expandable.onExpand)return table.props.expandable.expandedRowRender(row);responses.set('transactionDetails',()=>({projection:{status:'ready',transaction:row}}));await table.props.expandable.onExpand(true,row);await tick();return h.table(p=>p.expandable?.onExpand).props.expandable.expandedRowRender(row);},
     fire:event=>{for(const fn of listeners.get(event)||[])fn();},
@@ -208,6 +208,15 @@ test('review is reachable independently from import and preserves the pending fi
 test('full-ledger review keeps an excluded historical transaction as a transaction instead of an account issue',async()=>{
  const h=await panel(),ledger=fixtureLedger();ledger.observations[0].kind='unknown';h.responses.set('getLedger',()=>({ledger}));await h.click('\u5237\u65b0');await tick();
  h.all().find(n=>name(n)==='RangePicker').props.onChange([dayjs('2000-01-01'),dayjs('2000-01-31')]);h.tab('review');await h.settle();const table=h.table(p=>p.columns?.some(c=>c.dataIndex==='reason'));assert(table.props.dataSource.some(g=>g.transactionIds.includes('original')));assert(!table.props.dataSource.some(g=>g.transactionIds.includes('account:A')));assert(text(h.render()).includes('待核对'));h.unmount();
+});
+
+test('fund totals keep zero positions, partial coverage, account, currency and valuation date separate',async()=>{
+ const h=await panel();
+ const row={financialAccountId:'a',currency:'CNY',complete:true,latestNavDate:'2026-12-01',balanceMinor:'12345'};
+ const totals=h.fundAccountTotals([row,{...row,balanceMinor:'0'},{...row,complete:false,balanceMinor:null},{...row,latestNavDate:'2026-12-03'},{...row,currency:'USD'},{...row,financialAccountId:'b'}],'CNY','2026-12-02');
+ assert.deepEqual(totals.get('a'),{count:4,priced:2,value:12345n});
+ assert.deepEqual(totals.get('b'),{count:1,priced:1,value:12345n});
+ h.unmount();
 });
 
 test('fund valuation displays only the selected daily range and preserves incomplete cohort evidence',async()=>{
