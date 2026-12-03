@@ -388,13 +388,13 @@ assert(
   revenueStatistics.includes('const applyFilters') &&
   revenueStatistics.includes('onClick={applyFilters}') &&
   revenueStatistics.includes('>筛选</Button>') &&
-  revenueStatistics.includes('年份：') &&
-  revenueStatistics.includes('学期：') &&
-  revenueStatistics.includes('课程名：') &&
-  revenueStatistics.includes('学生：') &&
-  revenueStatistics.includes('老师：') &&
-  revenueStatistics.includes('课程类型：') &&
-  revenueStatistics.includes('统计范围：') &&
+  revenueStatistics.includes('aria-label="年份"') &&
+  revenueStatistics.includes('aria-label="学期"') &&
+  revenueStatistics.includes('aria-label="课程名"') &&
+  revenueStatistics.includes('aria-label="学生"') &&
+  revenueStatistics.includes('aria-label="老师"') &&
+  revenueStatistics.includes('aria-label="班型"') &&
+  revenueStatistics.includes('aria-label="日期"') &&
   !revenueStatistics.includes('???') &&
   !revenueStatistics.includes('筛选学生') &&
   !revenueStatistics.includes('筛选老师'),
@@ -408,42 +408,18 @@ assert(
   'revenue page should restore the previous filter/result snapshot instead of refreshing default filters on every entry'
 );
 
-const revenueFilterOrder = [
-  '\u5e74\u4efd\uff1a',
-  '\u5b66\u671f\uff1a',
-  '\u8001\u5e08\uff1a',
-  '\u8bfe\u7a0b\u540d\uff1a',
-  '\u5b66\u751f\uff1a',
-  '\u8bfe\u7a0b\u7c7b\u578b\uff1a',
-  '\u673a\u6784\uff1a',
-].map(label => revenueStatistics.indexOf(label));
+const revenueStyle = read('src/pages/RevenueStatistics.css');
+const revenueFilterOrder = ['年份', '学期', '老师', '学生', '机构', '课程名', '班型', '日期']
+  .map(label => revenueStatistics.indexOf('aria-label="' + label + '"'));
 assert(
-  revenueFilterOrder.every(index => index >= 0) &&
-  revenueFilterOrder.every((index, order) => order === 0 || index > revenueFilterOrder[order - 1]) &&
-  revenueStatistics.includes('filterControlStyles') &&
-  revenueStatistics.includes('filterActionBarStyle') &&
-  revenueStatistics.includes('filterDateFieldStyle') &&
-  revenueStatistics.includes('className="revenue-filter-grid"') &&
-  !revenueStatistics.includes('revenue-filter-grid--secondary') &&
-  indexCss.includes('.revenue-filter-grid') &&
-  indexCss.includes('grid-template-columns: repeat(4, max-content)') &&
-  indexCss.includes('@media (max-width: 520px)') &&
-  revenueStatistics.includes("gridTemplateColumns: 'max-content minmax(0, 1fr)'") &&
-  revenueStatistics.includes("width: 'min(100%, 500px)'") &&
-  revenueStatistics.includes('style={filterDateFieldStyle}') &&
-  revenueStatistics.includes('year: { width: 104 }') &&
-  revenueStatistics.includes('courseName: { width: 190 }') &&
-  revenueStatistics.includes('student: { width: 112 }') &&
-  revenueStatistics.includes('courseTypes: { width: 124 }') &&
-  !revenueStatistics.includes('student: { width: 136 }') &&
-  !revenueStatistics.includes('filterToolbarStyle') &&
-  !revenueStatistics.includes("const filterControlStyle: React.CSSProperties = {\n  width: '100%'"),
-  'revenue filter controls should use compact field-aware widths and the requested field order'
+  revenueFilterOrder.every((index, i) => index >= 0 && (i === 0 || index > revenueFilterOrder[i - 1])) &&
+  revenueStyle.includes('.fee-field-short { width: 96px; }') &&
+  revenueStyle.includes('.fee-field-wide { width: 126px; }'),
+  'short filters and longer names use the approved widths and reading order'
 );
 
 assert(
-  revenueStatistics.includes('机构：') &&
-  revenueStatistics.includes('全部机构') &&
+  revenueStatistics.includes('aria-label="机构"') &&
   revenueStatistics.includes('filterStudentDetailsForRevenue') &&
   revenueStatistics.includes('buildRevenueFacetOptions') &&
   revenueStatistics.includes('applyRevenueDateChange') &&
@@ -455,10 +431,10 @@ assert(
 );
 
 assert(
-  revenueStatistics.includes('课时数') &&
-  revenueStatistics.includes('数据明细') &&
-  revenueStatistics.includes('数据分析') &&
-  revenueStatistics.includes('按来源统计') &&
+  revenueStatistics.includes('总时长') &&
+  revenueStatistics.includes('费用明细') &&
+  revenueStatistics.includes('构成与趋势') &&
+  revenueStatistics.includes('来源汇总') &&
   !revenueStatistics.includes('按课程来源统计'),
   'revenue page should use the new metric, section titles, and source analysis labels'
 );

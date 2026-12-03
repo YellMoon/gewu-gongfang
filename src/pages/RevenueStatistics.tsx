@@ -18,11 +18,12 @@ import {
   Popover,
 } from 'antd';
 import Table from '../components/NumberedTable';
-import { BarChartOutlined, LineChartOutlined, PieChartOutlined, ReloadOutlined, SettingOutlined } from '@ant-design/icons';
+import { SettingOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend, ArcElement, LineElement, PointElement, Filler } from 'chart.js';
 import { Bar, Line, Pie } from 'react-chartjs-2';
 import AutoCloseSelect from '../components/AutoCloseSelect';
+import './RevenueStatistics.css';
 import StatsPageLayout from '../layout/StatsPageLayout';
 import {
   BillingUnit,
@@ -71,66 +72,15 @@ ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend,
 
 type RevenueDateRange = [dayjs.Dayjs | null, dayjs.Dayjs | null];
 
-const filterColProps = { flex: 'none' };
+const datePresets = [
+  { label: '当月', unit: 'month', offset: 0 },
+  { label: '上月', unit: 'month', offset: 1 },
+  { label: '今年', unit: 'year', offset: 0 },
+  { label: '去年', unit: 'year', offset: 1 },
+] as const;
 
-const filterActionBarStyle: React.CSSProperties = {
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'center',
-  gap: 10,
-  paddingTop: 12,
-  marginTop: 2,
-  borderTop: '1px solid #e5e7eb',
-};
-
-const filterFieldStyle: React.CSSProperties = {
-  display: 'inline-grid',
-  gridTemplateColumns: 'max-content max-content',
-  alignItems: 'center',
-  columnGap: 8,
-  minWidth: 0,
-  padding: '5px 8px',
-  border: '1px solid #e5e7eb',
-  borderRadius: 6,
-  background: '#f8fafc',
-};
-
-const filterDateFieldStyle: React.CSSProperties = {
-  ...filterFieldStyle,
-  gridTemplateColumns: 'max-content minmax(0, 1fr)',
-  width: 'min(100%, 500px)',
-};
-
-const filterLabelStyle: React.CSSProperties = {
-  color: '#334155',
-  fontSize: 13,
-  fontWeight: 500,
-  lineHeight: '32px',
-  whiteSpace: 'nowrap',
-};
-
-const filterControlStyles: Record<string, React.CSSProperties> = {
-  year: { width: 104 },
-  semester: { width: 116 },
-  teacher: { width: 136 },
-  courseName: { width: 190 },
-  student: { width: 112 },
-  courseTypes: { width: 124 },
-  institution: { width: 136 },
-};
-
-const dateRangeControlsStyle: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 6,
-  flexWrap: 'wrap',
-  minWidth: 0,
-  maxWidth: '100%',
-};
-
-const datePickerStyle: React.CSSProperties = {
-  width: 132,
-};
+const courseTypes = Object.keys(courseTypeNames).map(Number) as CourseType[];
+type FeeParty = 'teacher' | 'student';
 
 type ScheduleItem = Schedule & {
   course_name?: string;
@@ -244,6 +194,10 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
   const [draftSemester, setDraftSemester] = useState<string | undefined>(initialFilters.semester);
   const [draftCourseId, setDraftCourseId] = useState<string | undefined>(initialFilters.courseId);
   const [draftCourseName, setDraftCourseName] = useState<string | undefined>(initialFilters.courseName);
+  const [feeParty, setFeeParty] = useState<FeeParty>(
+    (initialFilters.institutionId || initialFilters.studentId) && !initialFilters.teacherId ? 'student' : 'teacher'
+  );
+  const [detailPerson, setDetailPerson] = useState<{ id: string; name: string }>();
   const [detailDisplayMode, setDetailDisplayMode] = useState<'separate' | 'grouped'>('separate');
   const [showGroupedStudentAmounts, setShowGroupedStudentAmounts] = useState(true);
   const [visibleTeacherDetailColumns, setVisibleTeacherDetailColumns] = useState<string[]>([
@@ -536,6 +490,9 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
       courseName: draftCourseName,
     };
 
+    setDetailPerson(undefined);
+    if (nextFilters.teacherId) setFeeParty('teacher');
+    else if (nextFilters.studentId || nextFilters.institutionId) setFeeParty('student');
     setAppliedDateRange(nextFilters.dateRange);
     setAppliedStudentId(nextFilters.studentId);
     setAppliedTeacherId(nextFilters.teacherId);
@@ -602,20 +559,34 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
     }],
   } : null;
 
+  const openPersonDetails = (party: FeeParty, id: string, name: string) => {
+    setFeeParty(party);
+    setDetailDisplayMode('separate');
+    setDetailPerson({ id, name });
+  };
+
   const teacherColumns = [
-    { title: '老师', dataIndex: 'teacherName', key: 'teacherName', width: 140 },
-    { title: '课程节数', dataIndex: 'courseCount', key: 'courseCount', width: 100, render: (value: number) => `${value} 节` },
-    { title: '学生人次', dataIndex: 'studentCount', key: 'studentCount', width: 100 },
-    { title: '总时长', dataIndex: 'durationMinutes', key: 'durationMinutes', width: 230, render: (_value: number, row: TeacherIncomeSummary | StudentTuitionSummary) => formatDurationSummary(row) },
-    { title: '总课时费', dataIndex: 'total', key: 'total', width: 120, render: (value: number) => moneyText(value, 'orange') },
+    { title: '老师', dataIndex: 'teacherName', key: 'teacherName',
+      render: (name: string, row: TeacherIncomeSummary) => (
+        <button className="fee-name" onClick={() => openPersonDetails('teacher', row.teacherId, name)}>{name}</button>
+      ),
+    },
+    { title: '节数', dataIndex: 'courseCount', key: 'courseCount', render: (value: number) => `${value} 节` },
+    { title: '学生人次', dataIndex: 'studentCount', key: 'studentCount' },
+    { title: '总时长', dataIndex: 'durationMinutes', key: 'durationMinutes', render: (_value: number, row: TeacherIncomeSummary | StudentTuitionSummary) => formatDurationSummary(row) },
+    { title: '总课时费', dataIndex: 'total', key: 'total', render: (value: number) => moneyText(value, 'orange') },
   ];
 
   const studentColumns = [
-    { title: '学生', dataIndex: 'studentName', key: 'studentName', width: 140 },
-    { title: '课程次数', dataIndex: 'courseCount', key: 'courseCount', width: 100, render: (value: number) => `${value} 次` },
-    { title: '总时长', dataIndex: 'durationMinutes', key: 'durationMinutes', width: 230, render: (_value: number, row: TeacherIncomeSummary | StudentTuitionSummary) => formatDurationSummary(row) },
-    { title: '总学费', dataIndex: 'total', key: 'total', width: 120, render: (value: number) => moneyText(value) },
-    { title: '对应课时费', dataIndex: 'teacherFeeTotal', key: 'teacherFeeTotal', width: 120, render: (value: number) => moneyText(value, 'orange') },
+    { title: '学生', dataIndex: 'studentName', key: 'studentName',
+      render: (name: string, row: StudentTuitionSummary) => (
+        <button className="fee-name" onClick={() => openPersonDetails('student', row.studentId, name)}>{name}</button>
+      ),
+    },
+    { title: '次数', dataIndex: 'courseCount', key: 'courseCount', render: (value: number) => `${value} 次` },
+    { title: '总时长', dataIndex: 'durationMinutes', key: 'durationMinutes', render: (_value: number, row: TeacherIncomeSummary | StudentTuitionSummary) => formatDurationSummary(row) },
+    { title: '总学费', dataIndex: 'total', key: 'total', render: (value: number) => moneyText(value) },
+    { title: '对应课时费', dataIndex: 'teacherFeeTotal', key: 'teacherFeeTotal', render: (value: number) => moneyText(value, 'orange') },
     {
       title: '按班型',
       key: 'byCourseType',
@@ -630,11 +601,11 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
   ];
 
   const allStudentDetailColumns = [
-    { title: '上课日期', dataIndex: 'date', key: 'date', width: 110, fixed: 'left' as const },
-    { title: '时间段', dataIndex: 'timeRange', key: 'timeRange', width: 110 },
+    { title: '日期', dataIndex: 'date', key: 'date', width: 110, fixed: 'left' as const },
+    { title: '时段', dataIndex: 'timeRange', key: 'timeRange', width: 110 },
     { title: '学生', dataIndex: 'studentName', key: 'studentName', width: 120 },
     { title: '课程', dataIndex: 'courseName', key: 'courseName', width: 180 },
-    { title: '课程类型', dataIndex: 'courseTypeName', key: 'courseTypeName', width: 100 },
+    { title: '班型', dataIndex: 'courseTypeName', key: 'courseTypeName', width: 100 },
     { title: '老师', dataIndex: 'teacherName', key: 'teacherName', width: 120 },
     { title: '时长', dataIndex: 'durationMinutes', key: 'durationMinutes', width: 90, render: (_value: number, row: TeacherFeeDetail | StudentCourseFeeDetail) => formatDetailDuration(row) },
     { title: '单位', dataIndex: 'billingUnitName', key: 'billingUnitName', width: 70 },
@@ -669,11 +640,11 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
   ];
 
   const allTeacherDetailColumns = [
-    { title: '上课日期', dataIndex: 'date', key: 'date', width: 110, fixed: 'left' as const },
-    { title: '时间段', dataIndex: 'timeRange', key: 'timeRange', width: 110 },
+    { title: '日期', dataIndex: 'date', key: 'date', width: 110, fixed: 'left' as const },
+    { title: '时段', dataIndex: 'timeRange', key: 'timeRange', width: 110 },
     { title: '老师', dataIndex: 'teacherName', key: 'teacherName', width: 120 },
     { title: '课程', dataIndex: 'courseName', key: 'courseName', width: 180 },
-    { title: '课程类型', dataIndex: 'courseTypeName', key: 'courseTypeName', width: 100 },
+    { title: '班型', dataIndex: 'courseTypeName', key: 'courseTypeName', width: 100 },
     { title: '学生', dataIndex: 'studentNames', key: 'studentNames', width: 220 },
     { title: '学生人数', dataIndex: 'studentCount', key: 'studentCount', width: 90 },
     { title: '时长', dataIndex: 'durationMinutes', key: 'durationMinutes', width: 90, render: (_value: number, row: TeacherFeeDetail | StudentCourseFeeDetail) => formatDetailDuration(row) },
@@ -759,151 +730,128 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
     </Card>
   ) : null;
 
+  const now = dayjs();
   const filtersNode = (
     <>
-      <Row gutter={[0, 0]} align="middle" className="revenue-filter-grid">
-        <Col {...filterColProps}>
-          <div style={filterFieldStyle}>
-            <span style={filterLabelStyle}>年份：</span>
-            <Select
-              placeholder="全部年份"
-              allowClear
-              style={filterControlStyles.year}
-              value={draftYear}
-              onChange={(value) => setDraftYear(value as number | undefined)}
-              options={filterOptions.years}
-            />
+      <div className="revenue-filter-grid">
+        <div className="fee-field">
+          <span>年份</span>
+          <Select
+            aria-label="年份"
+            placeholder="全部"
+            allowClear
+            className="fee-field-short"
+            value={draftYear}
+            onChange={(value) => setDraftYear(value as number | undefined)}
+            options={filterOptions.years}
+          />
+        </div>
+        <div className="fee-field">
+          <span>学期</span>
+          <Select
+            aria-label="学期"
+            placeholder="全部"
+            allowClear
+            showSearch
+            className="fee-field-short"
+            value={draftSemester}
+            onChange={(value) => setDraftSemester(value as string | undefined)}
+            filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
+            options={filterOptions.semesters}
+          />
+        </div>
+        <div className="fee-field">
+          <span>老师</span>
+          <Select
+            aria-label="老师"
+            placeholder="全部"
+            allowClear
+            showSearch
+            className="fee-field-short"
+            value={draftTeacherId}
+            onChange={setDraftTeacherId}
+            filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
+            options={filterOptions.teachers}
+          />
+        </div>
+        <div className="fee-field">
+          <span>学生</span>
+          <Select
+            aria-label="学生"
+            placeholder="全部"
+            allowClear
+            showSearch
+            className="fee-field-short"
+            value={draftStudentId}
+            onChange={setDraftStudentId}
+            filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
+            options={filterOptions.students}
+          />
+        </div>
+        <div className="fee-field">
+          <span>机构</span>
+          <Select
+            aria-label="机构"
+            placeholder="全部"
+            allowClear
+            showSearch
+            className="fee-field-wide"
+            value={draftInstitutionId}
+            onChange={setDraftInstitutionId}
+            filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
+            options={filterOptions.institutions}
+          />
+        </div>
+        <div className="fee-field">
+          <span>课程名</span>
+          <Select
+            aria-label="课程名"
+            placeholder="全部"
+            allowClear
+            showSearch
+            className="fee-field-wide"
+            filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
+            options={filterOptions.courseNames}
+            value={draftCourseId || draftCourseName}
+            onChange={(value) => {
+              setDraftCourseId(value as string | undefined);
+              setDraftCourseName(undefined);
+            }}
+          />
+        </div>
+      </div>
+      <div className="fee-filter-bottom">
+        <div className="fee-types" role="group" aria-label="班型">
+          <span>班型</span>
+          <Checkbox checked={!draftCourseTypes.length} onChange={() => setDraftCourseTypes([])}>全部</Checkbox>
+          {courseTypes.map(type => (
+            <Checkbox key={type} checked={draftCourseTypes.includes(type)} onChange={event => {
+              const selected = event.target.checked
+                ? [...draftCourseTypes, type]
+                : draftCourseTypes.filter(value => value !== type);
+              setDraftCourseTypes(selected.length === courseTypes.length ? [] : selected);
+            }}>{courseTypeNames[type]}</Checkbox>
+          ))}
+        </div>
+        <div className="fee-dates" role="group" aria-label="日期">
+          <span>日期</span>
+          <DatePicker aria-label="开始日期" placeholder="开始日期" value={draftDateRange[0]}
+            onChange={date => setDraftDateRange(current => applyRevenueDateChange(current, 'start', date) as RevenueDateRange)} />
+          <span>至</span>
+          <DatePicker aria-label="结束日期" placeholder="结束日期" value={draftDateRange[1]}
+            onChange={date => setDraftDateRange(current => applyRevenueDateChange(current, 'end', date) as RevenueDateRange)} />
+          <div className="fee-presets">
+            {datePresets.map(({ label, unit, offset }) => {
+              const base = now.subtract(offset, unit);
+              const start = base.startOf(unit), end = base.endOf(unit);
+              const active = !!draftDateRange[0]?.isSame(start, 'day') && !!draftDateRange[1]?.isSame(end, 'day');
+              return <button key={label} aria-pressed={active} onClick={() => setDraftDateRange([start, end])}>{label}</button>;
+            })}
+            <button aria-pressed={draftDateRange.every(date => !date)} onClick={() => setDraftDateRange(clearRevenueDateRange() as RevenueDateRange)}>全部日期</button>
           </div>
-        </Col>
-        <Col {...filterColProps}>
-          <div style={filterFieldStyle}>
-            <span style={filterLabelStyle}>学期：</span>
-            <Select
-              placeholder="全部学期"
-              allowClear
-              showSearch
-              style={filterControlStyles.semester}
-              value={draftSemester}
-              onChange={(value) => setDraftSemester(value as string | undefined)}
-              filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-              options={filterOptions.semesters}
-            />
-          </div>
-        </Col>
-        <Col {...filterColProps}>
-          <div style={filterFieldStyle}>
-            <span style={filterLabelStyle}>老师：</span>
-            <Select
-              placeholder="全部老师"
-              allowClear
-              showSearch
-              style={filterControlStyles.teacher}
-              value={draftTeacherId}
-              onChange={setDraftTeacherId}
-              filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-              options={filterOptions.teachers}
-            />
-          </div>
-        </Col>
-        <Col {...filterColProps}>
-          <div style={filterFieldStyle}>
-            <span style={filterLabelStyle}>课程名：</span>
-            <Select
-              placeholder="全部课程"
-              allowClear
-              showSearch
-              style={filterControlStyles.courseName}
-              filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-              options={filterOptions.courseNames}
-              value={draftCourseId || draftCourseName}
-              onChange={(value) => {
-                setDraftCourseId(value as string | undefined);
-                setDraftCourseName(undefined);
-              }}
-            />
-          </div>
-        </Col>
-        <Col {...filterColProps}>
-          <div style={filterFieldStyle}>
-            <span style={filterLabelStyle}>学生：</span>
-            <Select
-              placeholder="全部学生"
-              allowClear
-              showSearch
-              style={filterControlStyles.student}
-              value={draftStudentId}
-              onChange={setDraftStudentId}
-              filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-              options={filterOptions.students}
-            />
-          </div>
-        </Col>
-        <Col {...filterColProps}>
-          <div style={filterFieldStyle}>
-            <span style={filterLabelStyle}>课程类型：</span>
-            <Select
-              mode="multiple"
-              placeholder="全部类型"
-              allowClear
-              style={filterControlStyles.courseTypes}
-              value={draftCourseTypes}
-              onChange={setDraftCourseTypes}
-              options={filterOptions.courseTypes}
-              maxTagCount={1}
-            />
-          </div>
-        </Col>
-        <Col {...filterColProps}>
-          <div style={filterFieldStyle}>
-            <span style={filterLabelStyle}>机构：</span>
-            <Select
-              placeholder="全部机构"
-              allowClear
-              showSearch
-              style={filterControlStyles.institution}
-              value={draftInstitutionId}
-              onChange={setDraftInstitutionId}
-              filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-              options={filterOptions.institutions}
-            />
-          </div>
-        </Col>
-      </Row>
-
-      <Row gutter={[0, 0]} align="middle" style={filterActionBarStyle}>
-        <Col xs={24} lg={14} xl={12}>
-          <div style={filterDateFieldStyle}>
-            <span style={filterLabelStyle}>统计范围：</span>
-            <div style={dateRangeControlsStyle}>
-              <DatePicker
-                value={draftDateRange[0]}
-                allowClear
-                placeholder="开始日期"
-                style={datePickerStyle}
-                onChange={date => setDraftDateRange(current => applyRevenueDateChange(current, 'start', date) as RevenueDateRange)}
-              />
-              <Text type="secondary">至</Text>
-              <DatePicker
-                value={draftDateRange[1]}
-                allowClear
-                placeholder="结束日期"
-                style={datePickerStyle}
-                onChange={date => setDraftDateRange(current => applyRevenueDateChange(current, 'end', date) as RevenueDateRange)}
-              />
-              <Button onClick={() => setDraftDateRange(clearRevenueDateRange() as RevenueDateRange)}>全部日期</Button>
-            </div>
-          </div>
-        </Col>
-        <Col flex="none">
-          <Button type="primary" icon={<ReloadOutlined />} onClick={applyFilters} loading={loading}>筛选</Button>
-        </Col>
-        {lastRefresh && (
-          <Col>
-            <Text type="secondary" style={{ fontSize: 12 }}>上次刷新：{lastRefresh}</Text>
-          </Col>
-        )}
-        <Col flex="auto" />
-      </Row>
+          <Button type="primary" autoInsertSpace={false} loading={loading} onClick={applyFilters}>筛选</Button>
+        </div>
+      </div>
     </>
   );
 
@@ -911,23 +859,13 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
     <>
 
       {stats && (
-        <Row gutter={[12, 12]} style={{ marginBottom: 12 }}>
-          <Col flex="1 1 160px">
-            <Card><Statistic title="应收学费" value={stats.total} precision={2} prefix="¥" valueStyle={{ color: '#3f8600' }} /></Card>
-          </Col>
-          <Col flex="1 1 160px">
-            <Card><Statistic title="老师课时费" value={totalTeacherFee} precision={2} prefix="¥" valueStyle={{ color: '#cf6b00' }} /></Card>
-          </Col>
-          <Col flex="1 1 160px">
-            <Card><Statistic title="净收入估算" value={netIncome} precision={2} prefix="¥" valueStyle={{ color: netIncome >= 0 ? '#1677ff' : '#cf1322' }} /></Card>
-          </Col>
-          <Col flex="1 1 160px">
-            <Card><Statistic title="排课数量" value={stats.totalSchedules || 0} suffix="节" /></Card>
-          </Col>
-          <Col flex="1 1 160px">
-            <Card><Statistic title="课时数" value={formatDurationSummary(scheduleDurations)} valueStyle={{ color: '#595959', fontSize: 24 }} /></Card>
-          </Col>
-        </Row>
+        <div className="fee-metrics">
+          <Statistic title="净收入估算" value={netIncome} precision={2} prefix="¥" />
+          <Statistic title="应收学费" value={stats.total} precision={2} prefix="¥" />
+          <Statistic title="老师课时费" value={totalTeacherFee} precision={2} prefix="¥" />
+          <Statistic title="排课数" value={stats.totalSchedules || 0} suffix="节" />
+          <Statistic title="总时长" value={formatDurationSummary(scheduleDurations)} />
+        </div>
       )}
 
       {(!stats || stats.totalSchedules === 0) && !loading && (
@@ -939,210 +877,139 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
     </>
   );
 
-  const panelCardStyle: React.CSSProperties = {
-    marginTop: 12,
-    border: '1px solid #d8dee9',
-    boxShadow: '0 1px 6px rgba(15, 23, 42, 0.04)',
-  };
-  const sectionPanelStyle: React.CSSProperties = {
-    ...panelCardStyle,
-    padding: 14,
-    borderRadius: 8,
-    background: '#fff',
-  };
-  const sectionHeaderStyle: React.CSSProperties = {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    marginBottom: 12,
-    fontWeight: 600,
-  };
-  const subPanelStyle: React.CSSProperties = {
-    padding: 12,
-    border: '1px solid #e5e7eb',
-    borderRadius: 6,
-    background: '#fff',
-  };
-  const subPanelTitleStyle: React.CSSProperties = {
-    marginBottom: 10,
-    fontWeight: 600,
-    color: '#374151',
+  const isTeacher = feeParty === 'teacher';
+
+  const renderTeacherGroups = () => {
+    const teacherGroups = teacherIncomeStats.map(summary => ({
+      summary,
+      details: teacherDetails.filter(detail => detail.teacherId === summary.teacherId),
+    }));
+    return teacherGroups.length > 0 ? (
+      <Row gutter={[16, 16]}>
+        {teacherGroups.map(({ summary, details }, index) => (
+          <Col span={24} key={summary.teacherId}>
+            <div className="fee-group">
+              <div className="fee-group-heading">
+                <Space wrap>
+                  <Text strong>{index + 1}. {summary.teacherName}</Text>
+                  <Tag>{summary.courseCount} 节</Tag>
+                  <Tag>{formatDurationSummary(summary)}</Tag>
+                  <Tag>{summary.studentCount} 人次</Tag>
+                  <Tag color="orange">¥{summary.total.toFixed(2)}</Tag>
+                </Space>
+              </div>
+              <Table
+                columns={teacherDetailColumns}
+                dataSource={details}
+                rowKey="key"
+                pagination={false}
+                size="small"
+                scroll={{ x: tableScrollX(teacherDetailColumns) }}
+              />
+            </div>
+          </Col>
+        ))}
+      </Row>
+    ) : (
+      <Empty description="暂无老师课时费数据" />
+    );
   };
 
-  const teacherGroups = teacherIncomeStats.map(summary => ({
-    summary,
-    details: teacherDetails.filter(detail => detail.teacherId === summary.teacherId),
-  }));
+  const renderStudentGroups = () => {
+    const studentGroups = studentStats.map(summary => ({
+      summary,
+      details: studentDetails.filter(detail => detail.studentId === summary.studentId),
+    }));
+    return studentGroups.length > 0 ? (
+      <Row gutter={[16, 16]}>
+        {studentGroups.map(({ summary, details }, index) => (
+          <Col span={24} key={summary.studentId}>
+            <div className="fee-group">
+              <div className="fee-group-heading">
+                <Space wrap>
+                  <Text strong>{index + 1}. {summary.studentName}</Text>
+                  <Tag>{summary.courseCount} 次</Tag>
+                  <Tag>{formatDurationSummary(summary)}</Tag>
+                  {showGroupedStudentAmounts ? (
+                    <>
+                      <Tag color="green" style={{ cursor: 'pointer' }} onClick={() => setShowGroupedStudentAmounts(false)}>学费 ¥{summary.total.toFixed(2)}</Tag>
+                      <Tag color="orange" style={{ cursor: 'pointer' }} onClick={() => setShowGroupedStudentAmounts(false)}>课时费 ¥{summary.teacherFeeTotal.toFixed(2)}</Tag>
+                    </>
+                  ) : (
+                    <Tag style={{ cursor: 'pointer' }} onClick={() => setShowGroupedStudentAmounts(true)}>显示金额</Tag>
+                  )}
+                </Space>
+              </div>
+              <Table
+                columns={studentDetailColumns}
+                dataSource={details}
+                rowKey="key"
+                pagination={false}
+                size="small"
+                scroll={{ x: tableScrollX(studentDetailColumns) }}
+              />
+            </div>
+          </Col>
+        ))}
+      </Row>
+    ) : (
+      <Empty description="暂无学生学费数据" />
+    );
+  };
 
-  const studentGroups = studentStats.map(summary => ({
-    summary,
-    details: studentDetails.filter(detail => detail.studentId === summary.studentId),
-  }));
-
-  const renderSeparateFinancialTables = () => {
-    const teacherPanel = (
-      <div key="teacher-panel" style={{ ...sectionPanelStyle, marginTop: 0, borderLeft: '4px solid #faad14' }}>
-        <div style={sectionHeaderStyle}>老师课时费{appliedTeacherId ? '（已筛选）' : ''}</div>
-        <div style={subPanelStyle}>
-          <div style={subPanelTitleStyle}>汇总</div>
-          {teacherIncomeStats.length > 0 ? (
-            <Table columns={teacherColumns} dataSource={teacherIncomeStats} rowKey="teacherId" pagination={{ pageSize: 10 }} size="small" />
-          ) : (
-            <Empty description="暂无老师课时费数据" />
-          )}
-        </div>
-        <div style={{ ...subPanelStyle, marginTop: 8 }}>
-          <div style={{ ...sectionHeaderStyle, marginBottom: 10 }}>
-            <span>明细</span>
-            {renderColumnSettings(allTeacherDetailColumns, visibleTeacherDetailColumns, setVisibleTeacherDetailColumns)}
-          </div>
-          {teacherDetails.length > 0 ? (
-            <Table
-              columns={teacherDetailColumns}
-              dataSource={teacherDetails}
-              rowKey="key"
-              pagination={{ pageSize: 20 }}
-              size="small"
-              scroll={{ x: tableScrollX(teacherDetailColumns) }}
-            />
-          ) : (
-            <Empty description="暂无老师课时费明细" />
-          )}
-        </div>
+  const feeDetails = (
+    <>
+      <div className="fee-summaries">
+        <section aria-label="课时费汇总">
+          <h3>课时费汇总</h3>
+          <Table columns={teacherColumns} dataSource={teacherIncomeStats} rowKey="teacherId"
+            pagination={{ pageSize: 10, hideOnSinglePage: true }} size="small" />
+        </section>
+        <section aria-label="学费汇总">
+          <h3>学费汇总</h3>
+          <Table columns={studentColumns} dataSource={studentStats} rowKey="studentId"
+            pagination={{ pageSize: 10, hideOnSinglePage: true }} size="small" />
+        </section>
       </div>
-    );
-
-    const studentPanel = (
-      <div key="student-panel" style={{ ...sectionPanelStyle, borderLeft: '4px solid #52c41a' }}>
-        <div style={sectionHeaderStyle}>学生学费{appliedStudentId ? '（已筛选）' : ''}</div>
-        <div style={subPanelStyle}>
-          <div style={subPanelTitleStyle}>汇总</div>
-          {studentStats.length > 0 ? (
-            <Table columns={studentColumns} dataSource={studentStats} rowKey="studentId" pagination={{ pageSize: 10 }} size="small" />
-          ) : (
-            <Empty description="暂无学生学费数据" />
-          )}
+      <div className="fee-view-bar">
+        <div className="fee-party" role="group" aria-label="费用类别">
+          {(['teacher', 'student'] as const).map(party => (
+            <button key={party} aria-pressed={feeParty === party} onClick={() => {
+              setFeeParty(party);
+              setDetailPerson(undefined);
+            }}>{party === 'teacher' ? '课时费' : '学费'}</button>
+          ))}
         </div>
-        <div style={{ ...subPanelStyle, marginTop: 8 }}>
-          <div style={{ ...sectionHeaderStyle, marginBottom: 10 }}>
-            <span>明细</span>
-            {renderColumnSettings(allStudentDetailColumns, visibleStudentDetailColumns, setVisibleStudentDetailColumns)}
-          </div>
-          {studentDetails.length > 0 ? (
-            <Table
-              columns={studentDetailColumns}
-              dataSource={studentDetails}
-              rowKey="key"
-              pagination={{ pageSize: 20 }}
-              size="small"
-              scroll={{ x: tableScrollX(studentDetailColumns) }}
-            />
-          ) : (
-            <Empty description="暂无学生课程费用明细" />
-          )}
-        </div>
+        {detailPerson && <button className="fee-selection" aria-label="清除姓名筛选"
+          onClick={() => setDetailPerson(undefined)}>{detailPerson.name} ×</button>}
+        <Segmented<'separate' | 'grouped'> aria-label="明细显示方式" value={detailDisplayMode} onChange={value => {
+          setDetailDisplayMode(value);
+          setDetailPerson(undefined);
+        }} options={[
+          { label: '逐课明细', value: 'separate' },
+          { label: isTeacher ? '按老师分组' : '按学生分组', value: 'grouped' },
+        ]} />
+        {isTeacher
+          ? renderColumnSettings(allTeacherDetailColumns, visibleTeacherDetailColumns, setVisibleTeacherDetailColumns)
+          : renderColumnSettings(allStudentDetailColumns, visibleStudentDetailColumns, setVisibleStudentDetailColumns)}
       </div>
-    );
-
-    const panels = (appliedStudentId || appliedInstitutionId) && !appliedTeacherId
-      ? [studentPanel, teacherPanel]
-      : [teacherPanel, studentPanel];
-
-    return (
-      <Space direction="vertical" size={10} style={{ width: '100%' }}>
-        {panels}
-      </Space>
-    );
-  };
-
-  const renderGroupedFinancialTables = () => (
-    <Space direction="vertical" size={10} style={{ width: '100%' }}>
-      <div style={{ ...sectionPanelStyle, marginTop: 0, borderLeft: '4px solid #faad14' }}>
-        <div style={sectionHeaderStyle}>
-          <span>老师课时费</span>
-          {renderColumnSettings(allTeacherDetailColumns, visibleTeacherDetailColumns, setVisibleTeacherDetailColumns)}
-        </div>
-        {teacherGroups.length > 0 ? (
-          <Row gutter={[16, 16]}>
-            {teacherGroups.map(({ summary, details }, index) => (
-              <Col span={24} key={summary.teacherId}>
-                <div style={subPanelStyle}>
-                  <div style={sectionHeaderStyle}>
-                    <Space wrap>
-                      <Text strong>{index + 1}. {summary.teacherName}</Text>
-                      <Tag>{summary.courseCount} 节</Tag>
-                      <Tag>{formatDurationSummary(summary)}</Tag>
-                      <Tag>{summary.studentCount} 人次</Tag>
-                      <Tag color="orange">¥{summary.total.toFixed(2)}</Tag>
-                    </Space>
-                  </div>
-                  <Table
-                    columns={teacherDetailColumns}
-                    dataSource={details}
-                    rowKey="key"
-                    pagination={false}
-                    size="small"
-                    scroll={{ x: tableScrollX(teacherDetailColumns) }}
-                  />
-                </div>
-              </Col>
-            ))}
-          </Row>
+      <div className="fee-body" key={feeParty + (detailPerson?.id || '')}>
+        {detailDisplayMode === 'grouped' ? (isTeacher ? renderTeacherGroups() : renderStudentGroups()) : isTeacher ? (
+          <Table columns={teacherDetailColumns} dataSource={detailPerson ? teacherDetails.filter(row => row.teacherId === detailPerson.id) : teacherDetails}
+            rowKey="key" pagination={{ pageSize: 20 }} size="small" scroll={{ x: tableScrollX(teacherDetailColumns) }} />
         ) : (
-          <Empty description="暂无老师课时费数据" />
+          <Table columns={studentDetailColumns} dataSource={detailPerson ? studentDetails.filter(row => row.studentId === detailPerson.id) : studentDetails}
+            rowKey="key" pagination={{ pageSize: 20 }} size="small" scroll={{ x: tableScrollX(studentDetailColumns) }} />
         )}
       </div>
-
-      <div style={{ ...sectionPanelStyle, borderLeft: '4px solid #52c41a' }}>
-        <div style={sectionHeaderStyle}>
-          <span>学生学费</span>
-          {renderColumnSettings(allStudentDetailColumns, visibleStudentDetailColumns, setVisibleStudentDetailColumns)}
-        </div>
-        {studentGroups.length > 0 ? (
-          <Row gutter={[16, 16]}>
-            {studentGroups.map(({ summary, details }, index) => (
-              <Col span={24} key={summary.studentId}>
-                <div style={subPanelStyle}>
-                  <div style={sectionHeaderStyle}>
-                    <Space wrap>
-                      <Text strong>{index + 1}. {summary.studentName}</Text>
-                      <Tag>{summary.courseCount} 次</Tag>
-                      <Tag>{formatDurationSummary(summary)}</Tag>
-                      {showGroupedStudentAmounts ? (
-                        <>
-                          <Tag color="green" style={{ cursor: 'pointer' }} onClick={() => setShowGroupedStudentAmounts(false)}>学费 ¥{summary.total.toFixed(2)}</Tag>
-                          <Tag color="orange" style={{ cursor: 'pointer' }} onClick={() => setShowGroupedStudentAmounts(false)}>课时费 ¥{summary.teacherFeeTotal.toFixed(2)}</Tag>
-                        </>
-                      ) : (
-                        <Tag style={{ cursor: 'pointer' }} onClick={() => setShowGroupedStudentAmounts(true)}>显示金额</Tag>
-                      )}
-                    </Space>
-                  </div>
-                  <Table
-                    columns={studentDetailColumns}
-                    dataSource={details}
-                    rowKey="key"
-                    pagination={false}
-                    size="small"
-                    scroll={{ x: tableScrollX(studentDetailColumns) }}
-                  />
-                </div>
-              </Col>
-            ))}
-          </Row>
-        ) : (
-          <Empty description="暂无学生学费数据" />
-        )}
-      </div>
-    </Space>
+    </>
   );
 
   const analysisNode = (
     stats ? (
       <Row gutter={[12, 12]}>
         <Col xs={24} lg={8}>
-          <Card size="small" title={<Space><BarChartOutlined />班型收入</Space>}>
+          <Card size="small" title="各班型学费">
             <div style={{ height: 180 }}>
               {courseTypeChartData ? (
                 <Bar data={courseTypeChartData} options={{ responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }} />
@@ -1153,7 +1020,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
           </Card>
         </Col>
         <Col xs={24} lg={8}>
-          <Card size="small" title={<Space><PieChartOutlined />来源课时费</Space>}>
+          <Card size="small" title="课时费来源占比">
             <div style={{ height: 180 }}>
               {sourceChartData ? (
                 <Pie data={sourceChartData} options={{ responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }} />
@@ -1164,7 +1031,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
           </Card>
         </Col>
         <Col xs={24} lg={8}>
-          <Card size="small" title={<Space><LineChartOutlined />月度趋势</Space>}>
+          <Card size="small" title="每月学费">
             <div style={{ height: 180 }}>
               {monthTrendChartData ? (
                 <Line data={monthTrendChartData} options={{ responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }} />
@@ -1175,7 +1042,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
           </Card>
         </Col>
         <Col xs={24} lg={12}>
-          <Card title="按班型统计" size="small">
+          <Card title="班型汇总" size="small">
               <Table
                 columns={[
                   { title: '班型', dataIndex: 'typeName', key: 'typeName' },
@@ -1190,7 +1057,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
             </Card>
         </Col>
         <Col xs={24} lg={12}>
-            <Card title="按来源统计" size="small">
+            <Card title="来源汇总" size="small">
               <Table
                 columns={[
                   { title: '来源', dataIndex: 'sourceName', key: 'sourceName' },
@@ -1218,24 +1085,14 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
       items={[
         {
           key: 'financial-tables',
-          label: '数据明细',
-          extra: (
-            <Segmented
-              size="small"
-              value={detailDisplayMode}
-              onChange={(value) => setDetailDisplayMode(value as 'separate' | 'grouped')}
-              onClick={(event) => event.stopPropagation()}
-              options={[
-                { label: '分开显示', value: 'separate' },
-                { label: '按老师/学生显示', value: 'grouped' },
-              ]}
-            />
-          ),
-          children: detailDisplayMode === 'separate' ? renderSeparateFinancialTables() : renderGroupedFinancialTables(),
+          label: '费用明细',
+          className: 'fee-detail-panel',
+          children: feeDetails,
         },
         {
           key: 'analysis',
-          label: '数据分析',
+          label: '构成与趋势',
+          className: 'fee-analysis',
           children: analysisNode,
         },
       ]}
@@ -1246,6 +1103,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
     <StatsPageLayout
       filters={filtersNode}
       metrics={metricsNode}
+      lastRefresh={lastRefresh}
       summary={contextResultNode}
       details={detailsNode}
     />

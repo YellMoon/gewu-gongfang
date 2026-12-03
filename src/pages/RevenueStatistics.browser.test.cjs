@@ -44,6 +44,7 @@ const data={
     await page.goto('http://revenue-fixture.test/');
     for(const file of ['react/umd/react.production.min.js','react-dom/umd/react-dom.production.min.js','dayjs/dayjs.min.js','antd/dist/antd.min.js']) await page.addScriptTag({path:path.join(root,'node_modules',file)});
     await page.addStyleTag({path:path.join(root,'src/index.css')});
+    await page.addStyleTag({path:path.join(root,'src/pages/RevenueStatistics.css')});
     await page.evaluate(({modules,entry,data})=>{
       const cache={};
       function load(id) {
@@ -63,7 +64,7 @@ const data={
     },{modules,entry,data});
     await page.getByPlaceholder('开始日期').waitFor();
     async function options(label) {
-      const field=page.locator('.ant-col').filter({has:page.locator('span').filter({hasText:new RegExp('^'+label+'：$')})}).first();
+      const field=page.locator('.fee-field').filter({has:page.getByRole('combobox',{name:label,exact:true})});
       await field.locator('.ant-select-selector').click();
       const dropdown=page.locator('.ant-select-dropdown:visible');
       await dropdown.waitFor();
@@ -71,7 +72,7 @@ const data={
       await page.keyboard.press('Escape');await dropdown.waitFor({state:'hidden'});return values;
     }
     async function select(label,text) {
-      const field=page.locator('.ant-col').filter({has:page.locator('span').filter({hasText:new RegExp('^'+label+'：$')})}).first();
+      const field=page.locator('.fee-field').filter({has:page.getByRole('combobox',{name:label,exact:true})});
       await field.locator('.ant-select-selector').click();
       const dropdown=page.locator('.ant-select-dropdown:visible');
       await dropdown.locator('.ant-select-item-option-content').filter({hasText:text}).click();
@@ -83,23 +84,43 @@ const data={
     assert(!(await options('老师')).includes('无排课教师'));
     for (const [label, value, institution] of [
       ['老师','教师甲','建人高复'],['年份','2025','其他机构'],['学期','春学期','其他机构'],
-      ['课程名','理8班','建人高复'],['学生','机构学生甲','建人高复'],['课程类型','大班课','建人高复'],
+      ['课程名','理8班','建人高复'],['学生','机构学生甲','建人高复'],
     ]) {
       await select(label,value);
       assert.deepEqual(await options('机构'),[institution],`${label} selection must immediately narrow other facets`);
-      const field=page.locator('.ant-col').filter({has:page.locator('span').filter({hasText:new RegExp('^'+label+'：$')})}).first();
+      const field=page.locator('.fee-field').filter({has:page.getByRole('combobox',{name:label,exact:true})});
       await field.hover();await field.locator('.ant-select-clear').click();
       assert.deepEqual((await options('机构')).sort(),['其他机构','建人高复'].sort(),`${label} clearing must restore valid alternatives`);
     }
+    const types=page.getByRole('group',{name:'班型'});
+    const all=types.getByRole('checkbox',{name:'全部',exact:true});
+    assert(await all.isChecked());
+    await types.getByLabel('大班课').check();
+    assert.deepEqual(await options('机构'),['建人高复']);
+    await all.check();
     await select('机构','建人高复');
     assert.deepEqual(await options('老师'),['教师甲']);
     assert.deepEqual(await options('学生'),['机构学生甲']);
     assert.deepEqual(await options('年份'),['2026']);
     assert.deepEqual(await options('学期'),['秋学期']);
-    assert.deepEqual(await options('课程类型'),['大班课']);
+    assert.equal(await types.getByRole('checkbox').count(),5);
     assert((await options('课程名')).every(label=>label.includes('理8班')));
     await page.getByRole('button',{name:'筛选',exact:true}).click();
     await page.waitForFunction(()=>Array.from(document.querySelectorAll('.ant-statistic')).some(el=>el.textContent.includes('应收学费')&&el.textContent.includes('100.00')));
+    const summaries=page.locator('.fee-summaries');
+    assert.equal(await summaries.locator('table:visible').count(),2);
+    for(const [name,person] of [['机构学生甲','学生'],['教师甲','老师']]) {
+      await summaries.getByRole('button',{name,exact:true}).click();
+      assert(await page.locator('.fee-body').getByText(name,{exact:true}).count()>0);
+      await page.getByRole('button',{name:'清除姓名筛选'}).click();
+      await page.getByText('按'+person+'分组',{exact:true}).click();
+      assert(await page.locator('.fee-group').count()>0);
+      await page.getByText('逐课明细',{exact:true}).click();
+      await page.getByRole('button',{name:'列设置'}).click();
+      await page.locator('.ant-popover:visible').getByLabel('时段',{exact:true}).uncheck();
+      await summaries.locator('h3').first().click();
+      assert.equal(await page.locator('.fee-body th').getByText('时段',{exact:true}).count(),0);
+    }
     const output=path.join(root,'output/playwright/revenue-facets-20261001');fs.mkdirSync(output,{recursive:true});
     await page.screenshot({path:path.join(output,'jianren-september-october.png'),fullPage:true});
     await date('开始日期','2026-10-01');

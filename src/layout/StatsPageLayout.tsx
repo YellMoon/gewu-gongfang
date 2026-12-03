@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { Card } from 'antd';
 import { DownOutlined, RightOutlined } from '@ant-design/icons';
 
 interface StatsPageLayoutProps {
@@ -7,80 +6,40 @@ interface StatsPageLayoutProps {
   metrics: React.ReactNode;
   summary: React.ReactNode;
   details: React.ReactNode;
+  lastRefresh: string;
 }
 
-const StatsPageLayout: React.FC<StatsPageLayoutProps> = ({
-  filters,
-  metrics,
-  summary,
-  details,
-}) => {
-  const [filtersCollapsed, setFiltersCollapsed] = useState(false);
-  const [metricsCollapsed, setMetricsCollapsed] = useState(false);
+function ReportSection({ label, className, children, lastRefresh }: {
+  label: string;
+  className: string;
+  children: React.ReactNode;
+  lastRefresh?: string;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const action = (expanded ? '收起' : '展开') + label;
+  return (
+    <section className={className} aria-label={label}>
+      <div className="fee-section-controls">
+        {lastRefresh && <small>上次刷新：{lastRefresh}</small>}
+        <button className="fee-toggle" aria-label={action} title={action}
+          aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? <DownOutlined /> : <><RightOutlined /> {label}</>}
+        </button>
+      </div>
+      {expanded && children}
+    </section>
+  );
+}
 
+export default function StatsPageLayout({ filters, metrics, summary, details, lastRefresh }: StatsPageLayoutProps) {
   return (
     <div className="stats-page-layout">
       <div className="stats-page-layout__sticky">
-        <Card 
-          className="stats-page-layout__filters" 
-          size="small"
-          title={
-            <div 
-              style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8 }}
-              role="button"
-              tabIndex={0}
-              aria-expanded={!filtersCollapsed}
-              onClick={() => setFiltersCollapsed(value => !value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault();
-                  setFiltersCollapsed(value => !value);
-                }
-              }}
-            >
-              {filtersCollapsed ? <RightOutlined /> : <DownOutlined />}
-              <span>筛选条件</span>
-            </div>
-          }
-        >
-          {!filtersCollapsed && filters}
-        </Card>
-
-        <Card 
-          className="stats-page-layout__metrics"
-          size="small"
-          title={
-            <div 
-              style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8 }}
-              role="button"
-              tabIndex={0}
-              aria-expanded={!metricsCollapsed}
-              onClick={() => setMetricsCollapsed(value => !value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault();
-                  setMetricsCollapsed(value => !value);
-                }
-              }}
-            >
-              {metricsCollapsed ? <RightOutlined /> : <DownOutlined />}
-              <span>关键指标</span>
-            </div>
-          }
-        >
-          {!metricsCollapsed && metrics}
-        </Card>
+        <ReportSection label="费用概览" className="stats-page-layout__metrics" lastRefresh={lastRefresh}>{metrics}</ReportSection>
+        <ReportSection label="筛选条件" className="stats-page-layout__filters">{filters}</ReportSection>
       </div>
-
-      <div className="stats-page-layout__summary">
-        {summary}
-      </div>
-
-      <div className="stats-page-layout__details">
-        {details}
-      </div>
+      {summary && <div className="stats-page-layout__summary">{summary}</div>}
+      <div className="stats-page-layout__details">{details}</div>
     </div>
   );
-};
-
-export default StatsPageLayout;
+}
