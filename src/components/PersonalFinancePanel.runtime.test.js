@@ -229,6 +229,23 @@ test('actual TSX: confirmed import uses precisely the reviewed file/account/mapp
   const reviewed=structuredClone(h.callsFor('previewFile')[0].args[0]);h.click('确认整批导入');await tick();const submitted=h.callsFor('importFile')[0];assert.ok(submitted);
   for(const key of ['filename','base64','financialAccountId','fieldMapping'])assert.deepEqual(submitted.args[0][key],reviewed[key],key+' matches preview');assert.ok(submitted.args[1],'whole-batch import retains a stable idempotency key');h.unmount();
 });
+test('summary cards distinguish a billed amount, unknown total debt, and a partial savings balance', async () => {
+  const h = await panel();
+  const component = h.all().find(node => node.type?.name === 'FinanceBalanceGroups').type;
+  const accounts = [{id:'card',label:'信用卡',verifiedBalance:{balanceKind:'billed_debt',asOf:'2026-10-30',balanceMinor:'-1234'}}];
+  const groups = [
+    {key:'credit',currency:'CNY',accountIds:['card'],knownCount:0,unknownCount:1,billedDebtCount:1,billedDebtMinor:'1234'},
+    {key:'savings',currency:'CNY',accountIds:['bank1','bank2'],knownCount:1,unknownCount:1,knownBalanceMinor:'0'}
+  ];
+  const props = {groups,accounts,ready:true,currency:'CNY',onSelect(){}};
+  const cards = component(props);
+  assert.match(text(cards),/信用卡账单应还12\.34/);
+  assert.match(text(cards),/总欠款待核对/);
+  assert.match(text(cards),/储蓄卡账户余额0\.00/);
+  assert.match(text(cards),/已知 1 个账户，另有 1 个待核对/);
+  assert.doesNotMatch(text(component({...props,ready:false})),/12\.34/);
+});
+
 test('actual TSX: failed balance save keeps the editor open and can retry', async () => {
   const h = await panel();
   h.responses.set('createBalanceSnapshot', () => Promise.reject(new Error('synthetic cloud rejection')));
