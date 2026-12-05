@@ -26,10 +26,14 @@ function transactionIdentity(provider,record,fileHash,ordinal){
  return hash({provider,transaction:record.sourceTransactionId,...refundEvent});
 }
 function scope(input){const a=input?.actor;if(!object(a)||typeof a.accountId!=='string'||!a.accountId.trim()||!Array.isArray(a.roles)||!a.roles.some(r=>['teacher','super_admin'].includes(r)))throw failure('ACCESS_DENIED');return [text(input.tenantId,128),text(a.accountId)];}
-const ACCOUNT_KEYS=['id','label','provider','type','maskedIdentifier','currency','openingBalanceMinor','openingDate','status','sourceProduct','balanceConvention','mortgage','installmentLoan','securitiesHistory','withdrawalFeeEstimation','settledLoanEpisodes','fundsRole','walletWithdrawalDestinations','historicalCardBindings','counterpartySettlement','creditFinancing','creditRepaymentBenefits','investmentIncomePolicy','recalledProductFunding','storedValueTopUps','observedDayBalances','termDeposit','wechatRefundEstimates','ownerWalletExpenseAttributions','ownerAlipayFundingDefaults',...POLICY_KEYS];
+const ACCOUNT_KEYS=['id','label','provider','type','maskedIdentifier','currency','openingBalanceMinor','openingDate','status','balanceTracking','sourceProduct','balanceConvention','mortgage','installmentLoan','securitiesHistory','withdrawalFeeEstimation','settledLoanEpisodes','fundsRole','walletWithdrawalDestinations','historicalCardBindings','counterpartySettlement','creditFinancing','creditRepaymentBenefits','investmentIncomePolicy','recalledProductFunding','storedValueTopUps','observedDayBalances','termDeposit','wechatRefundEstimates','ownerWalletExpenseAttributions','ownerAlipayFundingDefaults',...POLICY_KEYS];
 function accountData(value,accountId){
  if(!object(value)||Object.keys(value).some(k=>!ACCOUNT_KEYS.includes(k)&&!READ_METADATA_KEYS.includes(k)))throw failure('INPUT_INVALID');
  const account={id:accountId||value.id||id('finance_account'),label:value.label,provider:value.provider,type:value.type,maskedIdentifier:value.maskedIdentifier??'',currency:value.currency,openingBalanceMinor:value.openingBalanceMinor??null,openingDate:value.openingDate??null,status:value.status??'active'};
+ if(value.balanceTracking!==undefined){
+  if(!['tracked','payments_only','expense_transit_topups'].includes(value.balanceTracking))throw failure('INPUT_INVALID');
+  account.balanceTracking=value.balanceTracking;
+ }
  if(value.balanceConvention!==undefined){if(value.balanceConvention!=='signed')throw failure('INPUT_INVALID');account.balanceConvention='signed';}
  if(value.counterpartySettlement!==undefined){if(account.type!=='receivable'||account.balanceConvention!=='signed'||value.sourceProduct!==undefined)throw failure('INPUT_INVALID');account.counterpartySettlement=require('../../shared/personal-finance/counterpartySettlements').validateCounterpartySettlement(value.counterpartySettlement);}
  if(value.creditFinancing!==undefined){if(account.type!=='credit_card'||account.currency!=='CNY'||value.sourceProduct!==undefined)throw failure('INPUT_INVALID');account.creditFinancing=require('../../shared/personal-finance/creditFinancing').validateCreditFinancing(value.creditFinancing);}

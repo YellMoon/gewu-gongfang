@@ -203,7 +203,15 @@ function buildFinanceView(ledger,options={},internalMode) {
     if(receipt)for(const id of receipt.onwardObservationIds){if(posTuitionRoutes.has(id)&&posTuitionRoutes.get(id).sourceObservationId!==receipt.sourceObservationId)conflictingPosRoutes.add(id);else posTuitionRoutes.set(id,receipt);}
   }
   for(const id of conflictingPosRoutes)posTuitionRoutes.delete(id);
+  const expenseTransitAccounts=new Set(accounts.filter(a=>a.balanceTracking==='expense_transit_topups').map(a=>a.id));
   const storedValueTopUps=require('./storedValueTopUps').findStoredValueTopUps(originalObservations,accounts,{annotatedIds:new Set((ledger.annotations||[]).map(a=>a.observationId)),links:ledger.links||[]});
+  const expenseTransitIds=new Set();
+  for(const [id,topup] of storedValueTopUps){
+    if(expenseTransitAccounts.has(topup.receivingAccountId)){
+      expenseTransitIds.add(id);
+      storedValueTopUps.delete(id);
+    }
+  }
   const receiptPlans=paymentAllocationPlans(latestAnnotations,accounts,originalObservations,ledger.links||[]),receiptPlanBySource=new Map(receiptPlans.map(p=>[p.sourceObservationId,p]));
   const proofCashPostings=require('./balanceCashPostings').findBalanceProofCashPostings(originalObservations,accounts,{annotatedIds:new Set((ledger.annotations||[]).map(a=>a.observationId)),cashTimingAnnotatedIds:require('./balanceCashPostings').purposeOnlyCashTimingAnnotationIds(originalObservations,ledger.annotations||[],accounts),links:ledger.links||[]});
   for(const [id,p]of require('./partialMerchantCash').findPartialMerchantCash(ledger,latestAnnotations))if(!proofCashPostings.has(id))proofCashPostings.set(id,p);
@@ -243,6 +251,7 @@ function buildFinanceView(ledger,options={},internalMode) {
       if(studioRoute&&annotated.kind==='transfer'&&annotated.automaticClassification?.financialAccountId===studioRoute.studioAccountId)annotated.automaticClassification={...annotated.automaticClassification,cashRouteEvidence:'owner_confirmed_pos_tuition_onward',evidenceObservationIds:[studioRoute.sourceObservationId,o.id]};
       return o.provider==='alipay'&&o.description==='\u6570\u5b57\u4eba\u6c11\u5e01\u8f6c\u8d26'?refreshHistoricalInvestmentRoute(annotated,accounts):annotated;
     }
+    if(expenseTransitIds.has(o.id)||(expenseTransitAccounts.size&&o.kind==='transfer'&&o.direction==='debit'&&o.status==='completed'&&/(?:公交卡|交通卡|杭州通)(?:电子(?:公交)?卡|CVM)?充值/.test(o.description||'')))return {...o,kind:'expense',category:'公共交通'};
     if(storedValueTopUps.has(o.id))return {...o,kind:'transfer',category:'\u4ea4\u901a\u5361\u5145\u503c',storedValueTopUp:storedValueTopUps.get(o.id)};
     if(returnedWechatTransferPurposes.has(o.id))return {...o,...returnedWechatTransferPurposes.get(o.id)};
     const confirmedSettlement=!settlementPolicyOverrides.has(settlementSourceKey(o))&&inferredSettlementAccount(o,accounts);

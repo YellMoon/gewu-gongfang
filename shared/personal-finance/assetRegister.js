@@ -111,7 +111,8 @@ function buildAssetRegister(ledger){
  const counterAccountCache=new WeakMap(),fundingMatchCache=new Map();
  const counterAccountFor=o=>{if(!counterAccountCache.has(o))counterAccountCache.set(o,annotatedCounterAccount(o,annotations.get(o.id),accounts));return counterAccountCache.get(o);};
  const fundingMatches=(o,a)=>{let currencies=fundingMatchCache.get(o.paymentChannel);if(!currencies){currencies=new Map();fundingMatchCache.set(o.paymentChannel,currencies);}if(!currencies.has(o.currency)){const f=fundingIdentity(o.paymentChannel);currencies.set(o.currency,new Set(f?accounts.filter(candidate=>sameBankAccount(candidate,f,o.currency)).map(candidate=>candidate.id):[]));}return currencies.get(o.currency).has(a.id);};
- const accountRows=accounts.map(a=>{
+ // Keep payment sources available for transaction attribution even when their balances are outside the register.
+ const accountRows=accounts.filter(a=>a.balanceTracking!=='payments_only'&&a.balanceTracking!=='expense_transit_topups').map(a=>{
   const evidence=records.filter(o=>o.financialAccountId===a.id||historicalFunding.get(o.id)?.financialAccountId===a.id||matchesMortgage(o,a.mortgage||a.mortgageEvidence)||o.accountRelations?.some(r=>r.financialAccountId===a.id)||counterAccountFor(o)?.id===a.id||(()=>{const effective=recalledRoutes.get(o.id);return effective&&(effective.recalledAccountRouteEvidence.sourceAccountId===a.id||effective.recalledAccountRouteEvidence.activity==='investment_withdrawal_receipt'&&effective.accountRelations?.some(r=>r.financialAccountId===a.id));})()||fundingMatches(o,a));
   if(merchantClaimEvidence.has(a.id))for(const o of records)if(merchantClaimEvidence.get(a.id).has(o.id)&&!evidence.includes(o))evidence.push(o);
   const nativeMortgageModel=nativeMortgage.models.find(m=>m.financialAccountId===a.id);if(nativeMortgageModel)for(const o of records)if(nativeMortgageModel.proofObservationIds.includes(o.id)&&!evidence.includes(o))evidence.push(o);
