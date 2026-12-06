@@ -74,14 +74,14 @@ async function expectValue(locator, value) {
       await page.goto('http://localhost:9876/');
       for (const script of [
         'react/umd/react.production.min.js', 'react-dom/umd/react-dom.production.min.js',
-        'dayjs/dayjs.min.js', 'dayjs/plugin/weekOfYear.js', 'dayjs/plugin/isoWeek.js', 'antd/dist/antd.min.js',
+        'dayjs/dayjs.min.js', 'dayjs/plugin/weekOfYear.js', 'dayjs/plugin/isoWeek.js', 'antd/dist/antd.min.js', '@ant-design/icons/dist/index.umd.min.js',
       ]) await page.addScriptTag({ path: path.join(root, 'node_modules', script) });
       for (const style of ['src/index.css', 'src/pages/ScheduleCalendar.css', 'src/pages/ScheduleEditor.css']) {
         await page.addStyleTag({ path: path.join(root, style) });
       }
       await page.evaluate(({ modules, dependencies, entry, course }) => {
         const external = {
-          react: window.React, 'react-dom': window.ReactDOM, antd: window.antd, dayjs: window.dayjs,
+          react: window.React, 'react-dom': window.ReactDOM, antd: window.antd, '@ant-design/icons': window.icons, dayjs: window.dayjs,
           'dayjs/plugin/weekOfYear': window.dayjs_plugin_weekOfYear,
           'dayjs/plugin/isoWeek': window.dayjs_plugin_isoWeek,
           uuid: { v4: () => crypto.randomUUID() },
@@ -165,6 +165,13 @@ async function expectValue(locator, value) {
     const readSaved = () => page.evaluate(() => window.dbService.getAllSchedules());
     await load();
     const refresh = page.getByRole('button', { name: '刷新课程信息', exact: true });
+    const undo = page.getByRole('button', { name: '撤销', exact: true });
+    const redo = page.getByRole('button', { name: '重做', exact: true });
+    for (const button of [undo, redo]) {
+      assert(await button.isDisabled());
+      assert.equal(await button.locator('svg').count(), 1);
+      assert.equal(await button.innerText(), '');
+    }
     const firstDay = page.getByRole('textbox', { name: '开始日期' });
     assert.equal(await firstDay.isVisible(), false);
     await refresh.click();
@@ -261,6 +268,11 @@ async function expectValue(locator, value) {
     const created = await readSaved();
     assert.equal(created.length, 2);
     assert.deepEqual(created.map(item => new Date(item.start_time).getUTCDate()), [24, 26]);
+    await undo.click();
+    await page.waitForFunction(() => window.dbService.getAllSchedules().length === 0);
+    await redo.click();
+    await page.waitForFunction(() => window.dbService.getAllSchedules().length === 2);
+    assert.deepEqual(await readSaved(), created);
     const newPricings = [{ ...course.student_pricings[0], status: 3 }, course.student_pricings[1]];
     for (const lesson of created) {
       assert.deepEqual(lesson.student_pricings, newPricings);

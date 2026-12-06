@@ -2,6 +2,7 @@ import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import {
   Modal, Form, InputNumber, Select, DatePicker, TimePicker, Divider, Card, Button, message, Space, Dropdown, Popover
 } from 'antd';
+import { RedoOutlined, UndoOutlined } from '@ant-design/icons';
 import { createPortal } from 'react-dom';
 import './ScheduleCalendar.css';
 import type { MenuProps } from 'antd';
@@ -1995,13 +1996,17 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
                 <Button
                   onClick={undo}
                   disabled={history.past.length === 0}
+                  icon={<UndoOutlined />}
+                  aria-label="撤销"
                   title="撤销 (Ctrl+Z)"
-                >撤销</Button>
+                />
                 <Button
                   onClick={redo}
                   disabled={history.future.length === 0}
-                  title="恢复 (Ctrl+Y)"
-                >恢复</Button>
+                  icon={<RedoOutlined />}
+                  aria-label="重做"
+                  title="重做 (Ctrl+Y)"
+                />
                 <Button type="primary" onClick={handleAddSchedule}>排课</Button>
                 <Divider type="vertical" />
                 <Popover
