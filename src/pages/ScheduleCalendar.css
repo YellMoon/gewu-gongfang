@@ -36,7 +36,16 @@
 .calendar-week-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
 
 .course-calendar-page .schedule-workspace__toolbar { box-shadow: none; }
-.course-calendar-page .schedule-workspace__toolbar .ant-card-body { overflow-x: auto; }
+.course-calendar-page .schedule-workspace__toolbar .ant-card-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  overflow-x: auto;
+}
+.course-calendar-page .schedule-workspace__toolbar .ant-card-body::before,
+.course-calendar-page .schedule-workspace__toolbar .ant-card-body::after { display: none; }
+.schedule-toolbar__notice { color: var(--app-success, #1f8a5b); }
 .schedule-toolbar { white-space: nowrap; }
 .schedule-toolbar .ant-picker { width: 123px; }
 .schedule-toolbar .ant-divider-vertical { margin-inline: 3px; }

@@ -1202,6 +1202,12 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
   const [batchDateStepDays, setBatchDateStepDays] = useState(1);
   const [refreshDateRange, setRefreshDateRange] = useState<[Dayjs, Dayjs] | null>([initialMonday, initialMonday.add(13, 'day')]);
   const [refreshRangeOpen, setRefreshRangeOpen] = useState(false);
+  const [refreshNotice, setRefreshNotice] = useState<{ text: string } | null>(null);
+  useEffect(() => {
+    if (!refreshNotice) return;
+    const timer = window.setTimeout(() => setRefreshNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [refreshNotice]);
   const [modalTeacherId, setModalTeacherId] = useState<string | undefined>(undefined);
   const editorCourseId: string | undefined = Form.useWatch('courseId', form);
   const editorDuration: number | undefined = Form.useWatch('duration', form);
@@ -1887,7 +1893,7 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
       .map(s => s.id);
     const { next, count } = applyCourseRefresh(schedules, targetIds, (courseId: string) => db?.getAllCourses?.()?.find((c: any) => c.id === courseId));
     setSchedulesWithHistory(next);
-    message.success(`已更新 ${count} 条课程信息`);
+    setRefreshNotice({ text: `已更新 ${count} 条课程信息` });
   }
 
   function handleRefreshSelectedSchedules(ids: string[], includeFollowing = false) {
@@ -1939,7 +1945,7 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
     } else {
       setSchedulesWithHistory(next);
     }
-    message.success(`已更新 ${count} 条课程信息`);
+    setRefreshNotice({ text: `已更新 ${count} 条课程信息` });
   }
 
   const upcomingHolidays = getUpcomingHolidays();
@@ -2048,6 +2054,7 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
                   <Button aria-expanded={refreshRangeOpen}>刷新课程信息</Button>
                 </Popover>
               </Space>
+              <span className="schedule-toolbar__notice" role="status">{refreshNotice?.text}</span>
             </Card>
             <div className="schedule-workspace__board" ref={containerRef}>
               <div data-anchor="true" style={{ position: 'relative' }}>

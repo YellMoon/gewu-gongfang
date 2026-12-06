@@ -190,6 +190,28 @@ async function expectValue(locator, value) {
     assert.equal(askedToOverwrite, true);
     assert.deepEqual(await readSaved(), beforeRefresh);
     await firstDay.waitFor({ state: 'hidden' });
+    await refresh.click();
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: '确认刷新范围' }).click();
+    const notice = page.getByRole('status').filter({ hasText: '已更新 0 条课程信息' });
+    await notice.waitFor();
+    assert.equal(await page.locator('.ant-message-notice').count(), 0);
+    for (const width of [1200, 1366]) {
+      await page.setViewportSize({ width, height: 800 });
+      const bounds = await notice.evaluate(el => {
+        const card = el.closest('.schedule-workspace__toolbar');
+        return {
+          text: el.getBoundingClientRect().toJSON(),
+          controls: [...card.querySelectorAll('.schedule-toolbar button, .schedule-toolbar .ant-picker')]
+            .map(control => control.getBoundingClientRect().toJSON()),
+        };
+      });
+      assert(bounds.text.width > 0 && bounds.text.left >= 0 && bounds.text.right <= width);
+      for (const box of bounds.controls) {
+        assert(bounds.text.left >= box.right || bounds.text.top >= box.bottom, 'refresh feedback overlaps a control');
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
     const jump = page.locator('.schedule-toolbar__jump-date');
     assert((await jump.boundingBox()).width <= 36);
     await jump.getByRole('textbox', { name: '选择日期' }).focus();

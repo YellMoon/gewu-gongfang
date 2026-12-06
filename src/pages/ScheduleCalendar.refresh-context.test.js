@@ -92,6 +92,7 @@ function loadCore(code, env) {
         state.rows = typeof next === 'function' ? next(state.rows) : next;
         if (persist) state.writes++;
       },
+      setRefreshNotice: notice => state.notices.push(notice.text),
       message: { warning: text => state.warnings.push(text), error: text => state.errors.push(text), success: text => state.notices.push(text) },
     };
     const handler = loadCore(calendar, env);

@@ -11,7 +11,7 @@ async function verify(){
    const versions=[true,false].map(old=>{const types=load(source('src/types/index.ts',old));const financial=load(source('src/utils/financialDetails.ts',old),name=>name==='../types'?types:require(name));return {code:source('src/pages/ScheduleCalendar.tsx',old),financial,old};});
   function run(v,rows,courses,range,accept=true){
    const state={rows,writes:0,warnings:[],notices:[],prompts:[]};
-   const env={schedules:rows,refreshDateRange:range,dayjs,normalizeRefreshDateRange,window:{confirm:text=>{state.prompts.push(text);return accept;},dbService:{getAllCourses:()=>courses}},
+   const env={setRefreshNotice:notice=>state.notices.push(notice.text),schedules:rows,refreshDateRange:range,dayjs,normalizeRefreshDateRange,window:{confirm:text=>{state.prompts.push(text);return accept;},dbService:{getAllCourses:()=>courses}},
     buildCourseRefreshFinancialSnapshot:v.financial.buildCourseRefreshFinancialSnapshot,setSchedulesWithHistory:next=>{state.rows=next;state.writes++;},message:{warning:text=>state.warnings.push(text),success:text=>state.notices.push(text)}};
    const names=['stripCourseSystemPrefix','getCourseDisplayName','handleRefreshCourseInfo'];if(!v.old)names.splice(2,0,'applyCourseRefresh');
    if(!v.fn)v.fn=new Function(...Object.keys(env),ts.transpileModule(names.map(name=>named(v.code,name)).join('\n')+'\nhandleRefreshCourseInfo();',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText);
