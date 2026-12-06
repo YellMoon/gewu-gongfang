@@ -120,8 +120,11 @@ async function expectValue(locator, value) {
     }
 
     async function select(dialog, field, option) {
-      await dialog.getByRole('combobox', { name: field, exact: true }).locator('xpath=ancestor::div[contains(@class,"ant-select-selector")]').click();
-      const options = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content');
+      const combo = dialog.getByRole('combobox', { name: field, exact: true });
+      await combo.locator('xpath=ancestor::div[contains(@class,"ant-select-selector")]').click();
+      const listId = await combo.getAttribute('aria-controls');
+      const options = page.locator('.ant-select-dropdown').filter({ has: page.locator('[id="' + listId + '"]') })
+        .locator('.ant-select-item-option-content');
       await options.filter({ hasText: new RegExp('^' + option + '$') }).click();
     }
 
@@ -161,6 +164,25 @@ async function expectValue(locator, value) {
 
     const readSaved = () => page.evaluate(() => window.dbService.getAllSchedules());
     await load();
+    const refresh = page.getByRole('button', { name: '刷新课程信息', exact: true });
+    const firstDay = page.getByRole('textbox', { name: '开始日期' });
+    assert.equal(await firstDay.isVisible(), false);
+    await refresh.click();
+    await expectValue(firstDay, '2026-11-23');
+    await firstDay.click();
+    await page.locator('.ant-picker-dropdown:visible [title="2026-11-24"]').click();
+    await expectValue(firstDay, '2026-11-24');
+    await expectValue(page.getByRole('textbox', { name: '截止日期' }), '2026-12-06');
+    const beforeRefresh = await readSaved();
+    let askedToOverwrite = false;
+    page.once('dialog', async dialog => {
+      askedToOverwrite = dialog.message().includes('覆盖');
+      await dialog.dismiss();
+    });
+    await page.getByRole('button', { name: '确认刷新范围' }).click();
+    assert.equal(askedToOverwrite, true);
+    assert.deepEqual(await readSaved(), beforeRefresh);
+    await firstDay.waitFor({ state: 'hidden' });
     const jump = page.locator('.schedule-toolbar__jump-date');
     assert((await jump.boundingBox()).width <= 36);
     await jump.getByRole('textbox', { name: '选择日期' }).focus();

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import {
-  Modal, Form, InputNumber, Select, DatePicker, TimePicker, Divider, Card, Button, message, Space, Dropdown
+  Modal, Form, InputNumber, Select, DatePicker, TimePicker, Divider, Card, Button, message, Space, Dropdown, Popover
 } from 'antd';
 import { createPortal } from 'react-dom';
 import './ScheduleCalendar.css';
@@ -1200,6 +1200,7 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
   const [batchDates, setBatchDates] = useState<Dayjs[]>([dayjs()]);
   const [batchDateStepDays, setBatchDateStepDays] = useState(1);
   const [refreshDateRange, setRefreshDateRange] = useState<[Dayjs, Dayjs] | null>([initialMonday, initialMonday.add(13, 'day')]);
+  const [refreshRangeOpen, setRefreshRangeOpen] = useState(false);
   const [modalTeacherId, setModalTeacherId] = useState<string | undefined>(undefined);
   const editorCourseId: string | undefined = Form.useWatch('courseId', form);
   const editorDuration: number | undefined = Form.useWatch('duration', form);
@@ -2003,26 +2004,44 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
                 >恢复</Button>
                 <Button type="primary" onClick={handleAddSchedule}>排课</Button>
                 <Divider type="vertical" />
-                <DatePicker
-                  placeholder="开始日期"
-                  value={refreshDateRange?.[0] || undefined}
-                  onChange={(date) => setRefreshDateRange(prev => updateRefreshDateRangeBoundary(prev, 'start', date) as [Dayjs, Dayjs])}
-                  format="YYYY-MM-DD"
-                  allowClear={false}
-                />
-                <DatePicker
-                  placeholder="截止日期"
-                  value={refreshDateRange?.[1] || undefined}
-                  onChange={(date) => setRefreshDateRange(prev => updateRefreshDateRangeBoundary(prev, 'end', date) as [Dayjs, Dayjs])}
-                  format="YYYY-MM-DD"
-                  allowClear={false}
-                />
-                <Button
-                  onClick={handleRefreshCourseInfo}
-                  title="刷新日期范围内所有排课的课程信息"
+                <Popover
+                  trigger="click"
+                  placement="bottomRight"
+                  open={refreshRangeOpen}
+                  onOpenChange={setRefreshRangeOpen}
+                  title="刷新范围内所有老师的排课"
+                  content={
+                    <Space direction="vertical" size={12}>
+                      <Space>
+                        <DatePicker
+                          aria-label="开始日期"
+                          placeholder="开始日期"
+                          value={refreshDateRange?.[0] || undefined}
+                          onChange={(date) => setRefreshDateRange(prev => updateRefreshDateRangeBoundary(prev, 'start', date) as [Dayjs, Dayjs])}
+                          format="YYYY-MM-DD"
+                          allowClear={false}
+                          getPopupContainer={trigger => trigger.parentElement!}
+                        />
+                        <span>至</span>
+                        <DatePicker
+                          aria-label="截止日期"
+                          placeholder="截止日期"
+                          value={refreshDateRange?.[1] || undefined}
+                          onChange={(date) => setRefreshDateRange(prev => updateRefreshDateRangeBoundary(prev, 'end', date) as [Dayjs, Dayjs])}
+                          format="YYYY-MM-DD"
+                          allowClear={false}
+                          getPopupContainer={trigger => trigger.parentElement!}
+                        />
+                      </Space>
+                      <Button onClick={() => {
+                        setRefreshRangeOpen(false);
+                        handleRefreshCourseInfo();
+                      }}>确认刷新范围</Button>
+                    </Space>
+                  }
                 >
-                  刷新课程信息
-                </Button>
+                  <Button aria-expanded={refreshRangeOpen}>刷新课程信息</Button>
+                </Popover>
               </Space>
             </Card>
             <div className="schedule-workspace__board" ref={containerRef}>
