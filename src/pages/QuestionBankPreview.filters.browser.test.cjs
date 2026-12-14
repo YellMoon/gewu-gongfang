@@ -83,6 +83,10 @@ function compile() {
   await page.screenshot({path:path.join(output,'00-compact-first-screen-1366.png'),fullPage:false});
   for (const width of [1024, 1366]) {
     await page.setViewportSize({width,height:768});
+    // Measure the final columns after the 1100px breakpoint transition.
+    await page.locator('.qb-preview-main, .qb-preview-sidebar').evaluateAll(async columns => {
+      await Promise.all(columns.flatMap(column => column.getAnimations()).map(animation => animation.finished));
+    });
     if (width===1024) {
       const directory=page.getByRole('button',{name:'知识目录',exact:true});
       await directory.waitFor();
@@ -102,7 +106,7 @@ function compile() {
     assert(layout.gap>=8 && layout.withinFilters && layout.aboveResults && layout.insideViewport,'basket has its own space beside filters at '+width);
   }
   const firstCard=await page.locator('.qb-question-card').first().boundingBox();
-  assert(firstCard && firstCard.y+firstCard.height<=768,'default merged filters must leave a complete question card visible at 1366x768 with the application header');
+  assert(firstCard && firstCard.y+firstCard.height<=768,'default merged filters must leave a complete question card visible at 1366x768 with the application header: '+JSON.stringify(firstCard));
   assert.equal(await page.getByRole('button',{name:'更多筛选',exact:true}).count(),0);
   const metadataBoxes=await Promise.all(['sources','regions','schools'].map(id=>page.locator('[data-filter-row="'+id+'"]').boundingBox()));
   assert(metadataBoxes.every(box=>Math.abs(box.y-metadataBoxes[0].y)<1),'paper, region and school filters share one compact row');

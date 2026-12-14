@@ -30,7 +30,7 @@ async function run(refreshError) {
 }
 (async () => {
   const offline = await run(Object.assign(new Error('ONLINE_DESKTOP_SESSION_REQUIRED'), { code: 'ONLINE_DESKTOP_SESSION_REQUIRED' }));
-  assert.match(offline.errors.at(-1), /本地/);
+  assert.match(offline.errors.at(-1), /暂时无法更新题库.*本机保存的试题/);
   const online = await run();
   assert.equal(online.errors.at(-1), '');
   console.log('question editor offline cached draft loading checks passed');
