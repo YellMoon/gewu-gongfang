@@ -28,7 +28,9 @@ async function verify(){
    const cloudRows=oldRows.map(s=>({...s,start_time:dayjs(s.start_time).toISOString(),end_time:dayjs(s.end_time).toISOString()}));
    let range=[dayjs('2026-09-07'),dayjs('2026-09-20')];if(reversed)range.reverse();
    const before=JSON.stringify({oldRows,cloudRows,course}),old=run(versions[0],oldRows,[course],range),current=run(versions[1],cloudRows,[course],range);
-   const normalize=state=>({...state,rows:state.rows.map(s=>({...s,start_time:dayjs(s.start_time).toISOString(),end_time:dayjs(s.end_time).toISOString()}))});
+   assert.equal(current.prompts.length,1);
+   assert.match(current.prompts[0],/2026-09-07 至 2026-09-20 的 3 节排课[\s\S]*学生学费、老师课时费、出勤状态和课程明细/);
+   const normalize=state=>({...state,prompts:state.prompts.length,rows:state.rows.map(s=>({...s,start_time:dayjs(s.start_time).toISOString(),end_time:dayjs(s.end_time).toISOString()}))});
    assert.deepEqual(normalize(current),normalize(old));assert.equal(current.writes,1);assert.match(current.notices[0],/3/);
    for(const index of [0,4,5])assert.deepEqual(current.rows[index],cloudRows[index]);
    for(const index of [1,2,3]){const row=current.rows[index];assert.equal(row.room,course.room_name);assert.equal(row.billing_unit,billing_unit);assert.equal(row.teacher_fee_mode,teacher_fee_mode);assert.deepEqual(row.student_pricings,course.student_pricings);assert.equal(row.notes,'Preserve note');assert.equal(row.start_time,cloudRows[index].start_time);}

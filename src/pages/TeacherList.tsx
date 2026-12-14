@@ -155,7 +155,7 @@ const TeacherList: React.FC = () => {
         return false;
       }
       if (!offline(error)) {
-        message.error('\u4e91\u7aef\u6559\u5e08\u8d44\u6599\u5199\u5165\u5931\u8d25\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5');
+        message.error('教师资料保存失败，请稍后重试');
         return false;
       }
       stageLocalDraft();
@@ -225,7 +225,7 @@ const TeacherList: React.FC = () => {
           columns={columns} 
           dataSource={teachers} 
           rowKey="id"
-          pagination={{ pageSize: 20 }}
+          pagination={{ pageSize: 20, hideOnSinglePage: true }}
         />
       }
       modalOpen={modalVisible}

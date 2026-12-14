@@ -322,7 +322,7 @@ const CourseList: React.FC = () => {
         return false;
       }
       if (!isOfflineCloudFailure(error)) {
-        message.error('\u4e91\u7aef\u8bfe\u7a0b\u5199\u5165\u5931\u8d25\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5');
+        message.error('课程保存失败，请稍后重试');
         return false;
       }
       stageLocalDraft();
@@ -433,6 +433,7 @@ const CourseList: React.FC = () => {
       title: '学费', 
       dataIndex: 'price_tuition', 
       key: 'price_tuition',
+      align: 'right' as const,
       width: 84,
       render: displayCourseFee
     },
@@ -440,6 +441,7 @@ const CourseList: React.FC = () => {
       title: '课时费', 
       dataIndex: 'price_teacher', 
       key: 'price_teacher',
+      align: 'right' as const,
       width: 84,
       render: displayCourseFee
     },
@@ -447,6 +449,7 @@ const CourseList: React.FC = () => {
       title: '状态',
       dataIndex: 'active',
       key: 'active',
+      align: 'center' as const,
       width: 76,
       render: (active: boolean, record: Course) => (
         <Button
@@ -547,7 +550,7 @@ const CourseList: React.FC = () => {
           columns={columns} 
           dataSource={filteredCourses} 
           rowKey="id"
-          pagination={{ pageSize: 20 }}
+          pagination={{ pageSize: 20, hideOnSinglePage: true }}
           size="small"
           scroll={{ x: 1090 }}
         />

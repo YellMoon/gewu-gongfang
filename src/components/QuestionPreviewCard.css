@@ -14,10 +14,8 @@
   transform: none;
 }
 
-.qb-question-card--in-basket .qb-card-main,
-.qb-question-card--in-basket .qb-card-source-line {
-  opacity: 0.46;
-}
+.qb-question-card--in-basket { box-shadow: inset 3px 0 #2676b8; }
+.qb-question-card--in-basket .qb-card-source-line { color:#526479; }
 
 .qb-card-main {
   display: grid;

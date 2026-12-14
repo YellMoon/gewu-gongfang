@@ -124,7 +124,7 @@ const InstitutionManager: React.FC = () => {
           columns={columns} 
           dataSource={institutions} 
           rowKey="id"
-          pagination={{ pageSize: 20 }}
+          pagination={{ pageSize: 20, hideOnSinglePage: true }}
         />
       )}
       modalOpen={modalVisible}

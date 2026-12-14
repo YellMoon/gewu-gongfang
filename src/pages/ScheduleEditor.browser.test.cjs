@@ -164,7 +164,7 @@ async function expectValue(locator, value) {
 
     const readSaved = () => page.evaluate(() => window.dbService.getAllSchedules());
     await load();
-    const refresh = page.getByRole('button', { name: '刷新课程信息', exact: true });
+    const refresh = page.getByRole('button', { name: '批量更新排课', exact: true });
     const undo = page.getByRole('button', { name: '撤销', exact: true });
     const redo = page.getByRole('button', { name: '重做', exact: true });
     for (const button of [undo, redo]) {
@@ -181,19 +181,13 @@ async function expectValue(locator, value) {
     await expectValue(firstDay, '2026-11-24');
     await expectValue(page.getByRole('textbox', { name: '截止日期' }), '2026-12-06');
     const beforeRefresh = await readSaved();
-    let askedToOverwrite = false;
-    page.once('dialog', async dialog => {
-      askedToOverwrite = dialog.message().includes('覆盖');
-      await dialog.dismiss();
-    });
-    await page.getByRole('button', { name: '确认刷新范围' }).click();
-    assert.equal(askedToOverwrite, true);
+    const unexpectedDialog = async dialog => { await dialog.dismiss(); throw Error('no eligible lessons'); };
+    page.once('dialog', unexpectedDialog);
+    await page.getByRole('button', { name: '确认日期范围' }).click();
+    page.off('dialog',unexpectedDialog);
     assert.deepEqual(await readSaved(), beforeRefresh);
     await firstDay.waitFor({ state: 'hidden' });
-    await refresh.click();
-    page.once('dialog', dialog => dialog.accept());
-    await page.getByRole('button', { name: '确认刷新范围' }).click();
-    const notice = page.getByRole('status').filter({ hasText: '已更新 0 条课程信息' });
+    const notice = page.getByRole('status').filter({ hasText: '所选日期内没有可更新的排课' });
     await notice.waitFor();
     assert.equal(await page.locator('.ant-message-notice').count(), 0);
     for (const width of [1200, 1366]) {
@@ -294,6 +288,12 @@ async function expectValue(locator, value) {
     await page.waitForFunction(() => window.dbService.getAllSchedules().length === 0);
     await redo.click();
     await page.waitForFunction(() => window.dbService.getAllSchedules().length === 2);
+    assert.deepEqual(await readSaved(), created);
+    await refresh.click();
+    let confirmation='';
+    page.once('dialog', async dialog => { confirmation=dialog.message(); await dialog.dismiss(); });
+    await page.getByRole('button', { name: '确认日期范围' }).click();
+    assert.match(confirmation,/所有老师.*2 节排课[\s\S]*学费、老师课时费、出勤状态和课程明细可能被覆盖/);
     assert.deepEqual(await readSaved(), created);
     const newPricings = [{ ...course.student_pricings[0], status: 3 }, course.student_pricings[1]];
     for (const lesson of created) {

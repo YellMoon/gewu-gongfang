@@ -37,9 +37,9 @@ export default function TuitionBillReview({open,onClose,revision,scopeKey,client
   const payload={expectedRevision:revision,confirmed:true,rows:selectedRows.map((r:any)=>({source:r.source,remainderAcknowledged:!!draft(r).remainderAcknowledged,allocations:draft(r).allocations.map((a:any)=>{const p=data.payments.find((p:any)=>p.id===a.existingPaymentId);return {studentId:a.studentId,amountMinor:minor(a.amount),...(p?{existingPaymentId:p.id,expectedUpdatedAt:p.updated_at}:{allowSimilar:!!a.allowSimilar})};})}))};
   const json=JSON.stringify(payload);if(retry.current?.json!==json)retry.current={json,key:crypto.randomUUID()};
   try{const result=await client.submitTuitionReview(payload,retry.current.key);if(!current(s))return;setConfirm(false);setSelected([]);retry.current=undefined;message.success('已新增'+result.receipt.created+'条缴费，关联'+result.receipt.linked+'条已有缴费。');
-   try{const refreshed=await client.tuitionReviewState();if(current(s))setData(refreshed.review);}catch{if(current(s))setError('本批已写入，列表刷新失败。重新打开后可查看已登记结果。');}
+   try{const refreshed=await client.tuitionReviewState();if(current(s))setData(refreshed.review);}catch{if(current(s))setError('本批缴费已登记。列表刷新失败，重新打开即可查看。');}
    try{await (window as any).dbService?.refreshAuthorityProjection?.({businessOnly:true,notifyConsumers:true});}catch{if(current(s))message.warning('缴费已保存，缴费页暂未刷新，请稍后刷新。');}
-  }catch(e:any){if(current(s))setError(/CONFLICT/.test(e.code||'')?'来源、学生或已有缴费发生变化，整批未写入。请重新打开列表核对；若网络异常，可重试原批次。':'提交未得到确认，请保留本批核对内容并重试；相同批次不会重复登记。');}
+  }catch(e:any){if(current(s))setError(/CONFLICT/.test(e.code||'')?'账单、学生或缴费记录已更新，本批尚未登记。请重新打开列表核对。':'暂未收到登记结果。可再次提交本批记录，不会重复登记。');}
   finally{if(current(s))setBusy(false);}
  };
  const editor=(r:any)=>{const d=draft(r),sum=d.allocations.reduce((n:bigint,a:any)=>n+BigInt(minor(a.amount)),0n),left=BigInt(r.amountMinor)-sum;
@@ -56,10 +56,10 @@ export default function TuitionBillReview({open,onClose,revision,scopeKey,client
   </div>;
  };
  return <Drawer title="账单学费核对" open={open} width="min(1440px, 100vw)" onClose={()=>{if(busy)return;if(selected.length||Object.keys(drafts).length)Modal.confirm({title:'关闭学费核对？',content:'本窗口还有核对内容尚未提交。关闭后需要重新核对，继续留在列表可保留当前修改。',okText:'放弃本次核对并关闭',cancelText:'继续核对',onOk:onClose});else onClose();}} maskClosable={!busy} keyboard={!busy} destroyOnClose={false}>
-  <Alert type="info" showIcon message="先核对，再提交写入" description="候选来自当前账户和日期范围内已去重的微信、支付宝、银行卡外部入账。仅提示收入前后各两个月内有相应排课的记录，识别到学生姓名时核对该学生的课程。昵称和姓名仅作线索；请核对学生编号，修改、拆分或排除记录，确认后再提交。"/>
+
   {error&&<Alert type="warning" showIcon message={error}/>}
   <Space wrap style={{margin:'16px 0'}}><Input.Search aria-label="搜索学费收款" placeholder="付款人、备注、日期或交易号" value={search} onChange={e=>setSearch(e.target.value)} allowClear style={{width:280}}/><Checkbox checked={includeAll} onChange={e=>setAll(e.target.checked)}>包含其他平台入账</Checkbox><Select aria-label="核对状态" value={status} onChange={setStatus} options={[{value:'pending',label:'未确认'},{value:'confirmed',label:'本批已确认'},{value:'linked',label:'已登记'},{value:'ignored',label:'本次已排除'},{value:'all',label:'全部状态'}]}/><span>已确认 {selected.length} 笔（每批最多50笔）</span><Button type="primary" disabled={!selected.length||busy||!data} onClick={()=>setConfirm(true)}>预览并提交已确认记录</Button></Space>
-  <Table rowKey="id" loading={loading||busy} dataSource={visible} pagination={{pageSize:15,showSizeChanger:true}} scroll={{x:1250}} rowSelection={{selectedRowKeys:selected,onChange:selectRows,preserveSelectedRowKeys:true,getCheckboxProps:(r:any)=>({disabled:busy||!!r.linked||draft(r).ignored||!r.courseEligible})}} expandable={{expandedRowKeys:expanded,onExpandedRowsChange:keys=>setExpanded(keys.map(String)),expandedRowRender:editor,rowExpandable:(r:any)=>!r.linked}} columns={[
+  <Table rowKey="id" loading={loading||busy} dataSource={visible} pagination={{pageSize:15,showSizeChanger:true}} scroll={{x:1250}} rowSelection={{selectedRowKeys:selected,onChange:selectRows,preserveSelectedRowKeys:true,getCheckboxProps:(r:any)=>({disabled:busy||!!r.linked||draft(r).ignored||!r.courseEligible})}} expandable={{showExpandColumn:false,expandedRowKeys:expanded,onExpandedRowsChange:keys=>setExpanded(keys.map(String)),expandedRowRender:editor,rowExpandable:(r:any)=>!r.linked}} columns={[
    {title:'收款时间 / 渠道',width:170,render:(_:any,r:any)=><>{r.date}<div>{r.occurredAt?.slice(11,19)} · {r.provider==='wechat'?'微信':r.provider==='alipay'?'支付宝':'银行卡'}</div></>},
    {title:'原始付款人 / 备注',width:270,render:(_:any,r:any)=><div style={{whiteSpace:'normal',overflowWrap:'anywhere'}}><strong>{r.counterparty}</strong><div>{r.description}</div></div>},
    {title:'到账金额（元）',width:130,render:(_:any,r:any)=><span style={{fontVariantNumeric:'tabular-nums'}}>{formatMinor(r.amountMinor)}</span>},
@@ -67,10 +67,10 @@ export default function TuitionBillReview({open,onClose,revision,scopeKey,client
    {title:'核对',width:170,render:(_:any,r:any)=>r.linked?'已登记':<Space wrap><Button disabled={busy} onClick={()=>setExpanded(ids=>ids.includes(r.id)?ids.filter(id=>id!==r.id):[...ids,r.id])}>核对 / 修改</Button><Button disabled={busy} onClick={()=>change(r,{ignored:!draft(r).ignored})}>{draft(r).ignored?'恢复':'不是学费'}</Button></Space>}
   ]}/>
   <p style={{color:'#666'}}>未提交的核对仅保留在当前窗口；关闭后重新打开会重新生成建议。缴费按原始到账日期登记，不自动增加课时，也不重复计入资产收入。</p>
-  <Modal title="确认写入缴费记录" open={confirm} width={850} confirmLoading={busy} maskClosable={!busy} closable={!busy} onCancel={()=>{if(!busy)setConfirm(false);}} okButtonProps={{'aria-label':'提交写入缴费记录'}} cancelText="返回修改" okText="提交写入缴费记录" onOk={()=>void submit()}>
+  <Modal title="确认缴费记录" open={confirm} width={850} confirmLoading={busy} maskClosable={!busy} closable={!busy} onCancel={()=>{if(!busy)setConfirm(false);}} okButtonProps={{'aria-label':'登记缴费'}} cancelText="返回修改" okText="登记缴费" onOk={()=>void submit()}>
    <p>将提交 {selectedRows.length} 笔收款。请最后核对学生、金额，以及“新增 / 关联已有”的处理方式。</p>
    <Table size="small" rowKey="id" pagination={{pageSize:8}} dataSource={selectedRows.flatMap((r:any)=>draft(r).allocations.map((a:any,i:number)=>({id:r.id+'-'+i,date:r.date,payer:r.counterparty,sourceTransactionId:r.sourceTransactionId,student:studentLabel(data.students.find((s:any)=>s.id===a.studentId)||{id:a.studentId,name:'未知学生'}),amount:formatMinor(minor(a.amount)),action:a.existingPaymentId?'关联已有缴费':'新增缴费'})))} columns={[{title:'到账日期',dataIndex:'date'},{title:'付款人 / 原交易号',render:(_:any,r:any)=><div style={{overflowWrap:'anywhere'}}>{r.payer}<div>{r.sourceTransactionId}</div></div>},{title:'学生',dataIndex:'student'},{title:'金额（元）',dataIndex:'amount'},{title:'处理',dataIndex:'action'}]}/>
-   <p>本次仅写入已确认的缴费及来源关联。任一笔校验冲突将整批回滚；网络重试使用原批次凭据防止重复。</p>
+   <p>只登记已确认的缴费。若有一笔需要重新核对，整批都不会登记。网络中断后可重试，不会重复登记。</p>
   </Modal>
  </Drawer>;
 }

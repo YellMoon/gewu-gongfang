@@ -883,7 +883,7 @@ function normalizePhysicsHtml(html: string): string {
 }
 
 const EMPTY_SEARCH_TERMS: string[] = [];
-const QuestionHtmlSegment = React.memo(({ value = '', terms = EMPTY_SEARCH_TERMS, normalizeLabels = true }: { value?: string; terms?: string[]; normalizeLabels?: boolean }) => {
+export const QuestionHtmlSegment = React.memo(({ value = '', terms = EMPTY_SEARCH_TERMS, normalizeLabels = true }: { value?: string; terms?: string[]; normalizeLabels?: boolean }) => {
   const html = useMemo(() => sanitizeHtml(applySearchHighlight(processHtmlSegment(convertLegacyLatexFragments(protectDelimitedLatex(normalizeLabels ? normalizeSubQuestionLabels(value) : value))), terms)), [value, terms, normalizeLabels]);
   const as = /<(?:p|div|h[1-6]|table|ul|ol|blockquote|pre)\b/i.test(html) ? 'div' : 'span';
   return <ResolvedRichHtml as={as} html={html} />;

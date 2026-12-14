@@ -13,7 +13,7 @@ assert.ok(source.includes('const removeItem = (uid: string) =>'),
   'paper composition must let an editor remove an item without leaving the shared basket stale');
 assert.ok(source.includes('setQuestionBasket(currentBasketIds.filter(id => id !== target.question.id))'),
   'removing an item must synchronise the shared basket used by the question bank');
-assert.ok(source.includes('String.fromCharCode(31227, 38500)'),
+assert.ok(source.includes('>移除</Button>') && source.includes('>题目操作</Button>'),
   'paper composition must expose a visible remove action next to the editing controls');
 
 console.log('question bank paper cloud read checks passed');

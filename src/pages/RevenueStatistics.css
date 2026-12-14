@@ -10,10 +10,17 @@
   position: sticky;
   top: 0;
   z-index: 20;
-  display: grid;
-  gap: 14px;
-  background: var(--app-bg, #f5f7fb);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #fff;
+  border-bottom: 1px solid #dbe5ef;
+  padding: 5px 12px;
+  font-size: 14px;
 }
+.stats-page-layout__sticky span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.stats-page-layout__sticky .fee-toggle { flex: none; color: #1766ab; }
 .stats-page-layout__metrics, .stats-page-layout__filters, .stats-page-layout__details > .ant-collapse {
   min-width: 0;
   position: relative;
@@ -96,7 +103,6 @@
   .fee-summaries { grid-template-columns: minmax(0,1fr); gap: 12px; }
 }
 @media (max-width: 800px) {
-  .stats-page-layout__sticky { position: static; }
   .stats-page-layout__metrics { padding: 36px 10px 10px; }
   .fee-metrics { grid-template-columns: repeat(auto-fit,minmax(120px,1fr)); }
 }

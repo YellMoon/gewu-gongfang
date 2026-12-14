@@ -15,6 +15,7 @@ import {
   App as AntdApp,
   Alert,
   Progress,
+  Popover,
 } from 'antd';
 import {
   ArrowDownOutlined,
@@ -32,8 +33,8 @@ import type { Question } from '../types';
 import { normalizeQuestionType } from '../constants/questionTypes';
 import { QUESTION_BASKET_SELECTED_STORAGE_KEY, QUESTION_BASKET_STORAGE_KEY, setQuestionBasket } from '../components/QuestionBasket';
 import QuestionRichContent from '../components/QuestionRichContent';
-import QuestionRenderer from '../components/QuestionRenderer';
-import StructuredQuestionViewer from '../components/StructuredQuestionViewer';
+import QuestionRenderer, { QuestionHtmlSegment } from '../components/QuestionRenderer';
+import StructuredQuestionViewer, { docHasContent } from '../components/StructuredQuestionViewer';
 import { groupPaperItems, restorePaperLayout } from '../services/questionPaperLayout';
 import { partitionedStorageKey } from '../services/desktopIdentityPartition.mjs';
 import { getRuntimeConfig, RuntimeConfig } from '../services/runtimeConfigClient';
@@ -53,7 +54,7 @@ const TASK_TEXT = {
   directDone: '\u4e91\u7aef\u5df2\u5b8c\u6210\u5bfc\u51fa',
   localDraft: '\u7f51\u7edc\u672a\u786e\u8ba4\uff0c\u5df2\u4fdd\u5b58\u4e3a\u672c\u5730\u8349\u7a3f\uff0c\u8054\u7f51\u540e\u8bf7\u786e\u8ba4\u63d0\u4ea4\u4e91\u7aef',
   noCloud: '\u4e91\u7aef\u4efb\u52a1\u670d\u52a1\u6682\u4e0d\u53ef\u7528\uff0c\u4efb\u52a1\u5df2\u4fdd\u5b58\u4e3a\u672c\u5730\u8349\u7a3f',
-  configError: '\u65e0\u6cd5\u8bfb\u53d6\u684c\u9762\u8fd0\u884c\u914d\u7f6e\uff0c\u53ea\u80fd\u7ee7\u7eed\u7f16\u8f91\u8bd5\u5377\u3002',
+  configError: '暂时无法导出，仍可继续编辑试卷。',
   historyTitle: '\u5bfc\u51fa\u4efb\u52a1\u8bb0\u5f55', cancel: '\u53d6\u6d88\u4efb\u52a1',
   retry: '\u4f7f\u7528\u65b0\u8bf7\u6c42\u91cd\u8bd5', refreshDownload: '\u5237\u65b0\u5e76\u4e0b\u8f7d', refresh: '\u5237\u65b0\u72b6\u6001',
 };
@@ -91,6 +92,21 @@ const DEFAULT_SECTION_BY_TYPE: Record<string, string> = {
   实验题: '四、实验题',
   解答题: '五、解答题',
 };
+
+function PaperAnswer({ question }: { question: Question }) {
+  const rich = question.rich_content?.type === 'question-document' ? question.rich_content : undefined;
+  const sections = rich?.sections;
+  const hasAnswer = docHasContent(sections?.answer) || sections?.subQuestions?.some(sub => docHasContent(sub.answer));
+  return (
+    <div>
+      {rich && <StructuredQuestionViewer value={rich} showAnswer answerOnly />}
+      {!hasAnswer && <div><strong>答案：</strong><QuestionHtmlSegment value={question.answer || '未填写'} /></div>}
+      {!docHasContent(sections?.analysis) && question.analysis && (
+        <div><strong>解析：</strong><QuestionHtmlSegment value={question.analysis} /></div>
+      )}
+    </div>
+  );
+}
 
 function readPaperDraft(): any {
   try { return JSON.parse(localStorage.getItem(partitionedStorageKey('question_paper_layout_v1')) || 'null'); }
@@ -161,6 +177,7 @@ const QuestionBankPaper: React.FC = () => {
   const [savedDraft] = useState(readPaperDraft);
   const [title, setTitle] = useState(typeof savedDraft?.title === 'string' ? savedDraft.title : todayTitle());
   const [allItems, setItems] = useState<PaperQuestion[]>([]);
+  const [editingItem, setEditingItem] = useState<string>();
   const [layoutReady, setLayoutReady] = useState(false);
   const [draftSaveError, setDraftSaveError] = useState(false);
   const [answerPosition, setAnswerPosition] = useState<AnswerPosition>(['end', 'after-each', 'hidden'].includes(savedDraft?.answerPosition) ? savedDraft.answerPosition : 'end');
@@ -220,6 +237,29 @@ const QuestionBankPaper: React.FC = () => {
       setDraftSaveError(false);
     } catch { setDraftSaveError(true); }
   }, [layoutReady, allItems, title, answerPosition]);
+
+  useEffect(() => {
+    if (!layoutReady) return;
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const rows = await loadBasketQuestions(allItems.map(item => item.question.id));
+        if (cancelled) return;
+        const questions = new Map(rows.map(row => [row.id, row]));
+        setItems(items => items.map(item => {
+          const question = questions.get(item.question.id);
+          return question ? { ...item, question: { ...question, type: normalizeQuestionType(question.type) } } : item;
+        }));
+      } catch {
+        if (!cancelled) messageApi.error('试题更新失败，请稍后重试');
+      }
+    };
+    window.addEventListener('refresh-paper', refresh);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('refresh-paper', refresh);
+    };
+  }, [layoutReady, allItems, messageApi]);
 
   const sectionOptions = useMemo(() => {
     const titles = Array.from(new Set([...Object.values(DEFAULT_SECTION_BY_TYPE), ...items.map(item => item.sectionTitle)]));
@@ -337,9 +377,9 @@ const QuestionBankPaper: React.FC = () => {
 
   return (
     <Space direction="vertical" size={12} style={{ width: '100%' }}>
-      <Card
+      <Card className="paper-header"
         title={
-          <Input
+          <Input aria-label="试卷标题"
             value={title}
             onChange={e => setTitle(e.target.value)}
             variant="borderless"
@@ -348,27 +388,19 @@ const QuestionBankPaper: React.FC = () => {
         }
         extra={
           <Space wrap>
-            <Typography.Text type="secondary">{FORMULA_RENDERING_LABEL}</Typography.Text>
             <Checkbox checked={includeDraft} onChange={e => setIncludeDraft(e.target.checked)}>
               包含草稿/待审核题
             </Checkbox>
-            <Space direction="vertical" size={2}>
-              <Radio.Group value={answerPosition} onChange={e => setAnswerPosition(e.target.value)} disabled={!!exportingFormat}>
-                <Radio.Button value="end">{String.fromCharCode(31572, 26696, 38598, 20013, 38468, 21518)}</Radio.Button>
-                <Radio.Button value="after-each">{String.fromCharCode(36880, 39064, 26174, 31034, 31572, 26696)}</Radio.Button>
-              </Radio.Group>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {answerPosition === 'end'
-                  ? String.fromCharCode(31572, 26696, 38598, 20013, 38468, 22312, 35797, 39064, 21518, 65292, 21547, 36873, 25321, 39064, 27719, 24635, 12289, 30693, 35782, 28857, 21644, 35299, 26512, 12290)
-                  : String.fromCharCode(27599, 39064, 21518, 32039, 36319, 31572, 26696, 12289, 30693, 35782, 28857, 21644, 35299, 26512, 65292, 19981, 20877, 29983, 25104, 23614, 37096, 31572, 26696, 21306, 12290)}
-              </Typography.Text>
-            </Space>
+            <Radio.Group value={answerPosition} onChange={e => setAnswerPosition(e.target.value)} disabled={!!exportingFormat}>
+              <Radio.Button value="end">答案集中附后</Radio.Button>
+              <Radio.Button value="after-each">逐题显示答案</Radio.Button>
+            </Radio.Group>
             <Button icon={<SplitCellsOutlined />} onClick={applyAutoGroup} disabled={items.length === 0}>
               按题型分组
             </Button>
-            <Button onClick={() => exportHostPaper('pdf')} loading={exportingFormat === 'pdf'} disabled={items.length === 0 || !runtimeConfig || !!exportingFormat}>{TASK_TEXT.submitPdf}</Button>
-            <Button type="primary" icon={<FileWordOutlined />} onClick={() => exportHostPaper('word')} loading={exportingFormat === 'word'} disabled={items.length === 0 || !runtimeConfig || !!exportingFormat} className="submit-to-cloud-word" aria-label={TASK_TEXT.submit}>
-              导出试卷
+            <Button title={FORMULA_RENDERING_LABEL} onClick={() => exportHostPaper('pdf')} loading={exportingFormat === 'pdf'} disabled={items.length === 0 || !runtimeConfig || !!exportingFormat}>导出 PDF</Button>
+            <Button type="primary" title={FORMULA_RENDERING_LABEL} icon={<FileWordOutlined />} onClick={() => exportHostPaper('word')} loading={exportingFormat === 'word'} disabled={items.length === 0 || !runtimeConfig || !!exportingFormat} className="submit-to-cloud-word" aria-label="导出 Word">
+              导出 Word
             </Button>
           </Space>
         }
@@ -447,7 +479,7 @@ const QuestionBankPaper: React.FC = () => {
                   key={row.uid}
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: '44px 1fr 260px 80px',
+                    gridTemplateColumns: '28px minmax(0, 1fr) 164px',
                     gap: 12,
                     alignItems: 'start',
                     border: '1px solid #edf0f5',
@@ -461,7 +493,7 @@ const QuestionBankPaper: React.FC = () => {
                     <Space size={6} wrap style={{ marginBottom: 8 }}>
                       <Tag>{row.question.subject || '物理'}</Tag>
                       <Tag color="blue">{row.question.type}</Tag>
-                      <Tag color={(row.question.status || 'draft') === 'published' ? 'green' : 'orange'}>{row.question.status || 'draft'}</Tag>
+                      <Tag color={(row.question.status || 'draft') === 'published' ? 'green' : 'orange'}>{row.question.status === 'published' ? '已发布' : '草稿'}</Tag>
                       <Tag>{difficultyLabel(row.question.difficulty_coefficient)}{row.question.difficulty_coefficient == null ? '' : ` ${row.question.difficulty_coefficient}`}</Tag>
                       <Tag>{renderSource(row.question)}</Tag>
                     </Space>
@@ -475,37 +507,41 @@ const QuestionBankPaper: React.FC = () => {
                     />
                     <QuestionRichContent question={row.question} /></>}
                   </div>
-                  <Space direction="vertical" size={8} style={{ width: '100%' }}>
-                    <Select
-                      value={row.sectionTitle}
-                      options={sectionOptions}
-                      onChange={value => updateItem(row.uid, { sectionTitle: value })}
-                      style={{ width: '100%' }}
-                    />
-                    <Input
-                      addonBefore="新分组"
-                      placeholder="输入后回车"
-                      onPressEnter={e => {
-                        const value = e.currentTarget.value.trim();
-                        if (!value) return;
-                        updateItem(row.uid, { sectionTitle: value });
-                        e.currentTarget.value = '';
-                      }}
-                    />
-                    <InputNumber
-                      min={0}
-                      precision={1}
-                      addonBefore="分值"
-                      value={row.score}
-                      onChange={value => updateItem(row.uid, { score: Number(value || 0) })}
-                      style={{ width: '100%' }}
-                    />
-                  </Space>
-                  <Space direction="vertical">
-                    <Button icon={<ArrowUpOutlined />} onClick={() => move(row.index, -1)} disabled={row.index === 0} />
-                    <Button icon={<ArrowDownOutlined />} onClick={() => move(row.index, 1)} disabled={row.index === items.length - 1} />
-                    <Button danger icon={<DeleteOutlined />} onClick={() => removeItem(row.uid)}>{String.fromCharCode(31227, 38500)}</Button>
-                    <Button icon={<PlusOutlined />} onClick={() => updateItem(row.uid, { sectionTitle: '综合题' })}>综合</Button>
+                  <Space direction="vertical" size={6} style={{ width: '100%' }}>
+                    <InputNumber aria-label={'第' + row.number + '题分值'} min={0} precision={1} addonBefore="分值"
+                      value={row.score} onChange={value => updateItem(row.uid, { score: Number(value || 0) })} style={{ width: '100%' }} />
+                    <Space size={4}>
+                      <Button aria-label={'上移第' + row.number + '题'} icon={<ArrowUpOutlined />} onClick={() => move(row.index, -1)} disabled={row.index === 0} />
+                      <Button aria-label={'下移第' + row.number + '题'} icon={<ArrowDownOutlined />} onClick={() => move(row.index, 1)} disabled={row.index === items.length - 1} />
+                      <Popover trigger="click" destroyOnHidden
+                        afterOpenChange={open=>{
+                          const trigger=document.getElementById('paper-action-'+row.uid);
+                          if(open&&trigger===document.activeElement)document.getElementById('paper-group-'+row.uid)?.focus();
+                        }} placement="bottomRight" open={editingItem === row.uid}
+                        onOpenChange={open => setEditingItem(open ? row.uid : undefined)}
+                        content={<Space direction="vertical" style={{ width: 235 }} onKeyDown={event => {
+                          if (event.key === 'Escape') {
+                            setEditingItem(undefined);
+                            document.getElementById('paper-action-'+row.uid)?.focus();
+                          }
+                        }}>
+                          <Select id={'paper-group-'+row.uid} aria-label="题目分组" value={row.sectionTitle} options={sectionOptions} style={{width:'100%'}}
+                            onChange={value => { setEditingItem(undefined); updateItem(row.uid, {sectionTitle:value}); }} />
+                          <Input addonBefore="新分组" placeholder="输入后回车" onPressEnter={e => {
+                            const value = e.currentTarget.value.trim();
+                            if (!value || e.nativeEvent.isComposing) return;
+                            e.currentTarget.value = '';
+                            setEditingItem(undefined);
+                            updateItem(row.uid, {sectionTitle:value});
+                          }} />
+                          <Space>
+                            <Button icon={<PlusOutlined />} onClick={() => { setEditingItem(undefined); updateItem(row.uid, {sectionTitle:'综合题'}); }}>综合题</Button>
+                            <Button danger icon={<DeleteOutlined />} onClick={() => { setEditingItem(undefined); removeItem(row.uid); }}>移除</Button>
+                          </Space>
+                        </Space>}>
+                        <Button id={'paper-action-'+row.uid} aria-expanded={editingItem === row.uid}>题目操作</Button>
+                      </Popover>
+                    </Space>
                   </Space>
                 </div>
               ))}
@@ -518,10 +554,9 @@ const QuestionBankPaper: React.FC = () => {
         <Card title="参考答案与解析">
           <Space direction="vertical" style={{ width: '100%' }}>
             {items.map((item, index) => (
-              <div key={item.uid} style={{ lineHeight: 1.8 }}>
+              <div key={item.uid} className="paper-answer-row">
                 <b>{index + 1}. </b>
-                <span>答案：{item.question.answer || '未填写'}</span>
-                {item.question.analysis && <div style={{ marginLeft: 24 }}>解析：{item.question.analysis}</div>}
+                <PaperAnswer question={item.question} />
               </div>
             ))}
           </Space>

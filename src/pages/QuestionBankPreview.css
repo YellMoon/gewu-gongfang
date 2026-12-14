@@ -79,7 +79,15 @@
 }
 
 .qb-filter-panel {
+  display: flex;
+  align-items: center;
+  gap: 14px;
   margin-bottom: 18px;
+}
+
+.qb-filter-panel > .qb-row-filters {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .qb-filter-row {
@@ -218,7 +226,12 @@
   margin-top: 14px;
 }
 
+.qb-preview-page .qb-directory-toggle { display: none; }
 @media (max-width: 1100px) {
+  .qb-preview-page .qb-directory-toggle { display: block; margin-bottom: 8px; }
+  .qb-preview-page .qb-preview-sidebar:not(.is-open) { display: none; }
+  .qb-preview-page .qb-preview-sidebar.is-open { position: static; }
+  .qb-preview-page .qb-preview-sidebar.is-open .ant-card-body { max-height: 40vh; }
   .qb-preview-page {
     display: block;
   }

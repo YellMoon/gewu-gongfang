@@ -148,7 +148,7 @@ const RoomManager: React.FC = () => {
         return false;
       }
       if (!offline(error)) {
-        message.error('\u4e91\u7aef\u4e0a\u8bfe\u5730\u5740\u5199\u5165\u5931\u8d25\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5');
+        message.error('上课地址保存失败，请稍后重试');
         return false;
       }
       stageLocalDraft();

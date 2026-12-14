@@ -472,6 +472,12 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
     setContextMode(context?.mode);
   }, [context?.mode]);
 
+  useEffect(() => {
+    const refresh = () => { void loadStats(); };
+    window.addEventListener('authority-projection-refreshed', refresh);
+    return () => window.removeEventListener('authority-projection-refreshed', refresh);
+  });
+
   const applyFilters = () => {
     if (draftDateRange[0] && draftDateRange[1] && draftDateRange[0].isAfter(draftDateRange[1], 'day')) {
       message.warning('统计范围的起始日期不能晚于结束日期');
@@ -574,7 +580,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
     { title: '节数', dataIndex: 'courseCount', key: 'courseCount', render: (value: number) => `${value} 节` },
     { title: '学生人次', dataIndex: 'studentCount', key: 'studentCount' },
     { title: '总时长', dataIndex: 'durationMinutes', key: 'durationMinutes', render: (_value: number, row: TeacherIncomeSummary | StudentTuitionSummary) => formatDurationSummary(row) },
-    { title: '总课时费', dataIndex: 'total', key: 'total', render: (value: number) => moneyText(value, 'orange') },
+    { title: '总课时费', dataIndex: 'total', align: 'right' as const, key: 'total', render: (value: number) => moneyText(value, 'orange') },
   ];
 
   const studentColumns = [
@@ -585,8 +591,8 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
     },
     { title: '次数', dataIndex: 'courseCount', key: 'courseCount', render: (value: number) => `${value} 次` },
     { title: '总时长', dataIndex: 'durationMinutes', key: 'durationMinutes', render: (_value: number, row: TeacherIncomeSummary | StudentTuitionSummary) => formatDurationSummary(row) },
-    { title: '总学费', dataIndex: 'total', key: 'total', render: (value: number) => moneyText(value) },
-    { title: '对应课时费', dataIndex: 'teacherFeeTotal', key: 'teacherFeeTotal', render: (value: number) => moneyText(value, 'orange') },
+    { title: '总学费', dataIndex: 'total', align: 'right' as const, key: 'total', render: (value: number) => moneyText(value) },
+    { title: '对应课时费', dataIndex: 'teacherFeeTotal', align: 'right' as const, key: 'teacherFeeTotal', render: (value: number) => moneyText(value, 'orange') },
     {
       title: '按班型',
       key: 'byCourseType',
@@ -612,27 +618,29 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
     {
       title: '学费单价',
       dataIndex: 'tuitionUnitPrice',
+      align: 'right' as const,
       key: 'tuitionUnitPrice',
       width: 110,
       render: (value: number, record: StudentCourseFeeDetail) => `¥${roundMoney(value).toFixed(2)}${unitSuffix(record.billingUnit)}`,
     },
-    { title: '总学费', dataIndex: 'tuitionTotal', key: 'tuitionTotal', width: 110, render: (value: number) => moneyText(value) },
+    { title: '总学费', dataIndex: 'tuitionTotal', align: 'right' as const, key: 'tuitionTotal', width: 110, render: (value: number) => moneyText(value) },
     {
       title: '课时费单价',
       dataIndex: 'teacherFeeUnitPrice',
+      align: 'right' as const,
       key: 'teacherFeeUnitPrice',
       width: 120,
       render: (value: number, record: StudentCourseFeeDetail) => `¥${roundMoney(value).toFixed(2)}${unitSuffix(record.billingUnit)}`,
     },
     { title: '计费口径', dataIndex: 'teacherFeeModeName', key: 'teacherFeeModeName', width: 90 },
-    { title: '总课时费', dataIndex: 'teacherFeeTotal', key: 'teacherFeeTotal', width: 110, render: (value: number) => moneyText(value, 'orange') },
+    { title: '总课时费', dataIndex: 'teacherFeeTotal', align: 'right' as const, key: 'teacherFeeTotal', width: 110, render: (value: number) => moneyText(value, 'orange') },
     {
       title: '价格来源',
       dataIndex: 'pricingSource',
       key: 'pricingSource',
       width: 100,
       render: (value: StudentCourseFeeDetail['pricingSource']) => {
-        const labels = { schedule: '排课快照', course: '课程定价', institution: '机构总价', fallback: '兜底估算' };
+        const labels = { schedule: '排课时的价格', course: '课程定价', institution: '机构总价', fallback: '估算' };
         const colors = { schedule: 'green', course: 'blue', institution: 'purple', fallback: 'volcano' };
         return <Tag color={colors[value]}>{labels[value]}</Tag>;
       },
@@ -652,12 +660,13 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
     {
       title: '课时费单价',
       dataIndex: 'feeUnitPrice',
+      align: 'right' as const,
       key: 'feeUnitPrice',
       width: 120,
       render: (value: number, record: TeacherFeeDetail) => `¥${roundMoney(value).toFixed(2)}${unitSuffix(record.billingUnit)}`,
     },
     { title: '计费口径', dataIndex: 'teacherFeeModeName', key: 'teacherFeeModeName', width: 90 },
-    { title: '总课时费', dataIndex: 'teacherFeeTotal', key: 'teacherFeeTotal', width: 120, render: (value: number) => moneyText(value, 'orange') },
+    { title: '总课时费', dataIndex: 'teacherFeeTotal', align: 'right' as const, key: 'teacherFeeTotal', width: 120, render: (value: number) => moneyText(value, 'orange') },
   ];
 
   const getColumnKey = (column: any) => String(column.key || column.dataIndex);
@@ -694,7 +703,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
 
   const contextAlertColumns = [
     { title: '学生', dataIndex: 'studentName', key: 'studentName', width: 120 },
-    { title: '金额', dataIndex: 'amount', key: 'amount', width: 120, render: (value: number) => moneyText(value, contextMode === 'closed-balance' ? 'red' : 'orange') },
+    { title: '金额', dataIndex: 'amount', align: 'right' as const, key: 'amount', width: 120, render: (value: number) => moneyText(value, contextMode === 'closed-balance' ? 'red' : 'orange') },
     { title: '关联课程', dataIndex: 'courseNames', key: 'courseNames', render: (names: string[]) => (names || []).join('、') || '-' },
     { title: '最近上课日期', dataIndex: 'lastDate', key: 'lastDate', width: 130, render: (value: string) => value || '-' },
   ];
@@ -721,7 +730,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
           columns={contextAlertColumns}
           dataSource={contextRows}
           rowKey="studentId"
-          pagination={{ pageSize: 10 }}
+          pagination={{ pageSize: 10, hideOnSinglePage: true }}
           size="small"
         />
       ) : (
@@ -1046,7 +1055,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
               <Table
                 columns={[
                   { title: '班型', dataIndex: 'typeName', key: 'typeName' },
-                  { title: '学费收入', dataIndex: 'amount', key: 'amount', render: (amount: number) => `¥${amount.toFixed(2)}` },
+                  { title: '学费收入', dataIndex: 'amount', align: 'right' as const, key: 'amount', render: (amount: number) => `¥${amount.toFixed(2)}` },
                   { title: '占比', dataIndex: 'percentage', key: 'percentage', render: (pct: number) => `${pct}%` },
                 ]}
                 dataSource={stats.byCourseType}
@@ -1101,6 +1110,12 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
 
   return (
     <StatsPageLayout
+      appliedSummary={[
+        appliedDateRange.map(date => date?.format('YYYY-MM-DD') || '不限').join(' 至 '),
+        appliedYear, appliedSemester, allTeachers.find(t => t.id === appliedTeacherId)?.name,
+        allStudents.find(t => t.id === appliedStudentId)?.name, allInstitutions.find(t => t.id === appliedInstitutionId)?.name,
+        appliedCourseName || (appliedCourseId && courseCatalogOptions.find(c => c.id === appliedCourseId)?.name), ...appliedCourseTypes.map(type => courseTypeNames[type]),
+      ].filter(Boolean).join(' · ')}
       filters={filtersNode}
       metrics={metricsNode}
       lastRefresh={lastRefresh}

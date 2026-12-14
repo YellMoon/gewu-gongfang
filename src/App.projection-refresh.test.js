@@ -64,8 +64,11 @@ async function checkMountedCalendar() {
       assert.equal(await page.locator('#calendar').innerText(),'1','projection refresh must not discard mounted calendar history');
     }
     assert.deepEqual(await page.evaluate(()=>[mounts.calendar,unmounts.calendar]),[1,0]);
-    await page.locator('#manual-refresh').click();assert.equal(await page.locator('#calendar').innerText(),'0');
-    await page.waitForFunction(()=>mounts.calendar===2&&unmounts.calendar===1);
+    await page.evaluate(()=>window.addEventListener('authority-projection-refreshed',()=>{window.didRefresh=true;},{once:true}));
+    await page.locator('#manual-refresh').click();
+    assert.equal(await page.evaluate(()=>window.didRefresh),true);
+    assert.equal(await page.locator('#calendar').innerText(),'1');
+    assert.deepEqual(await page.evaluate(()=>[mounts.calendar,unmounts.calendar]),[1,0]);
     // UTF-8: cloud acknowledgement must not discard another unfinished resource editor.
     for(const name of ['student','teacher','address','school','institution','payment','personal-assets','question-bank-preview','question-bank-import','question-bank-tools']) {
       await page.locator('#'+name+'-nav').click();await page.locator('#'+name).click();
@@ -75,7 +78,15 @@ async function checkMountedCalendar() {
         assert.equal(await page.locator('#'+name).innerText(),'1',name+' original editor state must survive acknowledged cache refresh');
       }
       assert.deepEqual(await page.evaluate(key=>[mounts[key],unmounts[key]],name),[1,0]);
-      await page.locator('#manual-refresh').click();assert.equal(await page.locator('#'+name).innerText(),'0');
+      if (name === 'personal-assets') {
+        await page.evaluate(() => window.addEventListener('personal-finance-refresh', () => { window.financeRefreshReceived = true; }, { once: true }));
+        await page.locator('#manual-refresh').click();
+        assert.equal(await page.evaluate(() => window.financeRefreshReceived), true);
+        assert.equal(await page.locator('#personal-assets').innerText(), '1', 'reloading the ledger must preserve its active tab and filters');
+      } else {
+        await page.locator('#manual-refresh').click();
+        assert.equal(await page.locator('#'+name).innerText(),'1');
+      }
     }
     // UTF-8: acknowledged course writes cannot reset the original filters or open form.
     await page.locator('#course-nav').click();await page.locator('#course').click();
@@ -89,7 +100,7 @@ async function checkMountedCalendar() {
     await page.evaluate(()=>window.dispatchEvent(new CustomEvent('navigate-page',{detail:{page:'cloud-sync'}})));
     assert.equal(await page.evaluate(()=>window.syncOpened),2);
     assert.equal(await page.locator('#course').innerText(),'1','opening either sync entry must preserve the current editor');
-    await page.locator('#manual-refresh').click();assert.equal(await page.locator('#course').innerText(),'0');
+    await page.locator('#manual-refresh').click();assert.equal(await page.locator('#course').innerText(),'1');
     await page.locator('#calendar-nav').click();await page.locator('#calendar').waitFor();
     assert.equal(await page.locator('#calendar').innerText(),'0','leaving/reopening keeps the original navigation reset');
     await page.locator('#calendar').click();

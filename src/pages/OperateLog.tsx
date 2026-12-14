@@ -96,7 +96,7 @@ const OperateLog: React.FC = () => {
           <Descriptions.Item label="结果">{label(auditStatusLabels, selected.status)}</Descriptions.Item>
           <Descriptions.Item label="日志编号">{selected.id}</Descriptions.Item>
         </Descriptions>
-        <Typography.Text type="secondary">以下为云端记录的安全字段摘要，不包含凭据和完整原始内容，也不代表修改前的完整快照。</Typography.Text>
+        <Typography.Text type="secondary">仅显示部分变更内容。</Typography.Text>
         <DetailValue value={selected.detail || {}} />
       </Space>}
     </Modal>

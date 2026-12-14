@@ -118,25 +118,12 @@ body {
 }
 
 /* 鎵€鏈夎〃鏍煎唴瀹瑰眳涓榻?*/
-table,
-th,
-td,
 .ant-table-thead > tr > th,
 .ant-table-tbody > tr > td {
-  text-align: center !important;
+  vertical-align: middle;
 }
+.ant-table-column-title { text-align: inherit; }
 
-.ant-table-column-title {
-  text-align: center;
-}
-
-/* 琛ㄦ牸鍐呭灞呬腑锛堟樉寮忚鐩栵級 */
-.ant-table-thead > tr > th,
-.ant-table-tbody > tr > td {
-  text-align: center !important;
-}
-
-/* 鈹€鈹€ 鐭ヨ瘑鏍戞牱寮?鈹€鈹€ */
 .knowledge-tree .ant-tree-treenode {
   align-items: flex-start !important;
   padding-bottom: 3px !important;
@@ -939,70 +926,10 @@ select,
   gap: 12px;
 }
 
-.today-workbench__hero {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 16px;
-  border: 1px solid var(--app-border-color, #d8dee9);
-  border-radius: 8px;
-  background: var(--app-panel-bg, #fff);
-  box-shadow: var(--app-shadow-soft, 0 8px 24px rgba(23, 32, 51, 0.08));
-}
-
-.today-workbench__entry-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(150px, 1fr));
-  gap: 12px;
-}
-
-.today-workbench__entry-card {
-  min-height: 118px;
-  padding: 14px;
-  border: 1px solid var(--app-border-color, #d8dee9);
-  border-radius: 8px;
-  background: var(--app-panel-bg, #fff);
-  color: var(--app-title, #111827);
-  box-shadow: var(--app-shadow-soft, 0 8px 24px rgba(23, 32, 51, 0.08));
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: 8px;
-  text-align: left;
-}
-
-.today-workbench__entry-card:hover,
 .today-workbench__course-row:hover,
 .today-workbench__alert-card:hover,
 .today-workbench__footer-links button:hover {
-  border-color: var(--app-primary, #1677b8);
-  color: var(--app-primary, #1677b8);
-}
-
-.today-workbench__entry-card .anticon {
-  font-size: 22px;
-}
-
-.today-workbench__entry-card strong {
-  font-size: 16px;
-}
-
-.today-workbench__entry-card span {
-  color: var(--app-muted, #6b7280);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.today-workbench__entry-card .today-workbench__entry-sub {
-  display: inline-flex;
-  width: auto;
-  padding: 3px 8px;
-  border: 1px solid #e5e7eb;
-  border-radius: 999px;
-  color: #374151;
+  border-color: var(--app-primary, #1769a5);
 }
 
 .today-workbench__body-grid {
@@ -1035,7 +962,7 @@ select,
   width: 100%;
   min-height: 38px;
   display: grid;
-  grid-template-columns: 112px minmax(0, 1fr) minmax(130px, 0.45fr);
+  grid-template-columns: 112px minmax(0, 340px) minmax(90px, 180px) auto;
   gap: 10px;
   align-items: center;
   padding: 8px 10px;
@@ -1134,31 +1061,14 @@ select,
     justify-content: flex-end;
   }
 
-  .today-workbench__hero {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .today-workbench__entry-grid {
-    grid-template-columns: repeat(2, minmax(120px, 1fr));
-  }
-
   .today-workbench__body-grid {
     grid-template-columns: 1fr;
-  }
-
-  .today-workbench__course-row {
-    grid-template-columns: 96px minmax(0, 1fr);
-  }
-
-  .today-workbench__course-row strong {
-    grid-column: 1 / -1;
   }
 }
 
 @media (max-width: 560px) {
-  .today-workbench__entry-grid {
-    grid-template-columns: 1fr;
+  .today-workbench__course-row {
+    grid-template-columns: 92px minmax(0, 1fr) auto;
   }
 }
 
@@ -1174,3 +1084,8 @@ select,
 .taxonomy-edit-modal .ant-form-item:has(input[id*="model_ids"]) {
   display: none;
 }
+
+.today-workbench__course-row .today-course-status { color: #095da9; font-weight: 600; }
+.today-workbench__course-row:has(.today-course-status:not(:empty)) { background: #f2f8ff; border-color: #b2d5fa; }
+.today-workbench__course-row:focus-visible, [data-course-card]:focus-visible { outline: 2px solid #1564b2; outline-offset: -2px; }
+@media (max-width: 800px) { .today-workbench__course-list .today-workbench__course-row { grid-template-columns: 96px minmax(0, 1fr) auto auto; } }

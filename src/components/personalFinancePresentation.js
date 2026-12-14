@@ -2,7 +2,7 @@
 const {nonCashAuthorization,legacyRefundPending}=require('../../shared/personal-finance/bankClassification');
 // Presentation only: monetary decisions stay in the shared ledger.
 /** @type {Record<string,string>} */
-const PROVIDERS={psbc:'\u90ae\u50a8\u94f6\u884c',jsb:'\u6c5f\u82cf\u94f6\u884c',cib:'\u5174\u4e1a\u94f6\u884c',wechat:'\u5fae\u4fe1',alipay:'\u652f\u4ed8\u5b9d',mybank:'\u7f51\u5546\u94f6\u884c',huaxia:'\u534e\u590f\u94f6\u884c',minsheng:'\u6c11\u751f\u94f6\u884c',cmb:'\u62db\u5546\u94f6\u884c',bocom:'\u4ea4\u901a\u94f6\u884c',ccb:'\u5efa\u8bbe\u94f6\u884c',cgb:'\u5e7f\u53d1\u94f6\u884c',citic:'\u4e2d\u4fe1\u94f6\u884c',czbank:'\u6d59\u5546\u94f6\u884c',spdb:'\u6d66\u53d1\u94f6\u884c',hangzhou:'\u676d\u5dde\u94f6\u884c'};
+const PROVIDERS={bank:'银行账单',guotai:'证券交割单',generic:'账单文件',psbc:'\u90ae\u50a8\u94f6\u884c',jsb:'\u6c5f\u82cf\u94f6\u884c',cib:'\u5174\u4e1a\u94f6\u884c',wechat:'\u5fae\u4fe1',alipay:'\u652f\u4ed8\u5b9d',mybank:'\u7f51\u5546\u94f6\u884c',huaxia:'\u534e\u590f\u94f6\u884c',minsheng:'\u6c11\u751f\u94f6\u884c',cmb:'\u62db\u5546\u94f6\u884c',bocom:'\u4ea4\u901a\u94f6\u884c',ccb:'\u5efa\u8bbe\u94f6\u884c',cgb:'\u5e7f\u53d1\u94f6\u884c',citic:'\u4e2d\u4fe1\u94f6\u884c',czbank:'\u6d59\u5546\u94f6\u884c',spdb:'\u6d66\u53d1\u94f6\u884c',hangzhou:'\u676d\u5dde\u94f6\u884c'};
 /** @type {Record<string,string>} */
 const {ISSUE_LABELS}=require('../../shared/personal-finance/issueLabels');
 function accountLabel(a){return a?.type==='wallet'&&a.label==='\u5fae\u4fe1\u652f\u4ed8'?'\u5fae\u4fe1\u96f6\u94b1':a?.type==='wallet'&&a.label==='\u652f\u4ed8\u5b9d'?'\u652f\u4ed8\u5b9d\u4f59\u989d':a?.label||'\u5f85\u786e\u8ba4\u8d26\u6237';}

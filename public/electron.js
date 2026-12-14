@@ -171,11 +171,14 @@ function createWindow() {
   });
   Menu.setApplicationMenu(buildApplicationMenu({ isPackaged: app.isPackaged, menuApi: Menu }));
   const workArea = screen.getPrimaryDisplay().workAreaSize;
+  // These bounds are used when the user restores the maximized window.
+  const minWidth = Math.min(1200, workArea.width - 32);
+  const minHeight = Math.min(800, workArea.height - 32);
   mainWindow = new BrowserWindow({
-    width: workArea.width,
-    height: workArea.height,
-    minWidth: 1200,
-    minHeight: 800,
+    width: Math.max(minWidth, Math.round(workArea.width * 0.9)),
+    height: Math.max(minHeight, Math.round(workArea.height * 0.9)),
+    minWidth,
+    minHeight,
     backgroundColor: '#ffffff',
     show: false,
     title: '\u683c\u7269\u5de5\u574a',

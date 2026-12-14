@@ -8,16 +8,16 @@
 .qb-choice-label { color:#667085; line-height:24px; overflow-wrap:anywhere; }
 .qb-choice-values { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; min-width:0; }
 .qb-choice { background:transparent; border:0; padding:2px 0; font:inherit; color:#344054; line-height:20px; cursor:pointer; }
-.qb-choice.active { color:#1677ff; font-weight:600; }
+.qb-choice.active { color:var(--app-primary,#1677b8); font-weight:600; }
 .qb-choice:focus-visible,.qb-filter-text-tag button:focus-visible { outline:2px solid #1677ff; outline-offset:3px; }
 .qb-taxonomy-conditions { display:flex; flex-wrap:wrap; gap:4px 24px; min-width:0; }
 .qb-taxonomy-condition { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; line-height:24px; }
 .qb-taxonomy-condition > span { color:#667085; }
 .qb-tag-picker { display:flex; flex-wrap:wrap; align-items:center; gap:12px; min-width:0; }
-.qb-filter-text-tag { display:inline-flex; position:relative; gap:4px; align-items:center; padding:0 10px 0 0; color:#1677ff; line-height:24px; overflow-wrap:anywhere; }
+.qb-filter-text-tag { display:inline-flex; position:relative; gap:4px; align-items:center; padding:0; color:#1677ff; line-height:24px; overflow-wrap:anywhere; }
 .qb-taxonomy-condition[data-mode="include"] .qb-filter-text-tag { color:#175cd3; }
 .qb-taxonomy-condition[data-mode="exclude"] .qb-filter-text-tag,.qb-taxonomy-condition[data-mode="exclude"] .qb-filter-add.ant-btn { color:#b42318; }
-.qb-filter-text-tag button { position:absolute; right:-4px; top:-4px; width:14px; height:14px; display:flex; align-items:center; justify-content:center; padding:0; border:0; background:transparent; color:#667085; font-size:10px; cursor:pointer; }
+.qb-filter-text-tag button { position:static; flex:0 0 22px; width:22px; height:22px; display:flex; align-items:center; justify-content:center; padding:0; border:0; background:transparent; color:#667085; font-size:10px; cursor:pointer; }
 .qb-filter-text-tag button:hover { color:#d92d20; }
 .qb-tag-editor { max-width:100%; }
 .qb-tag-editor .ant-select { width:200px; max-width:100%; }
@@ -31,12 +31,11 @@
 .qb-filter-lines > .qb-choice-group { flex:1 1 calc(33.333% - 4px); width:auto; grid-template-columns:var(--qb-filter-label-width,76px) minmax(0,1fr); }
 .qb-filter-lines > .qb-choice-group--type,.qb-filter-lines > .qb-choice-group--status { flex-basis:calc(50% - 3px); }
 .qb-choice-group .qb-choice-values { gap:2px 10px; }
-.qb-filter-lines > .qb-choice-group--type { background:#f2f5fa; }
-.qb-filter-lines > .qb-choice-group--status { background:#faf5ef; }
-.qb-filter-lines > .qb-choice-group--difficulty { background:#f5f2fa; }
-.qb-filter-lines > .qb-choice-group--grade { background:#eff5fc; }
-.qb-filter-lines > .qb-choice-group--semester { background:#f0f7f2; }
-.qb-taxonomy-filter-rows { display:flex; flex-direction:column; gap:4px; }
+.qb-taxonomy-filter-rows { display:flex; flex-wrap:wrap; gap:4px; }
+.qb-taxonomy-filter-rows .qb-choice-row { flex: 1 1 260px; min-width: 0; }
+.qb-taxonomy-filter-rows .qb-choice-row:has(.qb-filter-text-tag, .qb-tag-editor) { flex-basis:100%; }
+.qb-taxonomy-filter-rows .qb-taxonomy-conditions { column-gap:12px; }
+.qb-taxonomy-filter-rows .qb-taxonomy-condition { gap:4px; }
 .qb-filter-setting-description { color:#667085; line-height:1.7; }
 .qb-filter-setting-row { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:16px 0; }
 @media(max-width:900px) { .qb-choice-row { grid-template-columns:minmax(65px,85px) minmax(0,1fr); column-gap:8px; } .qb-choice-values { gap:8px 12px; } .qb-tag-editor .ant-select { width:155px; } }
@@ -49,8 +48,7 @@
 
 .qb-filter-lines > .qb-choice-group--sources { flex-basis:calc(50% - 3px); }
 .qb-filter-lines > .qb-choice-group--regions,.qb-filter-lines > .qb-choice-group--schools { flex-basis:calc(25% - 4.5px); }
-.qb-choice-group--regions { background:#eff7f3; }
-.qb-choice-group--schools { background:#faf5ef; }
+.qb-filter-lines > .qb-choice-group--schools { grid-template-columns:max-content minmax(0,1fr); }
 .qb-metadata-choice .qb-choice-values { gap:4px 8px; }
 .qb-metadata-choice .qb-tag-picker { flex:1; min-width:0; }
 .qb-metadata-choice .qb-filter-text-tag { min-width:0; max-width:100%; }

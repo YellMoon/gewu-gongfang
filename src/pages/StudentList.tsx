@@ -394,6 +394,7 @@ const StudentList: React.FC = () => {
       title: '剩余课时', 
       dataIndex: 'balance_hours', 
       key: 'balance_hours',
+      align: 'right' as const,
       width: 90,
       render: (hours: number) => (
         <Tag color={hours < 5 ? 'red' : 'green'}>{hours}课时</Tag>
@@ -403,6 +404,7 @@ const StudentList: React.FC = () => {
       title: '账户余额', 
       dataIndex: 'balance_money', 
       key: 'balance_money',
+      align: 'right' as const,
       width: 100,
       render: (money: number) => `¥${money.toFixed(2)}`
     },
@@ -460,7 +462,7 @@ const StudentList: React.FC = () => {
           columns={columns} 
           dataSource={studentsWithBalance} 
           rowKey="id"
-          pagination={{ pageSize: 20 }}
+          pagination={{ pageSize: 20, hideOnSinglePage: true }}
           size="small"
           scroll={{ x: 1000 }}
         />

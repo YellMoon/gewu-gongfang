@@ -63,3 +63,15 @@
     justify-content: flex-start;
   }
 }
+
+.paper-answer-row {
+  display: grid;
+  grid-template-columns: 2em minmax(0, 1fr);
+  gap: 6px;
+  align-items: baseline;
+  line-height: 1.8;
+}
+
+.paper-header .ant-card-head-wrapper { flex-wrap: wrap; gap: 6px 12px; padding-block: 6px; }
+.paper-header .ant-card-head-title { min-width: 200px; }
+.paper-header .ant-card-extra { max-width: 100%; }

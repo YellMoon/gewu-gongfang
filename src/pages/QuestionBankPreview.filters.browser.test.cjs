@@ -15,7 +15,6 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import Preview from ${JSON.stringify(path.join(root, 'src/pages/QuestionBankPreview.tsx'))};
 import AppShell from ${JSON.stringify(path.join(root, 'src/layout/AppShell.tsx'))};
-import Basket from ${JSON.stringify(path.join(root, 'src/components/QuestionBasket.tsx'))};
 import ${JSON.stringify(path.join(root, 'src/index.css'))};
 const systems=['课程知识','解题方法','能力层级','教材章节','命题主题'].map((name,index)=>({id:'s'+(index+1),name,subject:'物理',sort_no:index}));
 const nodes=Object.fromEntries(systems.map((system,index)=>[system.id, [
@@ -36,7 +35,7 @@ window.dbService={
  createTaxonomyNode:(systemId,patch)=>{const node={...patch,id:'fixture-new-'+nodes[systemId].length};nodes[systemId]=[...nodes[systemId],node];queueMicrotask(()=>window.dispatchEvent(new Event('authority-projection-refreshed')));return node;},
  getQuestionBasketIds:()=>basket,setQuestionBasketIds:ids=>basket=ids,
 };
-function Fixture(){const [subject,setSubject]=React.useState('物理');return <AppShell currentPage="question-bank-preview" questionBankSubject={subject} onQuestionBankSubjectChange={setSubject} onNavigate={()=>{}} onRefresh={()=>{}}><Preview subject={subject}/><Basket/></AppShell>;}
+function Fixture(){const [subject,setSubject]=React.useState('物理');return <AppShell currentPage="question-bank-preview" questionBankSubject={subject} onQuestionBankSubjectChange={setSubject} onNavigate={()=>{}} onRefresh={()=>{}}><Preview subject={subject}/></AppShell>;}
 createRoot(document.getElementById('root')).render(<Fixture/>);
 `, 'utf8');
 function compile() {
@@ -73,15 +72,35 @@ function compile() {
   await addedCard.locator('.qb-basket-button').click();
   await page.waitForFunction(()=>document.querySelector('.qb-question-card')?.classList.contains('qb-question-card--in-basket'));
   const fade=await addedCard.evaluate(card=>({main:getComputedStyle(card.querySelector('.qb-card-main')).opacity,source:getComputedStyle(card.querySelector('.qb-card-source-line')).opacity,actions:getComputedStyle(card.querySelector('.qb-card-footer-actions')).opacity}));
-  assert.deepEqual(fade,{main:'0.46',source:'0.46',actions:'1'});
+  assert.deepEqual(fade,{main:'1',source:'1',actions:'1'});
   assert.equal(await addedCard.locator('.qb-basket-button').innerText(),'移出试题篮');
-  await page.screenshot({path:path.join(output,'13-in-basket-faded.png'),fullPage:false});
+  await page.screenshot({path:path.join(output,'13-in-basket.png'),fullPage:false});
   await addedCard.locator('.qb-basket-button').click();
   await page.waitForFunction(()=>!document.querySelector('.qb-question-card')?.classList.contains('qb-question-card--in-basket'));
   assert.equal(await addedCard.locator('.qb-card-main').evaluate(el=>getComputedStyle(el).opacity),'1');
-  checks.push('browsing has no selection checkboxes; add fades content and source, remove remains clear and restores appearance');
+  checks.push('browsing has no selection checkboxes; selected questions and sources remain readable');
   await page.setViewportSize({width:1366,height:768});
   await page.screenshot({path:path.join(output,'00-compact-first-screen-1366.png'),fullPage:false});
+  for (const width of [1024, 1366]) {
+    await page.setViewportSize({width,height:768});
+    if (width===1024) {
+      const directory=page.getByRole('button',{name:'知识目录',exact:true});
+      await directory.waitFor();
+      assert.equal(await page.locator('.qb-preview-sidebar').isVisible(),false);
+      assert((await addedCard.boundingBox()).y < 710);
+      await page.screenshot({path:path.join(output,'bank-1024.png'),animations:'disabled'});
+      await directory.click();
+      await page.locator('.qb-preview-sidebar').waitFor();
+      await page.getByRole('button',{name:'收起知识目录'}).click();
+    }
+    const layout=await page.evaluate(()=>{
+      const box=selector=>document.querySelector(selector).getBoundingClientRect();
+      const basket=box('.question-basket-float'), filters=box('.qb-row-filters'), first=box('.qb-question-card');
+      return {gap:basket.left-filters.right,withinFilters:basket.top>=filters.top && basket.bottom<=filters.bottom,
+        aboveResults:basket.bottom<=first.top,insideViewport:basket.right<=innerWidth};
+    });
+    assert(layout.gap>=8 && layout.withinFilters && layout.aboveResults && layout.insideViewport,'basket has its own space beside filters at '+width);
+  }
   const firstCard=await page.locator('.qb-question-card').first().boundingBox();
   assert(firstCard && firstCard.y+firstCard.height<=768,'default merged filters must leave a complete question card visible at 1366x768 with the application header');
   assert.equal(await page.getByRole('button',{name:'更多筛选',exact:true}).count(),0);
@@ -105,7 +124,7 @@ function compile() {
   await page.getByRole('button',{name:'重置',exact:true}).click();await total(24);
   assert.equal(await page.getByRole('checkbox',{name:'只看已加入试题篮',exact:true}).isChecked(),false);
   checks.push('paper, region and school share one row with fuzzy multi-select; same-field OR, cross-field AND, removal/reset; years stay in their independent row');
-  const labelLefts=await page.locator('.qb-filter-lines > .qb-choice-row:not([data-filter-row="status"]):not([data-filter-row="grade"]):not([data-filter-row="semester"]):not([data-filter-row="regions"]):not([data-filter-row="schools"]) > .qb-choice-label,.qb-taxonomy-filter-rows > .qb-choice-row > .qb-choice-label').evaluateAll(labels=>labels.map(el=>el.getBoundingClientRect().x));
+  const labelLefts=await page.locator('.qb-filter-lines > .qb-choice-row:not([data-filter-row="status"]):not([data-filter-row="grade"]):not([data-filter-row="semester"]):not([data-filter-row="regions"]):not([data-filter-row="schools"]) > .qb-choice-label,.qb-taxonomy-filter-rows > .qb-choice-row:first-child > .qb-choice-label').evaluateAll(labels=>labels.map(el=>el.getBoundingClientRect().x));
   assert(labelLefts.every(left=>Math.abs(left-labelLefts[0])<1),'first-column labels align across every background block');
   const backgrounds=await page.locator('.qb-choice-row').evaluateAll(rows=>rows.map(el=>getComputedStyle(el).backgroundColor));
   assert(backgrounds.every(color=>color!=='rgba(0, 0, 0, 0)'&&color!=='transparent'),'all filter rows have visible background blocks');
@@ -290,12 +309,13 @@ function compile() {
   await page.getByRole('button',{name:'选择科目题库',exact:true}).click();
   await page.getByRole('menuitem',{name:'化学题库',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('h1')?.textContent==='化学题库');
+  await page.getByRole('button',{name:'知识目录',exact:true}).click();
   await page.getByRole('button',{name:'新建体系',exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'新建体系',exact:true}).count(),1,'empty subject retains first-system creation');
   assert.equal(await page.locator('h1').innerText(),'化学题库');
   await total(0);
   await page.getByRole('button',{name:'添加新标签筛选',exact:true}).click();
-  await page.getByText('目前尚未设置体系并打标，请先在左侧新建体系，为试题关联标签后再筛选',{exact:true}).waitFor();
+  await page.getByText('请先在知识目录中新建体系并给试题添加标签',{exact:true}).waitFor();
   assert.equal(await page.locator('[data-filter-system]').count(),0);
   await page.screenshot({path:path.join(output,'06-no-systems.png'),fullPage:true});
   checks.push('empty subject has no invented knowledge/type systems and shows setup/tagging guidance');

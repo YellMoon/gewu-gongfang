@@ -56,10 +56,12 @@ let dbService: any = null;
 const App: React.FC = () => {
   const [currentPage, setCurrentPage] = useState<PageKey>(DEFAULT_PAGE);
   const [questionBankSubject, setQuestionBankSubject] = useState('物理');
+  const [financeNavHost, setFinanceNavHost] = useState<HTMLDivElement | null>(null);
   const [calendarTitleHost, setCalendarTitleHost] = useState<HTMLSpanElement | null>(null);
   const [pageContext, setPageContext] = useState<NavigationContext>(undefined);
   const [dbLoaded, setDbLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const supportsInPlaceRefresh = ['course-calendar', 'course-info', 'student', 'teacher', 'address', 'school', 'institution', 'payment', 'personal-assets', 'question-bank-preview', 'question-bank-import', 'question-bank-tools', 'question-bank-edit', 'question-bank-paper', 'revenue-statistics', 'schedule-list'].includes(currentPage);
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
@@ -88,11 +90,11 @@ const App: React.FC = () => {
   useEffect(() => {
     const onProjectionRefreshed = () => {
       // UTF-8: these pages read cache in place; remounting discards original history/filters/forms.
-      if (!['course-calendar', 'course-info', 'student', 'teacher', 'address', 'school', 'institution', 'payment', 'personal-assets', 'question-bank-preview', 'question-bank-import', 'question-bank-tools'].includes(currentPage)) setRefreshKey(key => key + 1);
+      if (!supportsInPlaceRefresh) setRefreshKey(key => key + 1);
     };
     window.addEventListener('authority-projection-refreshed', onProjectionRefreshed);
     return () => window.removeEventListener('authority-projection-refreshed', onProjectionRefreshed);
-  }, [currentPage]);
+  }, [supportsInPlaceRefresh]);
 
   useEffect(() => {
     // UTF-8: render the workbench from the verified local cache immediately; the cloud
@@ -132,6 +134,14 @@ const App: React.FC = () => {
   };
 
   const refreshCurrentPage = () => {
+    if (currentPage === 'personal-assets') {
+      window.dispatchEvent(new Event('personal-finance-refresh'));
+      return;
+    }
+    if (supportsInPlaceRefresh) {
+      window.dispatchEvent(new Event(currentPage === 'question-bank-paper' ? 'refresh-paper' : 'authority-projection-refreshed'));
+      return;
+    }
     setRefreshKey((key) => key + 1);
   };
 
@@ -173,7 +183,7 @@ const App: React.FC = () => {
       case 'question-bank-audit': return <LazyPage><AuditCenter /></LazyPage>;
       case 'question-bank-paper': return <LazyPage><QuestionBankPaper /></LazyPage>;
 
-      case 'personal-assets': return <PersonalAssets />;
+      case 'personal-assets': return <PersonalAssets navHost={financeNavHost} />;
       case 'identity-devices': return <LazyPage><IdentityDeviceCenter /></LazyPage>;
       case 'my-account': return <LazyPage><MyAccount context={pageContext as any} /></LazyPage>;
       case 'account-review': return <AuthorityRoleApplicationsPanel embedded />;
@@ -189,11 +199,11 @@ const App: React.FC = () => {
   };
 
   return (
-    <AppShell calendarTitleRef={setCalendarTitleHost} currentPage={currentPage} onNavigate={navigateTo} onRefresh={refreshCurrentPage} questionBankSubject={questionBankSubject} onQuestionBankSubjectChange={setQuestionBankSubject}>
+    <AppShell financeNavRef={setFinanceNavHost} calendarTitleRef={setCalendarTitleHost} currentPage={currentPage} onNavigate={navigateTo} onRefresh={refreshCurrentPage} questionBankSubject={questionBankSubject} onQuestionBankSubjectChange={setQuestionBankSubject}>
       <div key={`${currentPage}-${refreshKey}`}>
         {renderPage()}
       </div>
-      <QuestionBasket visible={isQuestionBasketVisible(currentPage)} />
+      {currentPage !== 'question-bank-preview' && isQuestionBasketVisible(currentPage) && <QuestionBasket />}
     </AppShell>
   );
 };

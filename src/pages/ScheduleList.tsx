@@ -102,7 +102,11 @@ const ScheduleList: React.FC = () => {
     loadData();
     // 瀹氭湡鍒锋柊鏁版嵁
     const timer = setInterval(loadData, 10000);
-    return () => clearInterval(timer);
+    window.addEventListener('authority-projection-refreshed', loadData);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('authority-projection-refreshed', loadData);
+    };
   }, [loadData]);
 
   // 鏁版嵁鍒锋柊鏃朵繚鐣欏凡搴旂敤鐨勬煡璇㈡潯浠讹紝閬垮厤瀹氭椂鍒锋柊鍚庡洖鍒板叏閲?
@@ -329,7 +333,7 @@ const ScheduleList: React.FC = () => {
       const studentIds: string[] = record.student_ids || course?.student_pricings?.map((p: any) => p.student_id) || [];
       return studentIds.map((id: string) => getStudentName(id)).join(', ');
     } },
-    { title: '状态', dataIndex: 'status', key: 'status', width: 78, render: (_: any, record) => <Tag color={getScheduleStatusColor(record)}>{getScheduleStatusText(record)}</Tag> },
+    { title: '状态', dataIndex: 'status', key: 'status', align: 'center', width: 78, render: (_: any, record) => <Tag color={getScheduleStatusColor(record)}>{getScheduleStatusText(record)}</Tag> },
     { title: '教室', dataIndex: 'room', key: 'room', width: 76 },
     { title: '备注', dataIndex: 'notes', key: 'notes', width: 102, ellipsis: true },
   ];

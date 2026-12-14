@@ -11,14 +11,14 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve, reject; const promise = new Promise((a,b) => { resolve=a; reject=b; }); return {promise,resolve,reject}; };
 const name = node => typeof node?.type === 'string' ? node.type : node?.type?.displayName;
 const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object'
-  ? [tree,...nodes(tree.props?.children),...nodes(tree.props?.title),...nodes(tree.props?.action),...nodes(tree.props?.items?.map(item => item.children))] : [];
+  ? [tree,...nodes(tree.props?.children),...nodes(tree.props?.title),...nodes(tree.props?.action),...nodes(tree.props?.tabBarExtraContent),...nodes(tree.props?.items?.map(item => item.children))] : [];
 const text = tree => Array.isArray(tree) ? tree.map(text).join('') : tree == null || typeof tree === 'boolean' ? ''
   : typeof tree === 'object' ? text(tree.props?.children) + text(tree.props?.items?.map(item => item.children)) : String(tree);
 const preview = {provider:'synthetic',templateId:'canonical-v1',records:[{date:'2026-10-08',description:'合成账单',amountMinor:'123',status:'completed'}],errors:[],warnings:[]};
 const fixtureLedger = () => ({revision:'3',accounts:['A','B'].map(id => ({id,label:'账户'+id,provider:'synthetic',type:'bank',currency:'CNY',maskedIdentifier:id==='A'?'1234':'5678',openingBalanceMinor:null,openingDate:null,status:'active'})),
   observations:[{id:'original',financialAccountId:'A',provider:'synthetic',sourceTransactionId:'synthetic-transaction',occurredAt:dayjs().format('YYYY-MM-DD')+'T10:00:00+08:00',date:dayjs().format('YYYY-MM-DD'),amountMinor:'123',currency:'CNY',direction:'debit',kind:'expense',description:'合成消费',counterparty:'合成商户',category:'Food',paymentChannel:'',paymentAccountHint:'',balanceMinor:null,relatedReference:'',status:'completed',principalMinor:null,interestMinor:null,feeMinor:null,rawFields:{}}],links:[],annotations:[],balanceSnapshots:[],imports:[],legacyRecords:[]});
 
-async function panel() {
+async function panel(initialTab = 'overview') {
   const actualHelpers = await helpers;
   const slots=[],pendingEffects=[],cleanups=[],readers=[],calls=[],writes=[],messages=[],modals=[],listeners=new Map(),timers=new Set();
   let cursor=0,unmounted=false,generation=0,tokenGeneration=0,uuid=0;
@@ -87,7 +87,8 @@ async function panel() {
   dependencies['./personalFinancePresentation']=require('./personalFinancePresentation');
   const mortgageCompiled=ts.transpileModule(fs.readFileSync(path.join(__dirname,'MortgageAccounts.tsx'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;
   const mortgageModule={exports:{}};new Function('require','module','exports',mortgageCompiled)(n=>{assert.ok(Object.hasOwn(dependencies,n));return dependencies[n];},mortgageModule,mortgageModule.exports);dependencies['./MortgageAccounts']=mortgageModule.exports;
-  for(const filename of ['FinanceSecurities','FinanceBalanceGroups']){
+  dependencies['@ant-design/icons']={};
+  for(const filename of ['FinanceArtwork','FinanceSecurities','FinanceBalanceGroups']){
     const source=ts.transpileModule(fs.readFileSync(path.join(__dirname,filename+'.tsx'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;
     const loadedComponent={exports:{}};new Function('require','module','exports',source)(n=>{assert.ok(Object.hasOwn(dependencies,n));return dependencies[n];},loadedComponent,loadedComponent.exports);dependencies['./'+filename]=loadedComponent.exports;
   }
@@ -107,7 +108,7 @@ async function panel() {
     tab:key=>{nodes(render()).find(node=>name(node)==='Tabs').props.onChange(key);render();},
     account:value=>{h.tab('import');const select=nodes(render()).find(node=>name(node)==='Select'&&node.props.placeholder==='自动按来源匹配账户（可更改）');assert.ok(select);select.props.onChange(value);render();},
     source:value=>{h.tab('import');nodes(render()).find(n=>name(n)==='Select'&&n.props['aria-label']==='本地账单来源').props.onChange(value);render();},
-    mapping:value=>{const input=nodes(render()).find(node=>name(node)==='TextArea');assert.ok(input);input.props.onChange({target:{value}});render();},
+    mapping:value=>{if(!nodes(render()).some(node=>name(node)==='TextArea')){h.click('指定文件列名');h.click('自定义字段');}const input=nodes(render()).find(node=>name(node)==='TextArea');assert.ok(input);input.props.onChange({target:{value}});render();},
     choose:filename=>{h.tab('import');const input=nodes(render()).find(node=>node.type==='input'&&node.props.type==='file');assert.ok(input);input.props.onChange({target:{files:[{name:filename,size:4}]}});render();},
     finishRead:(index,base64)=>{const reader=readers[index];assert.ok(reader,'reader exists');reader.result='data:text/csv;base64,'+base64;reader.onload?.({target:reader});},
     callsFor:method=>calls.filter(call=>call.method===method),
@@ -118,13 +119,13 @@ async function panel() {
     lateWrites:()=>writes.filter(write=>write.unmounted).length,
     table:predicate=>nodes(render()).find(node=>name(node)==='Table'&&predicate(node.props)),
   };
-  render();await tick();render();return h;
+  render();await tick();h.tab(initialTab);return h;
 }
 async function prepare(h,filename='A.csv',base64='QQ==') {h.account('A');h.choose(filename);h.finishRead(h.readers.length-1,base64);await tick();h.render();}
 test('refresh reconnects identity before finance reads and coalesces online/session events without dropping a pending file',async()=>{
  const h=await panel();await prepare(h);h.click('\u89e3\u6790\u9884\u89c8');await tick();assert(h.previewEnabled());const initial=h.callsFor('getLedger').length,pending=deferred();let recovery=0;
  h.window.desktopIdentitySessionProvider={ensureOnline:async()=>{recovery++;await pending.promise;h.fire('desktop-identity-session-ready');}};
- h.click('\u5237\u65b0\u8d26\u672c');h.fire('online');await tick();
+ h.fire('personal-finance-refresh');h.fire('online');await tick();
  assert.equal(recovery,1);assert.equal(h.callsFor('getLedger').length,initial,'must wait for restored credentials');
  pending.resolve();await tick();await tick();
  assert.equal(h.callsFor('getLedger').length,initial+1,'one read after session-ready and online event');
@@ -133,7 +134,7 @@ test('refresh reconnects identity before finance reads and coalesces online/sess
 test('a rejected reconnect performs no finance reads and ignores late recovery after unmount',async()=>{
  const h=await panel(),initial=h.calls.length;
  h.window.desktopIdentitySessionProvider={ensureOnline:async()=>{throw Object.assign(new Error('rejected'),{code:'DESKTOP_DEVICE_NOT_ACTIVE'});}};
- h.click('\u5237\u65b0\u8d26\u672c');await tick();assert.equal(h.calls.length,initial);
+ h.fire('personal-finance-refresh');await tick();assert.equal(h.calls.length,initial);
  assert(h.all().some(n=>name(n)==='Alert'&&n.props.description==='请重新登录。'));
  const pending=deferred();h.window.desktopIdentitySessionProvider.ensureOnline=()=>pending.promise;
  h.click('\u91cd\u8bd5');h.unmount();pending.resolve();await tick();assert.equal(h.calls.length,initial);assert.equal(h.lateWrites(),0);
@@ -144,19 +145,21 @@ test('restoring credentials for the same owner preserves a reviewed import and n
  assert(h.calls.some(c=>c.operation==='queryProjection'));assert(!h.calls.some(c=>c.operation==='getLedger'));h.unmount();
 });
 test('tuition review opens the candidate editor with current source scope and never creates payments',async()=>{
- const h=await panel();h.click('\u8d26\u5355\u5b66\u8d39\u6838\u5bf9');const editor=h.all().find(n=>name(n)==='TuitionBillReview');assert(editor);assert.equal(editor.props.revision,'3');assert.equal(editor.props.transactions,undefined);assert.equal(h.calls.length,2,'opening the editor does not submit financial writes');editor.props.onClose();assert(!h.all().some(n=>name(n)==='TuitionBillReview'));h.unmount();
+ const h=await panel();h.tab('transactions');h.click('\u8d26\u5355\u5b66\u8d39\u6838\u5bf9');const editor=h.all().find(n=>name(n)==='TuitionBillReview');assert(editor);assert.equal(editor.props.revision,'3');assert.equal(editor.props.transactions,undefined);assert.equal(h.calls.length,2,'opening the editor does not submit financial writes');editor.props.onClose();assert(!h.all().some(n=>name(n)==='TuitionBillReview'));h.unmount();
 });
 function confirmationAbsent(h) {assert.equal(h.previewEnabled(),false,'stale preview must not enable confirmation');}
 
 test('account combinations cross groups and detail/search controls preserve the chosen scope',async()=>{
  const h=await panel(),ledger=fixtureLedger();ledger.accounts[1].type='credit_card';ledger.accounts.push({...ledger.accounts[0],id:'C',label:'Investment C',type:'investment'});
- h.responses.set('getLedger',()=>({ledger}));await h.click('\u5237\u65b0');await tick();
+ h.responses.set('getLedger',()=>({ledger}));await h.fire('personal-finance-refresh');await tick();
  const scope=()=>h.all().find(n=>name(n)==='Select'&&n.props['aria-label']==='\u7edf\u8ba1\u8d26\u6237').props.value;
  const check=id=>h.all().find(n=>n.type==='input'&&n.props.type==='checkbox'&&n.props['aria-label'].endsWith(id));
+ assert.equal(check('A'),undefined);
+ h.click('组合统计');
  check('A').props.onChange({target:{checked:true}});check('B').props.onChange({target:{checked:true}});check('C').props.onChange({target:{checked:true}});
  assert.deepEqual(scope(),['A','B','C']);
  h.all().find(n=>name(n)==='Input'&&n.props['aria-label']==='\u67e5\u627e\u8d26\u6237').props.onChange({target:{value:'Investment'}});
- assert.deepEqual(scope(),['A','B','C']);h.click('\u8be6\u60c5');assert.deepEqual(scope(),['A','B','C']);
+ assert.deepEqual(scope(),['A','B','C']);h.click('Investment C');assert.deepEqual(scope(),['A','B','C']);
  h.click('\u5168\u90e8\u8d26\u6237');assert.deepEqual(scope(),[]);assert.equal(h.callsFor('createBalanceSnapshot').length,0);h.unmount();
 });
 
@@ -187,8 +190,9 @@ test('ordinary accounts have no manual creation form and existing accounts can b
 });
 
 test('an explicitly selected currency with no transactions never falls back to another currency',async()=>{
- const h=await panel(),ledger=fixtureLedger();ledger.accounts.push({...ledger.accounts[0],id:'USD',label:'USD account',currency:'USD'});h.responses.set('getLedger',()=>({ledger}));await h.click('\u5237\u65b0');await tick();
+ const h=await panel(),ledger=fixtureLedger();ledger.accounts.push({...ledger.accounts[0],id:'USD',label:'USD account',currency:'USD'});h.responses.set('getLedger',()=>({ledger}));await h.fire('personal-finance-refresh');await tick();
  const currency=()=>h.all().find(n=>name(n)==='Select'&&n.props['aria-label']==='\u7edf\u8ba1\u5e01\u79cd');currency().props.onChange('USD');assert.equal(currency().props.value,'USD');
+ await h.settle();
  assert.equal(text(h.all().find(n=>n.props['data-testid']==='expense-total')),'0.00');
  assert(text(h.render()).includes('USD'));h.unmount();
 });
@@ -202,11 +206,11 @@ test('trend drilldown restores the original dates while retaining account and cu
 
 test('review is reachable independently from import and preserves the pending file preview',async()=>{
  const h=await panel();await prepare(h);h.click('\u89e3\u6790\u9884\u89c8');await tick();assert.equal(h.previewEnabled(),true);h.tab('review');
- assert(text(h.render()).includes('账户异常'));assert(!h.button('\u9009\u62e9\u8d26\u5355\u6587\u4ef6'));h.tab('import');assert.equal(h.previewEnabled(),true);h.unmount();
+ assert.equal(h.all().find(n=>n.props.role==='tabpanel').props['aria-label'],'待核对');assert(!text(h.render()).includes('账户异常 0 项'));assert(!h.button('\u9009\u62e9\u8d26\u5355\u6587\u4ef6'));h.tab('import');assert.equal(h.previewEnabled(),true);h.unmount();
 });
 
 test('full-ledger review keeps an excluded historical transaction as a transaction instead of an account issue',async()=>{
- const h=await panel(),ledger=fixtureLedger();ledger.observations[0].kind='unknown';h.responses.set('getLedger',()=>({ledger}));await h.click('\u5237\u65b0');await tick();
+ const h=await panel(),ledger=fixtureLedger();ledger.observations[0].kind='unknown';h.responses.set('getLedger',()=>({ledger}));await h.fire('personal-finance-refresh');await tick();
  h.all().find(n=>name(n)==='RangePicker').props.onChange([dayjs('2000-01-01'),dayjs('2000-01-31')]);h.tab('review');await h.settle();const table=h.table(p=>p.columns?.some(c=>c.dataIndex==='reason'));assert(table.props.dataSource.some(g=>g.transactionIds.includes('original')));assert(!table.props.dataSource.some(g=>g.transactionIds.includes('account:A')));assert(text(h.render()).includes('待核对'));h.unmount();
 });
 
@@ -303,10 +307,10 @@ for(const boundary of ['session','unmount'])for(const operation of ['reader','pr
   if(operation==='reader')h.choose('late.csv');
   else if(operation==='preview'){await prepare(h);h.responses.set('previewFile',()=>pending.promise);h.click('解析预览');}
   else if(operation==='import'){await prepare(h);h.click('解析预览');await tick();h.responses.set('importFile',()=>pending.promise);h.click('确认整批导入');}
-  else if(operation==='mailboxStatus'){h.responses.set('mailboxStatus',()=>{h.responses.delete('mailboxStatus');return pending.promise;});h.tab('import');h.click('查看邮箱');}
+  else if(operation==='mailboxStatus'){h.responses.set('mailboxStatus',()=>{h.responses.delete('mailboxStatus');return pending.promise;});h.tab('import');h.click('从邮箱导入');}
 
 
-  else {h.responses.set('getLedger',()=>{h.responses.delete('getLedger');return pending.promise;});h.click('刷新');await tick();}
+  else {h.responses.set('getLedger',()=>{h.responses.delete('getLedger');return pending.promise;});h.fire('personal-finance-refresh');await tick();}
   if(boundary==='unmount')h.unmount();else {h.swap();await tick();}
   const before=h.writes.length,messageCount=h.messages.length;
   if(operation==='reader')h.finishRead(0,'QQ==');else if(operation==='reload-error')pending.reject(Object.assign(new Error('old session request'),{code:'OLD_SESSION_FAILURE'}));
@@ -417,7 +421,7 @@ test('restore automatic classification submits an empty patch for exactly the an
 test('counterparty field submits purpose only for an original neutral receipt and allows clearing without inventing direction',async()=>{
  const h=await panel(),ledger=fixtureLedger(),s=ledger.observations[0];Object.assign(ledger.accounts[0],{provider:'alipay',type:'wallet'});ledger.accounts.push({id:'family',label:'Family collections',provider:'manual',type:'receivable',currency:'CNY',status:'active',balanceConvention:'signed',openingBalanceMinor:null,openingDate:null,counterpartySettlement:{schema:'counterparty-settlement-v1',counterparty:'Relative'}});
  Object.assign(s,{provider:'alipay',kind:'transfer',direction:'neutral',sourceTransactionId:'shop-order',relatedReference:'T200P825758715263451',rawFields:{'\u6536/\u652f':'\u4e0d\u8ba1\u6536\u652f','\u4ea4\u6613\u72b6\u6001':'\u4ea4\u6613\u6210\u529f','\u5546\u54c1\u8bf4\u660e':s.description,'\u4ea4\u6613\u8ba2\u5355\u53f7':'shop-order','\u5546\u5bb6\u8ba2\u5355\u53f7':'T200P825758715263451','\u91d1\u989d':'1.23'}});
- const p=require('../../shared/personal-finance/alipayWalletStatement').parseAlipayWalletBalanceRows([['shop-order',s.date+' 12:00:00','\u4ea4\u6613\u4ed8\u6b3e','1.23','','1.23','\u652f\u4ed8\u5b9d','']]).records[0];ledger.observations.push({...p,id:'proof',sourceIdentity:'proof',sourceVersionOrdinal:1,financialAccountId:'A',provider:'alipay',importId:'native-wallet-source'});h.responses.set('getLedger',()=>({ledger}));await h.click('\u5237\u65b0');await tick();h.tab('transactions');
+ const p=require('../../shared/personal-finance/alipayWalletStatement').parseAlipayWalletBalanceRows([['shop-order',s.date+' 12:00:00','\u4ea4\u6613\u4ed8\u6b3e','1.23','','1.23','\u652f\u4ed8\u5b9d','']]).records[0];ledger.observations.push({...p,id:'proof',sourceIdentity:'proof',sourceVersionOrdinal:1,financialAccountId:'A',provider:'alipay',importId:'native-wallet-source'});h.responses.set('getLedger',()=>({ledger}));await h.fire('personal-finance-refresh');await tick();h.tab('transactions');
  const table=h.table(p=>p.expandable?.expandedRowRender),row=await h.expand(table,table.props.dataSource[0]);nodes(row).find(n=>name(n)==='Button'&&text(n)==='\u6821\u6b63\u7edf\u8ba1\u5206\u7c7b/\u8fd8\u6b3e\u62c6\u5206').props.onClick();const modal=h.modals[0],field=nodes(modal.content).find(n=>n.type==='select'&&n.props.name==='settlementAccountId');assert(field);assert.equal(field.props.defaultValue,'');assert(text(modal.content).includes(s.date));assert(text(modal.content).includes('Family collections'));
  Object.assign(h.formValues['finance-annotation'],{kind:'transfer',category:'Family collection',settlementAccountId:'family'});await modal.onOk();const submitted=h.callsFor('annotateObservation').at(-1);assert.equal(submitted.args[0],s.id);assert.deepEqual(submitted.args[1].patch,{kind:'transfer',category:'Family collection',settlementAccountId:'family'});assert(!Object.hasOwn(submitted.args[1].patch,'direction'));assert.equal(submitted.args[1].expectedRevision,'3');
  h.formValues['finance-annotation'].settlementAccountId='';await modal.onOk();assert.equal(h.callsFor('annotateObservation').at(-1).args[1].patch.settlementAccountId,null);

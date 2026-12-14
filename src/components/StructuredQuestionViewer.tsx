@@ -82,7 +82,7 @@ function docPlainText(value: any): string {
   return (Array.isArray(value.content) ? value.content : []).map(docPlainText).join(' ');
 }
 
-function docHasContent(value: any): boolean {
+export function docHasContent(value: any): boolean {
   return docPlainText(value).trim().length > 0;
 }
 

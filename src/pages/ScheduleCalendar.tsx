@@ -194,7 +194,8 @@ const DailyView: React.FC<DailyViewProps> = ({
   const dateStr = day.format('YYYY-MM-DD');
   // Use the same local date as week filtering, card clocks and editing; UTC text
   // before 08:00 in China still carries the previous calendar date.
-  const daySchedules = schedules.filter(s => dayjs(s.start_time).format('YYYY-MM-DD') === dateStr);
+  const daySchedules = schedules.filter(s => dayjs(s.start_time).format('YYYY-MM-DD') === dateStr)
+    .sort((a,b)=>dayjs(a.start_time).valueOf()-dayjs(b.start_time).valueOf());
   const todayStr = dayjs().format('YYYY-MM-DD');
   const isToday = dateStr === todayStr;
   const isHighlighted = !!highlightedDate && day.isSame(highlightedDate, 'day');
@@ -228,7 +229,9 @@ const DailyView: React.FC<DailyViewProps> = ({
   daySchedules.forEach(s => {
     const endTime = dayjs(s.end_time);
     const endSlot = timeToSlot(endTime.hour(), endTime.minute()) + 1;
-    if (endSlot > maxEndSlot) maxEndSlot = endSlot;
+    const startTime = dayjs(s.start_time);
+    const cardEnd = timeToSlot(startTime.hour(), startTime.minute()) + Math.ceil(24 / SLOT_HEIGHT);
+    maxEndSlot = Math.max(maxEndSlot, endSlot, cardEnd);
   });
   const bodyHeight = Math.max(SLOT_HEIGHT, (maxEndSlot - minStartSlot) * SLOT_HEIGHT);
 
@@ -274,6 +277,25 @@ const DailyView: React.FC<DailyViewProps> = ({
     return { top: slotToDisplayTop(startSlot), height: (endSlot - startSlot) * SLOT_HEIGHT, startSlot, endSlot };
   }
 
+  // Allocate lanes within each overlapping cluster, including the minimum visible card height.
+  const lanes = new Map<string, { index: number; count: number }>();
+  const ends: number[] = [];
+  let cluster: { index: number; count: number }[] = [];
+  for (const item of daySchedules.map(row => ({ id: row.id, ...getCoursePosition(row) })).sort((a,b) => a.top - b.top)) {
+    if (ends.every(end => end <= item.top)) {
+      ends.length = 0;
+      cluster = [];
+    }
+    const free = ends.findIndex(end => end <= item.top);
+    const index = free < 0 ? ends.length : free;
+    ends[index] = item.top + Math.max(24, item.height);
+    const lane = { index, count: ends.length };
+    cluster.push(lane);
+    if (free < 0) cluster.forEach(other => { other.count = ends.length; });
+    lanes.set(item.id, lane);
+  }
+
+  const needsDayList = daySchedules.some(row => lanes.get(row.id)!.count > 1 || getCoursePosition(row).height < 42);
   function getCurrentDragPosition(schedule: ScheduleEvent) {
     const startTime = dayjs(schedule.start_time);
     const endTime = dayjs(schedule.end_time);
@@ -549,17 +571,25 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
         onDoubleClick={() => onDoubleClickDate(day)}
         style={{
           padding: '8px 4px',
-          background: isHoliday ? '#f5222d' : '#1890ff',
-          color: 'white',
+          background: isToday ? '#1766b3' : isHoliday ? '#fff3f0' : '#f0f5fa',
+          color: isToday ? '#fff' : isHoliday ? '#ab3427' : '#31465f',
           textAlign: 'center',
           fontWeight: 'bold',
           cursor: 'pointer',
           userSelect: 'none'
         }}
       >
-        <div>{weekDayLabels[dayIndex]}{isHoliday ? ` (${holidayName})` : ''}</div>
+        <div>{isToday ? '今天 · ' : ''}{weekDayLabels[dayIndex]}{isHoliday ? ` (${holidayName})` : ''}</div>
         <div style={{ fontSize: 12, fontWeight: 'normal', marginTop: 2 }}>
           {day.format('M月D日')}
+          {needsDayList && <Dropdown trigger={['click']} menu={{items:daySchedules.map(row=>{
+            const room=resolveCalendarRoomDisplay(row,courses.find(item=>item.id===row.course_id)||{},rooms);
+            return {key:row.id,label:[dayjs(row.start_time).format('HH:mm')+'–'+dayjs(row.end_time).format('HH:mm'),row.course_name,room].filter(Boolean).join(' · '),
+              onClick:()=>onDoubleClickSchedule(row)};
+          })}}>
+            <button type="button" className="calendar-day-list" aria-label={dateStr+' 当天课程清单'}
+              onDoubleClick={event=>event.stopPropagation()}>{daySchedules.length} 节</button>
+          </Dropdown>}
         </div>
       </div>
 
@@ -654,11 +684,13 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
             : getCoursePosition(schedule);
           const isDragging = dragState && dragState.schedule.id === schedule.id;
           const isFlashing = flashingIds.includes(schedule.id);
+          const lane = lanes.get(schedule.id)!;
 
           const courseColor = courseColorMap[schedule.course_id] || DEFAULT_COURSE_COLOR;
           const textColor = getTextColorForBackground(courseColor);
           const course = courses.find(item => item.id === schedule.course_id);
           const roomDisplay = resolveCalendarRoomDisplay(schedule, course || {}, rooms);
+          const label = [schedule.course_name, roomDisplay, dayjs(schedule.start_time).format('HH:mm') + '–' + dayjs(schedule.end_time).format('HH:mm')].filter(Boolean).join(' · ');
 
           return (
             <React.Fragment key={schedule.id}>
@@ -668,17 +700,27 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
               >
                 <div
                   data-course-card="true"
+                  role="button" tabIndex={0} title={label} aria-label={label}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      onDoubleClickSchedule(schedule);
+                    }
+                  }}
+                  data-overlap={lane.count>1?'true':undefined}
+                  data-short={pos.height<36?'true':undefined}
                   data-course-id={schedule.id}
                   data-schedule-id={schedule.id}
                   style={{
                     position: 'absolute',
                     top: pos.top,
-                    left: 4,
-                    right: 4,
-                    height: pos.height,
+                    left: lane.count === 1 ? 4 : `calc(${lane.index * 100 / lane.count}% + 1px)`,
+                    right: lane.count === 1 ? 4 : `calc(${(lane.count - lane.index - 1) * 100 / lane.count}% + 1px)`,
+                    height: Math.max(24, pos.height),
                     minHeight: 24,
                     borderRadius: 6,
-                    padding: '2px 4px',
+                    padding: lane.count > 1 ? '1px' : '2px 4px',
                     cursor: isDragging ? 'grabbing' : 'move',
                     ...getStatusStyle(schedule.status, courseColor),
                     zIndex: isDragging ? 100 : 10,
@@ -740,7 +782,7 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
                       flexShrink: 0,
                       marginTop: 1
                     }}>
-                      {roomDisplay && `${roomDisplay} `}
+                      {lane.count===1&&isDragging&&roomDisplay&&`${roomDisplay} `}
                       {isDragging ? (() => {
                         const cs = pos.startSlot;
                         const ce = pos.endSlot;
@@ -758,7 +800,8 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
                         </>;
                       })() : (
                         <>
-                          {dayjs(schedule.start_time).format('HH:mm')}-{dayjs(schedule.end_time).format('HH:mm')}
+                          {dayjs(schedule.start_time).format('HH:mm')}{lane.count>1&&pos.height>=42?<br/>:'-'}{dayjs(schedule.end_time).format('HH:mm')}
+                          {lane.count===1&&roomDisplay&&' · '+roomDisplay}
                         </>
                       )}
                     </div>
@@ -1874,10 +1917,6 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
       message.warning('请选择日期范围');
       return;
     }
-    const ok = window.confirm(
-      '刷新课程信息可能覆盖当前排课的学生学费、老师课时费、出勤状态和课程明细。请确认只刷新你当前选中的排课范围。\n\n费用和出勤属于敏感信息，请确认日期范围无误后再继续。'
-    );
-    if (!ok) return;
     const normalizedRange = normalizeRefreshDateRange(refreshDateRange);
     if (!normalizedRange) {
       message.warning('请选择完整日期范围');
@@ -1892,6 +1931,13 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
       })
       .map(s => s.id);
     const { next, count } = applyCourseRefresh(schedules, targetIds, (courseId: string) => db?.getAllCourses?.()?.find((c: any) => c.id === courseId));
+    if (!count) {
+      setRefreshNotice({ text: '所选日期内没有可更新的排课' });
+      return;
+    }
+    if (!window.confirm(
+      `批量更新所有老师 ${startDate.format('YYYY-MM-DD')} 至 ${endDate.format('YYYY-MM-DD')} 的 ${count} 节排课？\n\n学生学费、老师课时费、出勤状态和课程明细可能被覆盖。`
+    )) return;
     setSchedulesWithHistory(next);
     setRefreshNotice({ text: `已更新 ${count} 条课程信息` });
   }
@@ -1922,15 +1968,14 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
         .map(schedule => schedule.id);
       scope = `「${anchor.course_name}」从 ${start.format('YYYY-MM-DD HH:mm')} 起（含本节），`;
     }
-    const ok = window.confirm(
-      `${scope}刷新课程信息可能覆盖所选 ${targetIds.length} 节排课的学生学费、老师课时费、出勤状态和课程明细。\n\n费用和出勤属于敏感信息，请确认所选课程无误后再继续。`
-    );
-    if (!ok) return;
     const { next, count } = applyCourseRefresh(source, targetIds, (courseId: string) => db?.getAllCourses?.()?.find((c: any) => c.id === courseId));
     if (count === 0) {
       message.warning('所选课程未找到可刷新的课程信息');
       return;
     }
+    if (!window.confirm(
+      `${scope}更新所选 ${count} 节排课？\n\n学生学费、老师课时费、出勤状态和课程明细可能被覆盖。`
+    )) return;
     if (includeFollowing) {
       try {
         // Preserve untouched rows from the primary store, including rows outside the calendar view.
@@ -2020,7 +2065,7 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
                   placement="bottomRight"
                   open={refreshRangeOpen}
                   onOpenChange={setRefreshRangeOpen}
-                  title="刷新范围内所有老师的排课"
+                  title="更新所有老师的排课"
                   content={
                     <Space direction="vertical" size={12}>
                       <Space>
@@ -2047,11 +2092,11 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
                       <Button onClick={() => {
                         setRefreshRangeOpen(false);
                         handleRefreshCourseInfo();
-                      }}>确认刷新范围</Button>
+                      }}>确认日期范围</Button>
                     </Space>
                   }
                 >
-                  <Button aria-expanded={refreshRangeOpen}>刷新课程信息</Button>
+                  <Button aria-expanded={refreshRangeOpen}>批量更新排课</Button>
                 </Popover>
               </Space>
               <span className="schedule-toolbar__notice" role="status">{refreshNotice?.text}</span>

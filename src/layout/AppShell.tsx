@@ -22,6 +22,7 @@ interface AppShellProps {
   onNavigate: (page: NavigationInput) => void;
   onRefresh: () => void;
   children: React.ReactNode;
+  financeNavRef?: React.Ref<HTMLDivElement>;
   calendarTitleRef?: React.Ref<HTMLSpanElement>;
   questionBankSubject?: string;
   onQuestionBankSubjectChange?: (subject: string) => void;
@@ -34,7 +35,7 @@ const selectedKeyForPage = (page: PageKey): PageKey => {
   return page;
 };
 
-const AppShell: React.FC<AppShellProps> = ({ currentPage, onNavigate, onRefresh, children, calendarTitleRef, questionBankSubject, onQuestionBankSubjectChange }) => {
+const AppShell: React.FC<AppShellProps> = ({ currentPage, onNavigate, onRefresh, children, financeNavRef, calendarTitleRef, questionBankSubject, onQuestionBankSubjectChange }) => {
   const account = useContext(DesktopAccountContext);
   const [navOpen, setNavOpen] = useState(false);
   const [navPinned, setNavPinned] = useState(false);
@@ -182,7 +183,7 @@ const AppShell: React.FC<AppShellProps> = ({ currentPage, onNavigate, onRefresh,
                 onClick: ({ key }) => onQuestionBankSubjectChange(key),
               }}><button className="qb-subject-title-button" type="button" aria-label="选择科目题库">{questionBankSubject}{currentPage === 'question-bank-edit' ? '编辑与打标' : '题库'}<DownOutlined /></button></Dropdown>
               : currentPage === 'course-calendar' && calendarTitleRef ? <span ref={calendarTitleRef} /> : currentNavItem.label}
-            titleActions={currentPage === 'question-bank-tools' ? <>
+            titleActions={currentPage === 'personal-assets' && financeNavRef ? <div className="finance-nav-host" ref={financeNavRef} /> : currentPage === 'question-bank-tools' ? <>
               <Button icon={<FileSearchOutlined />} onClick={() => onNavigate('question-bank-preview')}>题库</Button>
               <Button type="primary" icon={<FileWordOutlined />} onClick={() => onNavigate('question-bank-paper')}>去组卷</Button>
             </> : undefined}
@@ -191,6 +192,7 @@ const AppShell: React.FC<AppShellProps> = ({ currentPage, onNavigate, onRefresh,
               <Button
                 type="text"
                 size="small"
+                aria-label="刷新"
                 icon={<ReloadOutlined />}
                 onClick={onRefresh}
               >

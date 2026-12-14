@@ -43,7 +43,7 @@ function renderer(text) {
         const course = coursesData.find(item => item.id === schedule.course_id);
         const ${roomDeclarations[0].getText(ast)};
         const isDragging = Boolean(dragState), textColor = '#333';
-        const pos = { startSlot: 31, endSlot: 49 };
+        const lane = { count: 1 }, pos = { startSlot: 31, endSlot: 49, height:45 };
         return (${cards[0].getText(ast)});
       });
     };
@@ -57,7 +57,9 @@ function renderer(text) {
   new Function('exports', compile(oldRooms))(historicalExports);
   const oldView = renderer(historical)(React, dayjs, historicalExports.resolveScheduleRoomDisplay, undefined);
   const newView = renderer(current)(React, dayjs, undefined, resolveCalendarRoomDisplay);
-  const html = (view, schedules, courses, rooms, drag) => view(schedules, courses, rooms, drag).map(card => renderToStaticMarkup(card).replace(/font-size:[\d.]+px;/g, ''));
+  const html = (view, schedules, courses, rooms, drag) => view(schedules, courses, rooms, drag).map(card => renderToStaticMarkup(card).replace(/font-size:[\d.]+px;/g, '')
+    // The refreshed layout puts the complete time before the address.
+    .replace(/>(\d\d:\d\d-\d\d:\d\d) · ([^<]+)</g, '>$2 $1<'));
   const rooms = [{ id: 'ROOM-ID', name: '东湖上课点' }];
   const states = [null, ...['move', 'resize-top', 'resize-bottom'].flatMap(type => [false, true].map(ctrlKey => ({ type, ctrlKey })))];
   const originalTimezone = process.env.TZ;
@@ -106,7 +108,7 @@ function renderer(text) {
     const expected = html(newView, [schedule], [course], rooms, null);
     // UTF-8: keep the extraction anchor while deliberately adding an unwanted internal ID.
     for (const badSource of [current.replace('{schedule.course_name}', '{schedule.course_name}{schedule.course_id}'),
-      current.replace("dayjs(schedule.start_time).format('HH:mm')", 'schedule.start_time.substring(11,16)')]) {
+      current.replaceAll("dayjs(schedule.start_time).format('HH:mm')", 'schedule.start_time.substring(11,16)')]) {
       assert.notEqual(badSource, current, 'mutation must hit the real source');
       assert.notDeepEqual(html(renderer(badSource)(React, dayjs, undefined, resolveCalendarRoomDisplay), [schedule], [course], rooms, null), expected,
         'comparison must detect internal IDs and UTC-time display regressions');

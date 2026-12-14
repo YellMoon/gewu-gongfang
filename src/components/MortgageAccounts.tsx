@@ -59,7 +59,7 @@ export default function MortgageAccounts({models,accounts,onSave,busy}:{models:a
   const saved=await onSave({...editing,label:v.label,mortgage});if(saved)setOpen(false);
  }catch(e:any){message.error(e.code||e.message||'\u8d37\u6b3e\u53c2\u6570\u672a\u4fdd\u5b58');}finally{setSaving(false);}};
  return <Card title="房贷债务" style={{marginTop:16}}>
-  {!mortgages.length?<p>导入可识别的房贷账单后，系统会自动创建账户。</p>:mortgages.map(account=>{
+  {!mortgages.length?<p>暂无房贷账户。</p>:mortgages.map(account=>{
    const m=models.find(model=>model.financialAccountId===account.id);
    const missing=account.mortgageEvidence?missingMortgageFields(account):[];
    const principal=m?.originalPrincipalMinor||(account.mortgage||account.mortgageEvidence).originalPrincipalMinor;

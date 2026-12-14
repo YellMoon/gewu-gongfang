@@ -144,7 +144,7 @@ const QuestionBankFilters: React.FC<Props> = ({ subject, actions, rows, years, s
     </div>
     <div className="qb-filter-row qb-filter-actions">
         {(!systems.length || nextSystem) && <Button aria-label="添加新标签筛选" type="link" className="qb-add-system-filter" icon={<PlusOutlined />} onClick={() => {
-          if (!systems.length) message.info('目前尚未设置体系并打标，请先在左侧新建体系，为试题关联标签后再筛选');
+          if (!systems.length) message.info('请先在知识目录中新建体系并给试题添加标签');
           else if (nextSystem) setExtraSystems(current => [...current, nextSystem.id]);
         }}>添加新标签筛选</Button>}
       {actions}

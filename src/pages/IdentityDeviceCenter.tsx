@@ -60,7 +60,7 @@ const IdentityDeviceCenter: React.FC<{ embedded?: boolean }> = ({ embedded = fal
   const confirmRevocation = (device: any) => {
     Modal.confirm({
       title: `\u64a4\u9500 ${device.deviceName}`,
-      content: '\u64a4\u9500\u540e\uff0c\u8be5\u7535\u8111\u7684\u4f1a\u8bdd\u3001\u79bb\u7ebf\u79df\u7ea6\u548c\u8bbe\u5907\u5bc6\u94a5\u4f1a\u7acb\u5373\u5931\u6548\u3002',
+      content: '撤销后，这台电脑需要重新登录，离线时也无法继续使用该账号。',
       okText: '\u786e\u8ba4\u64a4\u9500',
       cancelText: '\u53d6\u6d88',
       okButtonProps: { danger: true },

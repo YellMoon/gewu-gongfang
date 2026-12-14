@@ -100,6 +100,7 @@ const PaymentList: React.FC = () => {
       title: '缴费金额', 
       dataIndex: 'amount', 
       key: 'amount',
+      align: 'right' as const,
       width: 120,
       render: (amount: number) => `¥${amount.toFixed(2)}`
     },
@@ -175,7 +176,7 @@ const PaymentList: React.FC = () => {
           columns={columns} 
           dataSource={payments} 
           rowKey="id"
-          pagination={{ pageSize: 20 }}
+          pagination={{ pageSize: 20, hideOnSinglePage: true }}
         />
       )}
       modalOpen={modalVisible}

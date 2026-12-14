@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Checkbox, Drawer, Empty, Modal, Space, Tag, message } from 'antd';
-import { useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -100,7 +100,7 @@ async function loadQuestionsByIds(ids: string[]): Promise<Question[]> {
   return ids.map(id => localMap.get(id)).filter((q): q is Question => !!q);
 }
 
-const QuestionBasket: React.FC<{ visible?: boolean }> = ({ visible = true }) => {
+const QuestionBasket: React.FC<{ visible?: boolean; besideFilters?: boolean }> = ({ visible = true, besideFilters = false }) => {
   const [ids, setIds] = useQuestionBasketIds();
   const [open, setOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -111,8 +111,11 @@ const QuestionBasket: React.FC<{ visible?: boolean }> = ({ visible = true }) => 
       if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) return saved as { x: number; y: number };
     } catch {}
     const savedTop = Number(localStorage.getItem(QUESTION_BASKET_DOCK_TOP_KEY));
-    return { x: 94, y: savedTop >= 12 && savedTop <= 88 ? savedTop : 50 };
+    if (savedTop >= 12 && savedTop <= 88) return { x: 94, y: savedTop };
+    return null;
   });
+  const atFilters = besideFilters && !position;
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const floatRef = useRef<HTMLButtonElement>(null);
   const dragRef = useRef({ startX: 0, startY: 0, startLeft: 0, startTop: 0, dragging: false, moved: false });
   const clampPosition = useCallback((x: number, y: number, dock = false) => {
@@ -124,7 +127,7 @@ const QuestionBasket: React.FC<{ visible?: boolean }> = ({ visible = true }) => 
     };
   }, []);
   useEffect(() => {
-    const resize = () => setPosition(current => clampPosition(current.x / 100 * window.innerWidth, current.y / 100 * window.innerHeight, true));
+    const resize = () => setPosition(current => current && clampPosition(current.x / 100 * window.innerWidth, current.y / 100 * window.innerHeight, true));
     resize();
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
@@ -193,7 +196,13 @@ const QuestionBasket: React.FC<{ visible?: boolean }> = ({ visible = true }) => 
     const dx = event.clientX - drag.startX;
     const dy = event.clientY - drag.startY;
     if (Math.hypot(dx, dy) > 3) drag.moved = true;
-    if (drag.moved) setPosition(clampPosition(drag.startLeft + dx, drag.startTop + dy));
+    if (!drag.moved) return;
+    const next = clampPosition(drag.startLeft + dx, drag.startTop + dy);
+    if (atFilters) {
+      setDragOffset({ x: next.x * window.innerWidth / 100 - drag.startLeft, y: next.y * window.innerHeight / 100 - drag.startTop });
+    } else {
+      setPosition(next);
+    }
   };
 
   const handlePointerUp = (event: React.PointerEvent<HTMLButtonElement>) => {
@@ -204,6 +213,7 @@ const QuestionBasket: React.FC<{ visible?: boolean }> = ({ visible = true }) => 
       const box = event.currentTarget.getBoundingClientRect();
       const docked = clampPosition(box.left, box.top, true);
       setPosition(docked);
+      setDragOffset({ x: 0, y: 0 });
       localStorage.setItem(QUESTION_BASKET_POSITION_KEY, JSON.stringify(docked));
     }
     try {
@@ -221,12 +231,12 @@ const QuestionBasket: React.FC<{ visible?: boolean }> = ({ visible = true }) => 
 
   if (!visible) return null;
 
-  return (
-    <>
+  const trigger = (
       <button
         ref={floatRef}
-        className={open ? 'question-basket-float open' : 'question-basket-float'}
-        style={{ left: `${position.x}%`, top: `${position.y}%` }}
+        className={['question-basket-float', atFilters && 'question-basket-float--filters', open && 'open'].filter(Boolean).join(' ')}
+        style={position ? { left: position.x + '%', top: position.y + '%' }
+          : atFilters ? { transform: 'translate(' + dragOffset.x + 'px, ' + dragOffset.y + 'px)' } : undefined}
         title={'\u70b9\u51fb\u6253\u5f00\u8bd5\u9898\u7bee\uff0c\u62d6\u52a8\u53ef\u79fb\u52a8\u4f4d\u7f6e'}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -240,7 +250,11 @@ const QuestionBasket: React.FC<{ visible?: boolean }> = ({ visible = true }) => 
         </Badge>
         <span>试题篮</span>
       </button>
+  );
 
+  return (
+    <>
+      {atFilters ? trigger : createPortal(trigger, document.body)}
       <Drawer
         className="question-basket-drawer"
         title="试题篮"

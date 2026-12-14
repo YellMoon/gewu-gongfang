@@ -28,7 +28,10 @@
   padding: 14px;
 }
 
-.calendar-course-list h4 { font-size: 18px; }
+.calendar-course-list h4 {
+  font-size: 18px;
+  text-align: center;
+}
 .course-calendar-page .schedule-workspace__board { padding: 12px; }
 .course-calendar-page .schedule-workspace__board > [data-anchor] { min-width: 0; }
 .calendar-weeks > section + section { margin-top: 16px; }
@@ -107,4 +110,25 @@
   color: #42556c;
   font-size: 16px;
   pointer-events: none;
+}
+
+.calendar-day-list {
+  margin-inline-start: 5px;
+  padding: 0 3px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+[data-course-card] { font-variant-numeric: tabular-nums; }
+[data-course-card][data-overlap] > div:first-child > div { font-size: 12px !important; line-height: 1.05 !important; }
+[data-course-card][data-short] { padding: 0 1px !important; }
+[data-course-card][data-short] > div:first-child > div {
+  font-size: 12px !important;
+  line-height: 1 !important;
+  margin-top: 0 !important;
 }

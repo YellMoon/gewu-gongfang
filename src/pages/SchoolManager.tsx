@@ -142,7 +142,7 @@ const SchoolManager: React.FC = () => {
           columns={columns}
           dataSource={schools}
           rowKey="id"
-          pagination={{ pageSize: 20 }}
+          pagination={{ pageSize: 20, hideOnSinglePage: true }}
           locale={{ emptyText: '暂无学校或联盟数据，点击上方按钮添加' }}
         />
       )}

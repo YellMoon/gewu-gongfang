@@ -17,8 +17,6 @@ import Preview from ${JSON.stringify(path.join(root, 'src/pages/QuestionBankPrev
 import Edit from ${JSON.stringify(path.join(root, 'src/pages/QuestionBankEdit.tsx'))};
 import {upsertQuestionLocalRecord} from ${JSON.stringify(path.join(root, 'src/services/questionLocalStore.ts'))};
 import AppShell from ${JSON.stringify(path.join(root, 'src/layout/AppShell.tsx'))};
-import Basket from ${JSON.stringify(path.join(root, 'src/components/QuestionBasket.tsx'))};
-import {isQuestionBasketVisible} from ${JSON.stringify(path.join(root, 'src/navigation/appNavigation.tsx'))};
 import ${JSON.stringify(path.join(root, 'src/index.css'))};
 const systems=['课程知识','解题方法','能力层级','教材章节','命题主题'].map((name,index)=>({id:'s'+(index+1),name,subject:'物理',sort_no:index}));
 const nodes=Object.fromEntries(systems.map((system,index)=>[system.id, [
@@ -50,7 +48,7 @@ function Fixture(){const [subject,setSubject]=React.useState('物理'),[route,se
  React.useEffect(()=>{const listener=event=>navigate(event.detail);window.addEventListener('navigate-page',listener);return()=>window.removeEventListener('navigate-page',listener);},[]);
  window.__navigate=navigate;
  return <AppShell currentPage={route} questionBankSubject={subject} onQuestionBankSubjectChange={setSubject} onNavigate={navigate} onRefresh={()=>window.dispatchEvent(new Event('authority-projection-refreshed'))}>
- {route==='question-bank-edit'?<Edit subject={subject} context={context}/>:<Preview subject={subject}/>}<Basket visible={isQuestionBasketVisible(route)}/></AppShell>;}
+ {route==='question-bank-edit'?<Edit subject={subject} context={context}/>:<Preview subject={subject}/>}</AppShell>;}
 createRoot(document.getElementById('root')).render(<Fixture/>);
 `, 'utf8');
 function compile() {

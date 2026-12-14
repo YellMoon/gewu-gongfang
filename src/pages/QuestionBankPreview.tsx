@@ -26,7 +26,7 @@ const { createNativeQuestionDraft } = require('../services/nativeQuestionDraftCr
 import { readDesktopAuthorizationSession } from '../services/desktopAuthorizationSession.mjs';
 import { QUESTION_TYPES, normalizeQuestionType } from '../constants/questionTypes';
 import { splitSearchTerms } from '../utils/highlightText';
-import { setQuestionBasket, toggleQuestionBasket, useQuestionBasketIds } from '../components/QuestionBasket';
+import QuestionBasket, { setQuestionBasket, toggleQuestionBasket, useQuestionBasketIds } from '../components/QuestionBasket';
 import QuestionPreviewCard from '../components/QuestionPreviewCard';
 import QuestionRenderer, { createKaTeXPhysicsOptions } from '../components/QuestionRenderer';
 import QuestionStructureEditor from '../components/question-editor/QuestionStructureEditor';
@@ -134,6 +134,7 @@ const QuestionBankPreview: React.FC<{ context?: { questionId?: string; questionI
   const [filterSources, setFilterSources] = useState<string[]>([]);
   const [filterRegions, setFilterRegions] = useState<string[]>([]);
   const [filterSchools, setFilterSchools] = useState<string[]>([]);
+  const [directoryOpen, setDirectoryOpen] = useState(false);
   const [treeSearchText, setTreeSearchText] = useState('');
 
   // 排除知识点
@@ -243,7 +244,7 @@ const QuestionBankPreview: React.FC<{ context?: { questionId?: string; questionI
     try {
       const db = (window as any).dbService;
       try { await db?.refreshAuthorityProjection?.({ notifyConsumers: false }); }
-      catch { setLoadError('暂时无法读取最新题库，显示本地已保存的试题。离线修改在联网后需整体确认提交。'); }
+      catch { setLoadError('暂时无法更新题库，正在显示本机保存的试题。'); }
       const cachedKnowledge = await getCachedQuestionTree('knowledge');
       const cachedModels = await getCachedQuestionTree('model');
       if (cachedKnowledge.length > 0) setKnowledgeNodes(cachedKnowledge);
@@ -936,7 +937,12 @@ const QuestionBankPreview: React.FC<{ context?: { questionId?: string; questionI
       {modalContextHolder}
       {loadError && <Col span={24}><Alert type="warning" showIcon message={loadError} /></Col>}
       {/* Knowledge Tree Sidebar */}
-        <Col span={5} className="qb-preview-sidebar">
+        <Col span={24} className="qb-directory-toggle">
+          <Button aria-expanded={directoryOpen} aria-controls="qb-directory" onClick={() => setDirectoryOpen(open => !open)}>
+            {directoryOpen ? '收起知识目录' : '知识目录'}
+          </Button>
+        </Col>
+        <Col span={5} id="qb-directory" className={'qb-preview-sidebar' + (directoryOpen ? ' is-open' : '')}>
           <Card
             size="small"
             className="qb-preview-tree-card"
@@ -1019,8 +1025,8 @@ const QuestionBankPreview: React.FC<{ context?: { questionId?: string; questionI
               </>}
               onSelectionChange={updateTaxonomySelection}
             />
-
-    </div>}
+            <QuestionBasket besideFilters />
+          </div>}
 
           {taggingWorkspace && <div className="qb-tagging-toolbar">
             <Text strong>批量打标</Text>
