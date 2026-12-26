@@ -15,6 +15,8 @@ COPY cloud-business-api/scripts ./scripts
 COPY cloud-business-api/resources ./resources
 COPY backend/assets/fonts ./assets/fonts
 COPY shared /shared
+COPY src/pages/calendar-mountains.png /src/pages/calendar-mountains.png
+COPY miniapp/src/utils/questionDisplay.js /miniapp/src/utils/questionDisplay.js
 USER node
 EXPOSE 3002
 CMD ["node", "scripts/startVerified.js"]

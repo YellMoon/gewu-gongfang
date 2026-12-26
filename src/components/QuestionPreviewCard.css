@@ -89,6 +89,7 @@
 
 .qb-card-footer-actions {
   flex: 0 0 auto;
+  max-width: 100%;
 }
 
 .qb-edit-button {

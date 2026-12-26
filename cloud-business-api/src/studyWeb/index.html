@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow,noarchive,nosnippet">
+  <meta name="referrer" content="no-referrer">
+  <title>格物工坊</title>
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./question-display.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <noscript>请开启 JavaScript 后登录。</noscript>
+  <p id="loading" role="status">正在检查登录状态…</p>
+  <main id="gate" hidden>
+    <form id="login">
+      <h1 class="brand"><span aria-hidden="true">格</span>格物工坊</h1>
+      <label for="account">账号</label>
+      <input id="account" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="账号或昵称" required>
+      <label for="password">密码</label>
+      <div class="secret">
+        <input id="password" type="password" autocomplete="current-password" placeholder="输入密码" required>
+        <button class="bare" id="reveal" type="button" aria-label="显示密码" aria-pressed="false" data-icon="eye"></button>
+      </div>
+      <label class="remember"><input id="remember" type="checkbox">保持登录</label>
+      <button class="primary" type="submit">登录</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </main>
+  <div id="workspace" hidden>
+    <header>
+      <div class="brand"><span aria-hidden="true">格</span>格物工坊</div>
+      <button type="button" id="account-menu" class="bare" aria-label="账号设置" aria-haspopup="dialog">
+        <span data-icon="user"></span><span id="nickname"></span><span data-icon="down"></span>
+      </button>
+    </header>
+    <nav id="tabs" aria-label="功能" hidden>
+      <button type="button" id="timetable" class="bare">课表</button>
+      <button type="button" id="questions" class="bare">查题</button>
+    </nav>
+    <main id="schedule" hidden>
+      <div class="period">
+        <h1 id="month"></h1>
+        <button type="button" id="prev" aria-label="上一周" data-icon="left"></button>
+        <button type="button" id="today">今天</button>
+        <button type="button" id="next" aria-label="下一周" data-icon="right"></button>
+      </div>
+      <div id="week" aria-label="选择日期"></div>
+      <div id="lessons" aria-live="polite"></div>
+    </main>
+    <main id="bank" hidden>
+      <h1>查题</h1>
+      <form id="search" role="search">
+        <div class="query">
+          <span data-icon="search"></span>
+          <input id="query" type="search" autocomplete="off" aria-label="搜索试题" aria-describedby="help" placeholder="输入题干或关键词" required>
+        </div>
+        <button type="submit" class="primary">搜索</button>
+      </form>
+      <p id="help">多个关键词用空格分隔</p>
+      <div id="results"></div>
+      <p id="feedback" role="status"></p>
+      <button type="button" id="more" hidden>加载更多</button>
+    </main>
+  </div>
+  <dialog id="settings" aria-labelledby="title">
+    <div class="dialog-top">
+      <h2 id="title">账号设置</h2>
+      <button type="button" id="close" class="bare" aria-label="关闭" data-icon="close"></button>
+    </div>
+    <p id="identity"></p>
+    <form id="profile">
+      <label for="alias">昵称</label>
+      <input id="alias" placeholder="可用于登录" autocomplete="nickname" autocapitalize="none" spellcheck="false" maxlength="24">
+      <p class="hint">可用昵称或原账号登录。昵称为 2 至 24 个字符，支持中文、字母、数字和 . _ -，不能全为数字。</p>
+      <label for="current">当前密码</label>
+      <input id="current" type="password" autocomplete="current-password" required>
+      <label for="new-password">新密码</label>
+      <input id="new-password" type="password" autocomplete="new-password" minlength="10" maxlength="128">
+      <div id="confirm-group" hidden>
+        <label for="confirm">确认新密码</label>
+        <input id="confirm" type="password" autocomplete="new-password" maxlength="128">
+      </div>
+      <p class="error" id="profile-error" role="alert"></p>
+      <button type="submit" class="primary">保存修改</button>
+    </form>
+    <button type="button" id="logout" class="bare">退出登录</button>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

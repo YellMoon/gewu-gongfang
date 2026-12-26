@@ -11,7 +11,8 @@ import tempfile
 
 SOURCE_PATHS = ('cloud-business-api', 'shared', 'scripts', 'backend/assets/fonts',
                 'package.json', 'miniapp/package.json', 'storage-agent/package.json',
-                'config/release-compatibility.json')
+                'config/release-compatibility.json', 'src/pages/calendar-mountains.png',
+                'miniapp/src/utils/questionDisplay.js')
 
 
 def archive_bytes(repo, commit):

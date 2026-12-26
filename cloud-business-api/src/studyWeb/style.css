@@ -1,0 +1,159 @@
+:root {
+  color-scheme: light;
+  --ink: #123f39;
+  --green: #19564f;
+  --line: #cddbd6;
+  --muted: #566661;
+  --serif: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", serif;
+  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #172a26;
+  background: white;
+  -webkit-text-size-adjust: 100%;
+}
+* { box-sizing: border-box }
+[hidden], :is(.error, #feedback):empty { display: none !important }
+body, h1, h2, p { margin: 0 }
+body { overflow-wrap: anywhere }
+h1, h2, .brand { color: var(--ink); font-family: var(--serif); line-height: 1.3 }
+h1 { font-size: 2rem; margin-bottom: 16px }
+button, input, select { font: inherit; margin: 0; color: inherit; border: 1px solid #9aafa7; background: white; border-radius: 8px }
+input { width: 100%; padding: 0 15px; height: 46px; min-width: 0 }
+input::placeholder { color: #707b78 }
+input:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 3px #e2efea }
+button, select { cursor: pointer; min-height: 40px; padding: 0 12px; color: var(--ink) }
+button, [data-icon] { display: inline-flex; align-items: center; justify-content: center; gap: 8px }
+button { transition: background-color .15s, color .15s }
+button:disabled { cursor: wait; opacity: .6 }
+button:focus-visible, select:focus-visible { outline: 2px solid #3e877c; outline-offset: 3px }
+.bare { background: transparent; padding: 0; border: 0 }
+.primary { background: var(--green); color: white; font-weight: 600; border: none; min-height: 46px }
+@media (hover: hover) {
+  button:enabled:hover { background-color: #edf5f2 }
+  .primary:enabled:hover { background-color: var(--ink) }
+}
+svg { width: 1.35em; height: 1.35em; flex: none }
+.brand { display: flex; align-items: center; gap: .42em; font-weight: bold; white-space: nowrap; letter-spacing: .04em }
+.brand > span { display: grid; place-items: center; width: 1.45em; height: 1.45em; border-radius: .2em; background: var(--green); color: white; font-size: 1.06em; letter-spacing: 0 }
+#loading, #feedback { color: var(--muted); text-align: center; margin: 3rem 0 }
+#gate {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: 36px 26px max(16vh, 60px);
+  background: white url("./calendar-mountains.png") no-repeat right bottom;
+  background-size: max(100%, 890px) auto;
+}
+#login { width: min(100%, 336px) }
+#login .brand { font-size: clamp(30px, 9.5vw, 39px); justify-content: center; margin: 0 auto clamp(35px, 8svh, 65px) }
+#login .brand > span { width: 1.63em; height: 1.63em }
+label { display: block; color: var(--ink); font-weight: 600; margin: 17px 0 6px }
+.secret, .query { position: relative; display: flex; align-items: center; min-width: 0 }
+.secret input { padding-right: 48px }
+#reveal { width: 44px; position: absolute; right: 2px; color: var(--muted) }
+.remember { font-size: 15px; font-weight: 400; display: flex; align-items: center; gap: 10px; cursor: pointer; margin: 16px 0 20px; min-height: 30px }
+.remember input { width: 19px; height: 19px; accent-color: var(--green) }
+#login .primary, #profile .primary { width: 100%; font-size: 18px; letter-spacing: .12em; height: 48px }
+#workspace { width: min(100% - 36px, 840px); margin: auto; padding-bottom: max(52px, env(safe-area-inset-bottom)) }
+header, .period, .dialog-top { display: flex; align-items: center; justify-content: space-between; gap: 10px }
+header { min-height: 64px; border-bottom: 1px solid var(--line); font-size: 21px }
+#account-menu { font-size: 16px; max-width: 46%; gap: 7px }
+#nickname { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+[data-icon=down] svg { width: 1em }
+nav { display: flex; border-bottom: 1px solid var(--line) }
+nav button { width: 50%; min-height: 56px; font: 20px var(--serif); color: var(--muted); position: relative }
+nav [aria-current] { color: var(--ink); font-weight: 700 }
+nav [aria-current]::after { content: ""; height: 3px; border-radius: 3px; width: min(60%, 112px); position: absolute; bottom: -1px; background: var(--green) }
+#schedule, #bank { padding: 24px 4px 0 }
+.period { gap: clamp(5px, 1.8vw, 10px) }
+.period h1 { font: 600 clamp(19px, 5.5vw, 26px) var(--serif); margin: 0 auto 0 0 }
+.period button { min-width: 36px; min-height: 38px; font-size: 15px; padding: 0 7px; border-radius: 6px }
+#week { display: grid; grid-template-columns: repeat(7, 1fr); margin: 22px 0 25px }
+#week button { flex-direction: column; font-size: 14px; padding: 10px 0; border: 0; gap: 5px; position: relative }
+#week button + button::before { content: ""; height: 85%; border-left: 1px solid #e6eeeb; position: absolute; left: 0 }
+#week button[aria-pressed=true] { color: white; background: var(--green) }
+#week button[aria-pressed=true]::before, #week [aria-pressed=true] + button::before { display: none }
+#week button::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: transparent }
+#week .scheduled::after { background: #58944b }
+#week .scheduled[aria-pressed=true]::after { background: white }
+#week strong { font: 21px Georgia, serif }
+#week [aria-current] strong { font-weight: bold }
+.lesson { display: grid; align-items: center; grid-template-columns: auto 1fr auto; gap: 14px; padding: 20px 3px; border-top: 1px solid var(--line) }
+.lesson:last-child { border-bottom: 1px solid var(--line) }
+.lesson time { font: 17px Georgia, serif; font-variant-numeric: tabular-nums; min-width: 50px }
+.lesson div { border-left: 3px solid #609854; padding-left: 15px; color: var(--ink); font-weight: 600; font-size: 17px }
+.lesson small { color: var(--muted); font: 14px/1.5 sans-serif; display: flex; align-items: center; gap: 6px; margin-top: 3px }
+.lesson small svg { width: 16px }
+#lessons > p { text-align: center; color: var(--muted); margin: 60px auto 16px }
+#lessons > button, #more { display: flex; margin: 12px auto }
+#search { display: flex; gap: 7px }
+#search button { min-width: 74px }
+.query { flex: 1 }
+.query input { padding-left: 43px }
+.query span { position: absolute; left: 13px; pointer-events: none; color: var(--ink) }
+#help, .hint, #identity { color: var(--muted); font-size: 14px; margin: 6px 0 }
+article { padding: 20px 2px 24px; border-bottom: 1px solid var(--line) }
+article h2 { font-size: 16px; margin-bottom: 8px }
+.rich, .options { font: 17px/1.75 "Times New Roman", var(--serif); color: #101b18 }
+.rich { overflow-x: auto; min-width: 0 }
+.rich img { max-width: 100%; height: auto; vertical-align: middle; object-fit: contain }
+.rich table { border-collapse: collapse; margin: 6px 0 }
+.rich td, .rich th { border: 1px solid #9ba8a3; padding: .2em .5em }
+.rich pre { white-space: pre-wrap }
+.rich sub, .rich sup { line-height: 0 }
+.question-formula { font-family: "Times New Roman", "Cambria Math", serif; white-space: nowrap }
+.question-formula-fraction { display: inline-flex; flex-direction: column; vertical-align: middle; line-height: 1.3; margin: .15em; text-align: center }
+.question-formula-numerator { border-bottom: 1px solid; padding: 0 .15em }
+.question-formula-radicand, .question-formula-overline { border-top: 1px solid }
+.question-formula-underline { text-decoration: underline }
+.question-formula-cases, .question-formula-matrix-wrap { display: inline-flex; align-items: center; vertical-align: middle }
+.question-formula-cases-brace, .question-formula-matrix-delimiter { font-size: 2em }
+.question-formula :is(td, th) { padding: 0 .35em; border: 0 }
+.question-formula-function { font-style: normal }
+.options { display: grid; gap: 8px 14px; margin: 10px 0; padding: 0 }
+.options > div { display: flex; align-items: center; gap: .5em; min-width: 0 }
+.options.long > div { align-items: baseline }
+.options.short, .options.medium { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.actions { display: flex; gap: 14px; margin: 18px 0 0 }
+.actions button { flex: 1; padding: 0 4px; font-size: 15px; gap: 5px; min-height: 42px }
+.actions [aria-expanded=true] { background: #eaf3f0 }
+.actions [aria-expanded=true] [data-icon=right] { transform: rotate(90deg) }
+.solution { margin-top: 16px; background: #f2f7f5; padding: 4px 14px 14px; border-radius: 8px }
+.solution h3 { font: 600 15px sans-serif; margin: 12px 0 5px; color: var(--ink) }
+.player { margin: 16px 0 0 }
+.screen { position: relative; background: #0c1716; border-radius: 8px; overflow: hidden }
+video { display: block; width: 100%; max-height: 65vh; aspect-ratio: 16/9 }
+.screen span { position: absolute; top: 8%; right: 5%; color: #fffc; text-shadow: 0 1px 3px black; font-size: 13px; pointer-events: none }
+.tools { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 14px }
+.tools button, .tools select { padding: 0 8px }
+dialog { border: 0; border-radius: 16px; padding: 23px; width: min(92vw, 410px); max-height: 92svh; color: inherit }
+dialog::backdrop { background: #071d1c66 }
+.dialog-top button { width: 40px }
+#profile .primary { margin-top: 20px; font-size: 16px }
+#logout { display: flex; margin: 10px auto 0; color: #984838 }
+.error { margin: 12px 0; font-size: 15px; color: #a63229 }
+#toast { position: fixed; bottom: 5vh; left: 50%; transform: translateX(-50%); color: white; border-radius: 8px; padding: 10px 16px; background: var(--ink) }
+@media (min-width: 720px) {
+  header { min-height: 82px; font-size: 24px }
+  #schedule, #bank { padding: 36px 22px 0 }
+  #search { gap: 12px }
+  #search button { min-width: 106px }
+  #week button { padding: 16px; font-size: 16px }
+  #week strong { font-size: 24px }
+  .lesson { gap: 28px; padding: 22px 10px }
+  .lesson div { padding-left: 20px; font-size: 18px }
+  .actions button { flex: none; padding: 0 22px }
+  .options.short { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+  .rich, .options { font-size: 18px }
+}
+@media (min-aspect-ratio: 19/10) {
+  #gate { background-size: 100% 55svh }
+}
+@media (max-width: 355px) {
+  #workspace { width: calc(100% - 20px) }
+  header { font-size: 18px }
+  .actions { gap: 6px }
+}
+@media (max-height: 650px) {
+  #gate { padding: 24px; background-image: none }
+}

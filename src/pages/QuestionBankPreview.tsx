@@ -24,6 +24,7 @@ const { questionDeletePresentation } = require('../services/questionDeletionPres
 const { normalizeDesktopQuestionDeleteContext, verifyNativeQuestionDraft } = require('../services/desktopQuestionDeleteContext');
 const { createNativeQuestionDraft } = require('../services/nativeQuestionDraftCreate');
 import { readDesktopAuthorizationSession } from '../services/desktopAuthorizationSession.mjs';
+import { StudyQuestionButton, useStudyAdmin } from '../components/StudyManagement';
 import { QUESTION_TYPES, normalizeQuestionType } from '../constants/questionTypes';
 import { splitSearchTerms } from '../utils/highlightText';
 import QuestionBasket, { setQuestionBasket, toggleQuestionBasket, useQuestionBasketIds } from '../components/QuestionBasket';
@@ -102,6 +103,7 @@ function filterTreeDataByText(treeData: any[], keyword: string): any[] {
 }
 
 const QuestionBankPreview: React.FC<{ context?: { questionId?: string; questionIds?: string[] }; subject?: string; taggingWorkspace?: boolean }> = ({ context, subject = '物理', taggingWorkspace = false }) => {
+  const studyAdmin = useStudyAdmin();
   const [questions, setQuestions] = useState<Question[]>([]);
   const [questionTotal, setQuestionTotal] = useState(0);
   const [loadError, setLoadError] = useState('');
@@ -1072,6 +1074,8 @@ const QuestionBankPreview: React.FC<{ context?: { questionId?: string; questionI
                     values: (questionTaxonomyValues(q)[system.id] || []).map(id => taxonomyNodes[system.id]?.find(node => node.id === id)?.name || id) }))}
                   inBasket={inBasket}
                   onEdit={() => openEditModal(q)}
+                  studyAction={studyAdmin && !taggingWorkspace && q.storage_state !== 'local_draft'
+                    ? <StudyQuestionButton id={q.id} /> : undefined}
                     onDelete={questionDeletePresentation(q, deleteContext).enabled ? () => { void handleDelete(q.id); } : undefined}
                   onToggleBasket={taggingWorkspace ? undefined : () => toggleQuestionBasket(q.id)}
                 />

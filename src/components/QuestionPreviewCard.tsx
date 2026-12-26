@@ -77,6 +77,7 @@ const QuestionPreviewCard: React.FC<{
   showAnswer?: boolean;
   onCheckChange?: (checked: boolean) => void;
   onEdit?: () => void;
+  studyAction?: React.ReactNode;
   editLabel?: string;
   onToggleBasket?: () => void;
   onDelete?: () => void;
@@ -93,6 +94,7 @@ const QuestionPreviewCard: React.FC<{
   showAnswer = false,
   onCheckChange,
   onEdit,
+  studyAction,
   editLabel = '编辑',
   onToggleBasket,
   onDelete,
@@ -185,6 +187,7 @@ const QuestionPreviewCard: React.FC<{
       tabIndex={hasAnswerContent ? 0 : undefined}
       aria-expanded={hasAnswerContent ? answerExpanded : undefined}
       onClick={event => {
+        if (!event.currentTarget.contains(event.target as Node)) return;
         if (!hasAnswerContent || (event.target as HTMLElement).closest('button, a, input, label, [role="button"]')) return;
         if (window.getSelection()?.toString()) return;
         setAnswerExpanded(expanded => !expanded);
@@ -229,7 +232,7 @@ const QuestionPreviewCard: React.FC<{
             {modelText && <span>模型：<QuestionRichText terms={terms}>{modelText}</QuestionRichText></span>}
           </>}
         </div>
-        <Space className="qb-card-footer-actions" size={8}>
+        <Space className="qb-card-footer-actions" size={8} wrap>
           {onDelete && (
             <Popconfirm
               title="确定删除这道题？"
@@ -242,6 +245,7 @@ const QuestionPreviewCard: React.FC<{
             </Popconfirm>
           )}
           {onEdit && <Button className="qb-edit-button" aria-label={editLabel} icon={<EditOutlined />} onClick={onEdit}>{editLabel}</Button>}
+          {studyAction}
           {onToggleBasket && (
             <Button
               className={inBasket ? 'qb-basket-button active' : 'qb-basket-button'}

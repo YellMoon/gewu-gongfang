@@ -301,9 +301,10 @@ function serializeBusinessVersion(key, value) {
   return `${instant.toISOString().slice(0, 19)}.${(match[2] || '').padEnd(3, '0')}Z`;
 }
 
-async function request(fetchImpl, baseUrl, pathname, { method = 'GET', body, token, commandId, payloadHash, timeoutMs = 0 } = {}) {
+async function request(fetchImpl, baseUrl, pathname, { method = 'GET', body, video, token, commandId, payloadHash, timeoutMs = 0 } = {}) {
   const headers = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (video) headers['Content-Type'] = 'video/mp4';
   if (token) headers.Authorization = `Bearer ${token}`;
   if (pathname.startsWith('/api/business/') && method !== 'GET' && (commandId || payloadHash)) {
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(commandId || '') || !/^[0-9a-f]{64}$/.test(payloadHash || '')) throw identityError('CLOUD_BUSINESS_COMMAND_INPUT_INVALID');
@@ -314,6 +315,8 @@ async function request(fetchImpl, baseUrl, pathname, { method = 'GET', body, tok
   const options = {
     method,
     headers,
+    ...(pathname.startsWith('/api/business/study/') ? { cache: 'no-store', redirect: 'error', credentials: 'omit' } : {}),
+    ...(video ? { body: video } : {}),
     ...(body === undefined ? {} : { body: JSON.stringify(body, pathname.startsWith('/api/business/') ? serializeBusinessVersion : undefined) }),
   };
   let response;
@@ -1229,6 +1232,58 @@ export function createDesktopIdentityClient({
     return data.student;
   }
 
+  // Account secrets and MP4s must never enter the offline command queue.
+  async function manageStudy({ baseUrl, currentSession, resource, id, action, shared, video } = {}) {
+    if (!currentSession?.token || currentSession.offline) throw identityError('ONLINE_DESKTOP_SESSION_REQUIRED');
+    if ((currentSession.session?.activeRole || currentSession.profile?.activeRole) !== 'super_admin') {
+      throw identityError('STUDY_ADMIN_REQUIRED');
+    }
+    if (typeof id !== 'string' || !id.trim() || id === '.' || id === '..' || /[\\/]/.test(id)) {
+      throw identityError('STUDY_INPUT_INVALID');
+    }
+    const options = { token: currentSession.token, timeoutMs: 30000 };
+    let path = `/api/business/study/${resource}/${encodeURIComponent(id)}`;
+    if (resource === 'students') {
+      if (['create', 'reset', 'enable', 'disable'].includes(action)) {
+        options.method = 'POST';
+        options.body = { action };
+      } else if (action !== 'get') throw identityError('STUDY_INPUT_INVALID');
+    } else if (resource === 'questions') {
+      if (action === 'share' && typeof shared === 'boolean') {
+        options.method = 'POST';
+        options.body = { shared };
+      } else if (action === 'upload' || action === 'unbind') {
+        path += '/video';
+        options.method = action === 'upload' ? 'POST' : 'DELETE';
+        if (action === 'upload') {
+          if (!(video instanceof Blob) || !video.size || video.size > 90 * 1024 * 1024
+            || (video.type && video.type !== 'video/mp4')) throw identityError('STUDY_VIDEO_INVALID');
+          options.video = video;
+          options.timeoutMs = 10 * 60 * 1000;
+        }
+      } else if (action !== 'get') throw identityError('STUDY_INPUT_INVALID');
+    } else throw identityError('STUDY_INPUT_INVALID');
+    const result = await request(fetchImpl, baseUrl, path, options);
+    if (resource === 'questions') {
+      if (typeof result.shared !== 'boolean' || typeof result.hasVideo !== 'boolean') {
+        throw identityError('STUDY_RESPONSE_INVALID');
+      }
+      return { shared: result.shared, hasVideo: result.hasVideo };
+    }
+    const { account, initialPassword } = result;
+    if (account === null && action === 'get') return { account: null };
+    const issued = action === 'create' || action === 'reset';
+    if (!account || typeof account.login !== 'string' || !account.login
+      || typeof account.enabled !== 'boolean' || typeof account.mustChange !== 'boolean'
+      || (issued && (typeof initialPassword !== 'string' || !initialPassword))) {
+      throw identityError('STUDY_RESPONSE_INVALID');
+    }
+    return {
+      account: { login: account.login, nickname: account.nickname || '', enabled: account.enabled, mustChange: account.mustChange },
+      ...(issued ? { initialPassword } : {}),
+    };
+  }
+
   async function createCloudStudentRecord({
     baseUrl, currentSession, studentId, name, school, gradeYear, gradeCurrent,
     institutionId, parentName, notes, sourceType, studentSource, contacts,
@@ -1371,6 +1426,7 @@ export function createDesktopIdentityClient({
     createCloudSchool,
     createCloudRoom,
     createCloudTeacher,
+    manageStudy,
     createCloudStudentRecord,
     deleteCloudTeacher,
     deleteCloudStudent,

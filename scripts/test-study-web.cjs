@@ -1,0 +1,243 @@
+'use strict';
+
+// Run with node scripts/test-study-web.cjs after installing the project and
+// cloud-business-api dev dependencies and Playwright's Chromium browser.
+// All endpoints bind only to loopback. Credentials, TLS and media are ephemeral.
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const https = require('node:https');
+const os = require('node:os');
+const path = require('node:path');
+const { once } = require('node:events');
+const { setTimeout: delay } = require('node:timers/promises');
+const { chromium } = require('playwright');
+const express = require('express');
+const selfsigned = require('selfsigned');
+const { studyFixture } = require('../cloud-business-api/src/studyFixture.testHelper');
+const { registerStudyPortal } = require('../cloud-business-api/src/studyPortal');
+const { sha } = require('../cloud-business-api/src/studyMediaRelay');
+const { createStorageAgentService } = require('../cloud-business-api/src/storageAgentService');
+const { createStorageCloudClient } = require('../storage-agent/src/cloudClient');
+const { createObjectStore } = require('../storage-agent/src/objectStore');
+const { createStorageWorker } = require('../storage-agent/src/worker');
+
+// Generate a small playable MP4 instead of committing a fixture or installing
+// an external codec. Drawing distinct frames also verifies real decoding.
+async function recordClip(page) {
+  const bytes = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 320;
+    canvas.height = 180;
+    document.body.append(canvas);
+    const ctx = canvas.getContext('2d', { alpha: false });
+    const stream = canvas.captureStream(25);
+    const recorder = new MediaRecorder(stream, { mimeType: 'video/mp4;codecs=vp9' });
+    const chunks = [];
+    recorder.ondataavailable = event => chunks.push(event.data);
+    const done = new Promise(resolve => { recorder.onstop = resolve; });
+    recorder.start(500);
+    for (let i = 0; i < 48; i++) {
+      ctx.fillStyle = 'rgb(42,77,' + i * 4 + ')';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(String(i), 50, 50);
+      stream.getVideoTracks()[0].requestFrame();
+      await new Promise(resolve => setTimeout(resolve, 60));
+    }
+    recorder.stop();
+    await done;
+    stream.getTracks().forEach(track => track.stop());
+    return [...new Uint8Array(await new Blob(chunks).arrayBuffer())];
+  });
+  const clip = Buffer.from(bytes);
+  assert.equal(clip.subarray(4, 8).toString(), 'ftyp');
+  return clip;
+}
+
+async function run() {
+  const { db, options } = await studyFixture();
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'gewu-study-web-'));
+  const errors = [];
+  let server, gateway, browser, pump, stopped = false;
+  try {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519');
+    const key = publicKey.export({ type: 'spki', format: 'der' });
+    const agentId = 'test-web';
+    const token = crypto.randomBytes(24).toString('hex');
+    const storageAgent = createStorageAgentService({
+      agentId, token, repository: { leaseNext() {}, downloadRelay() {}, complete() {} },
+    });
+    const app = express();
+    app.use(express.json());
+    app.use('/api/storage-agent/question-asset-deliveries', express.raw({ type: 'application/octet-stream', limit: '4mb' }));
+    registerStudyPortal({
+      app, ...options, storageAgent, timeoutMs: 10000,
+      storageAgentPublicKey: key.toString('base64url'), storageAgentKeyFingerprint: sha(key),
+    });
+    app.post('/api/storage-agent/lease', (_, res) => res.json({ ok: true, task: null }));
+    app.post('/api/storage-agent/artifact-deliveries/lease', (_, res) => res.json({ ok: true, delivery: null }));
+    app.post('/api/storage-agent/question-asset-deliveries/lease', (_, res) => res.json({ ok: true, delivery: null }));
+    server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const base = 'http://127.0.0.1:' + server.address().port;
+
+    // Exercise the actual cookie path, HTTPS Origin and relative URLs under
+    // the cloud-business prefix. The temporary certificate stays in memory.
+    const proxy = express();
+    proxy.use('/cloud-business', (req, res, next) => {
+      req.headers['x-forwarded-prefix'] = '/cloud-business';
+      next();
+    }, app);
+    const cert = await selfsigned.generate([{ name: 'commonName', value: 'localhost' }], {
+      days: 1, keySize: 2048, algorithm: 'sha256',
+    });
+    gateway = https.createServer({ key: cert.private, cert: cert.cert }, proxy).listen(0, '127.0.0.1');
+    await once(gateway, 'listening');
+    const web = 'https://127.0.0.1:' + gateway.address().port + '/cloud-business/study/';
+    const client = createStorageCloudClient({
+      cloudBaseUrl: 'https://test.invalid', agentId, token,
+      fetch: (url, req) => fetch(base + new URL(url).pathname, req),
+    });
+    const worker = createStorageWorker({
+      client, agentPrivateKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64url'),
+      questionImportParser: { parse() { assert.fail(); } }, objectStore: createObjectStore({ nasRoot: temp }),
+    });
+    async function admin(route, data) {
+      const res = await fetch(base + '/api/business/study/' + route, {
+        method: 'POST', headers: { 'Content-Type': Buffer.isBuffer(data) ? 'video/mp4' : 'application/json' },
+        body: Buffer.isBuffer(data) ? data : JSON.stringify(data),
+      });
+      const result = await res.json();
+      assert.equal(result.ok, true, result.error || result.code);
+      return result;
+    }
+    const { account, initialPassword } = await admin('students/s1', { action: 'create' });
+    assert(account.mustChange);
+    browser = await chromium.launch({ headless: true });
+    const page = await browser.newPage({
+      viewport: { width: 390, height: 844 }, timezoneId: 'America/Los_Angeles', ignoreHTTPSErrors: true,
+    });
+    page.setDefaultTimeout(10000);
+    page.on('pageerror', error => errors.push(error.message));
+    let rangeResponse = false;
+    page.on('response', response => {
+      if (response.url().endsWith('/video') && response.status() === 206) rangeResponse = true;
+      if (response.status() >= 500) errors.push(response.status() + ' ' + new URL(response.url()).pathname);
+    });
+    const bytes = await recordClip(page);
+    const steps = [];
+    pump = (async () => {
+      while (!stopped) {
+        const { state } = await worker.runOnce();
+        if (state !== 'idle') steps.push(state);
+        await delay(30);
+      }
+    })().catch(error => errors.push(error.message));
+    await admin('questions/q1/video', bytes);
+    await admin('questions/q1', { shared: true });
+
+    const fill = (id, value) => page.locator('#' + id).fill(value);
+    const click = id => page.locator('#' + id).click();
+    const login = async (name, secret) => {
+      await fill('account', name);
+      await fill('password', secret);
+      await page.locator('#login button[type=submit]').click();
+    };
+    const logout = async () => {
+      await click('account-menu');
+      await click('logout');
+      await page.waitForSelector('#login');
+      assert.equal(await page.locator('article, video, .lesson').count(), 0);
+    };
+    const fits = async () => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const search = async query => {
+      await fill('query', query);
+      await page.locator('#query').press('Enter');
+      await page.locator('article').first().waitFor();
+      await fits();
+    };
+    const expectStatus = async (route, status) => {
+      const response = await page.request.get(web + route);
+      assert.equal(response.status(), status, route);
+    };
+
+    // The lesson's Shanghai date must stay correct in a different timezone.
+    await page.clock.setFixedTime(new Date('2026-12-26T04:00Z'));
+    await page.goto(web.slice(0, -1));
+    assert.equal(page.url(), web);
+    await page.waitForSelector('#login');
+    await expectStatus('calendar-mountains.png', 200);
+    await expectStatus('api/questions?q=小球', 401);
+    await login(account.login, initialPassword);
+    await page.waitForSelector('#settings[open]');
+    await page.keyboard.press('Escape');
+    assert(await page.locator('#settings').isVisible());
+    await expectStatus('api/questions?q=小球', 403);
+    await fill('current', initialPassword);
+    await fill('alias', '小明');
+    await fill('new-password', 'test-pw-103');
+    await fill('confirm', 'test-pw-103');
+    await page.locator('#profile button[type=submit]').click();
+    await page.waitForSelector('#query');
+    await fits();
+    assert(!(await page.locator('#tabs').isVisible()));
+    await expectStatus('api/schedule?from=2026-12-21&to=2026-12-28', 403);
+    await logout();
+    await login('小明', 'test-pw-103');
+    await search('斜面 摩擦力');
+    assert.equal(await page.locator('article').count(), 1);
+    await page.getByText('答案与解析').click();
+    await page.locator('.solution').waitFor();
+    assert.match(await page.locator('.solution').innerText(), /摩擦力/);
+    await page.getByText('视频讲解').click();
+    await page.waitForFunction(() => document.querySelector('video').currentTime > 0);
+    assert.equal(await page.locator('.screen span').innerText(), account.login);
+    await page.locator('select').selectOption('1.5');
+    assert.equal(await page.locator('video').evaluate(video => video.playbackRate), 1.5);
+    await fits();
+    await page.getByText('视频讲解').click();
+    assert.equal(await page.locator('video').count(), 0);
+    assert(rangeResponse);
+    assert(steps.includes('verified') && steps.includes('question_asset_delivery_uploaded'));
+    await search('斜面 小球');
+    assert.equal(await page.locator('article').count(), 1);
+    await logout();
+    await expectStatus('api/questions/q1/video', 401);
+
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await login(options.owner.login, 'demo-only-owner');
+    await page.waitForSelector('.lesson');
+    await fits();
+    assert.match(await page.locator('.lesson').innerText(), /物理课/);
+    assert.match(await page.locator('.lesson').innerText(), /09:00/);
+    await click('next');
+    await page.getByText('当天没有课程').waitFor();
+    await click('today');
+    await page.waitForSelector('.lesson');
+    await click('questions');
+    await search('斜面 小球');
+    assert.equal(await page.locator('article').count(), 2);
+    const secondTab = await page.context().newPage();
+    await secondTab.goto(web);
+    await secondTab.waitForSelector('#schedule');
+    await logout();
+    await secondTab.waitForSelector('#login');
+    assert.equal(await secondTab.locator('article, video, .lesson').count(), 0);
+    await secondTab.close();
+    assert.deepEqual(errors, []);
+    console.log('Study web passed: HTTPS, roles, profile, multi-keyword search, calendar, MP4 Range and storage agent.');
+  } finally {
+    stopped = true;
+    await pump;
+    await browser?.close();
+    for (const instance of [server, gateway]) {
+      instance?.close();
+      instance?.closeAllConnections();
+    }
+    await db.close();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+run().catch(error => { console.error(error); process.exitCode = 1; });

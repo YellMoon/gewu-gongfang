@@ -399,6 +399,27 @@ function createDesktopRegistrationFromEnvironment() {
     desktopAccountProfile,
     desktopVerifiedAccess,
     desktopPasswordAuthentication,
+    studyOwner: {
+      accountId: bootstrapAdminAccountId,
+      login: BOOTSTRAP_SUPER_ADMIN_PHONE,
+      async verify(password) {
+        const identity = await desktopPasswordIdentity.verify({ loginType: 'phone', login: BOOTSTRAP_SUPER_ADMIN_PHONE, password }).catch(() => null);
+        return identity?.accountId === bootstrapAdminAccountId;
+      },
+      async active() {
+        const result = await writerPool.query(
+          `SELECT 1 FROM vnext_control_plane.vnext_accounts a
+             JOIN vnext_control_plane.vnext_authorities au ON au.authority_id=a.authority_id AND au.status='active'
+             JOIN vnext_control_plane.vnext_role_grants g ON g.authority_id=a.authority_id AND g.account_id=a.account_id
+             JOIN vnext_control_plane.vnext_verified_contacts vc ON vc.account_id=a.account_id AND vc.authority_id=a.authority_id
+            WHERE a.account_id=$1 AND a.status='active' AND g.role='super_admin' AND g.status='active'
+              AND g.starts_at<=now() AND (g.ends_at IS NULL OR g.ends_at>now())
+              AND vc.contact_type='phone' AND vc.verification_state='verified' AND vc.revoked_at IS NULL
+              AND vc.normalized_value_hash=$2 LIMIT 1`,
+          [bootstrapAdminAccountId, hmacPhone(process.env.CLOUD_IDENTITY_PHONE_PEPPER, BOOTSTRAP_SUPER_ADMIN_PHONE)]);
+        return result.rows.length === 1;
+      },
+    },
     desktopTeacherSelfRegistration,
     canonicalAccount,
     canonicalWechatIdentity,
@@ -555,6 +576,7 @@ const app = createCloudBusinessApp({
   desktopVerifiedAccess: desktopRuntime?.desktopVerifiedAccess || null,
   desktopTeacherSelfRegistration: desktopRuntime?.desktopTeacherSelfRegistration || null,
   desktopPasswordAuthentication: desktopRuntime?.desktopPasswordAuthentication || null,
+  studyOwner: desktopRuntime?.studyOwner || null,
   desktopCloudIdentity: desktopRuntime?.desktopCloudIdentity || null,
   miniappCloudAccount,
   miniappRoleApplications,

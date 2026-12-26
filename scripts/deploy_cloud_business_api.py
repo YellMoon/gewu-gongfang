@@ -479,6 +479,10 @@ def upload_source(ssh, tag, source_root):
         font_target = posixpath.join(build_dir, "backend", "assets", "fonts", font.name)
         ensure_directory(posixpath.dirname(font_target))
         sftp.put(str(font), font_target)
+        for relative in ("src/pages/calendar-mountains.png", "miniapp/src/utils/questionDisplay.js"):
+            target = posixpath.join(build_dir, relative)
+            ensure_directory(posixpath.dirname(target))
+            sftp.put(str(source_root / relative), target)
     finally:
         sftp.close()
     return build_dir

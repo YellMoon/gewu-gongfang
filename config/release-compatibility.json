@@ -1,6 +1,11 @@
 {
   "schema": "gewu.protocol-data-compatibility.v1",
   "contracts": {
+    "privateStudyPortal": {
+      "version": "1",
+      "participants": ["desktop", "cloud_business"],
+      "rule": "Deploy the additive portal schema and cloud routes before the desktop controls. Website sessions grant only owner schedule reads or scoped question reads. Each shared question requires explicit approval of the current content revision. Video uses the existing authenticated storage relay and verified asset delivery protocol without modifying the NAS client or miniapp."
+    },
     "personalFinanceMortgageAccountDiscovery": {
       "version": "1",
       "participants": ["desktop", "cloud_business"],

@@ -14,6 +14,7 @@ import DataPageLayout from '../layout/DataPageLayout';
 import ListToolbar from '../layout/ListToolbar';
 import { studentContactFormValues } from '../services/studentContactDraftProjection.mjs';
 import { newestFirst } from '../utils/listOrder';
+import { StudyStudentButton, useStudyAdmin } from '../components/StudyManagement';
 
 const Select = AutoCloseSelect as typeof AntSelect;
 const { Option } = Select;
@@ -77,6 +78,7 @@ function studentContactCommands(values: any, existingContacts: any[] = [], inclu
 }
 
 const StudentList: React.FC = () => {
+  const studyAdmin = useStudyAdmin();
   const [students, setStudents] = useState<Student[]>([]);
   const [studentContacts, setStudentContacts] = useState<any[]>([]);
   const [institutions, setInstitutions] = useState<Institution[]>([]);
@@ -411,10 +413,11 @@ const StudentList: React.FC = () => {
     {
       title: '操作',
       key: 'action',
-      width: 100,
+      width: studyAdmin ? 182 : 100,
       render: (_, record) => (
         <Space size={4} split={<Divider type="vertical" />} className="student-list-actions">
           <Button type="link" onClick={() => handleEdit(record)}>编辑</Button>
+          {studyAdmin && <StudyStudentButton id={record.id} name={record.name} />}
           <Popconfirm title="确定删除吗？" onConfirm={() => handleDelete(record.id)}>
             <Button type="link" danger>删除</Button>
           </Popconfirm>

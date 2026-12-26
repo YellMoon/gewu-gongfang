@@ -1,0 +1,144 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const express = require('express');
+const { createStudyAccounts, failure } = require('./studyAccounts');
+const { createStudyMedia } = require('./studyMedia');
+
+const visible = 'COALESCE(v.shared AND v.shared_version=c.updated_at,false)';
+const published = ` FROM business.questions q
+  JOIN business.question_contents c ON c.tenant_id=q.tenant_id AND c.question_id=q.id
+  LEFT JOIN business.study_questions v ON v.tenant_id=q.tenant_id AND v.question_id=q.id
+  WHERE q.tenant_id=$1 AND q.status='published' AND NOT q.deleted AND NOT c.deleted`;
+const validId = value => /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value);
+function keywords(q) {
+  if (typeof q !== 'string' || q.length > 300 || q.includes('\0')) throw failure(400,'请缩短搜索内容');
+  const terms = [...new Set(q.normalize('NFKC').toLowerCase().split(/[\s,，、；;]+/u).filter(Boolean))];
+  if (!terms.length || terms.length > 12) throw failure(400,'请输入 1 至 12 个关键词');
+  return terms;
+}
+function date(text) {
+  if (typeof text === 'string' && /^20\d\d-\d\d-\d\d$/.test(text)) {
+    const day = Date.parse(text);
+    if (Number.isFinite(day) && new Date(day).toISOString().slice(0,10) === text) return day;
+  }
+  throw failure(400,'日期无效');
+}
+function noCache(req,res,next) {
+  res.set({ 'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff',
+    'Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive',
+    'Cross-Origin-Resource-Policy':'same-origin', 'X-Frame-Options':'DENY' });
+  next();
+}
+function handle(error,req,res,next) {
+  if (res.headersSent) return res.destroy();
+  if (error.studyStatus) return res.status(error.studyStatus).json({ok:false,error:error.message,code:error.studyStatus === 404 ? 'STUDY_QUESTION_UNAVAILABLE' : error.studyStatus === 403 ? 'STUDY_ADMIN_REQUIRED' : 'STUDY_REQUEST_REJECTED'});
+  if (['QUESTION_ASSET_DELIVERY_NOT_FOUND','QUESTION_ASSET_DELIVERY_INPUT_INVALID'].includes(error.code))
+    return res.status(404).json({ok:false,error:'未找到题图'});
+  if (error.type === 'entity.parse.failed' || error.type === 'entity.too.large')
+    return res.status(400).json({ok:false,error:'请求格式不正确'});
+  console.error('STUDY_REQUEST_FAILED', /^[A-Z0-9_]{2,64}$/.test(error.code) ? error.code : 'UNAVAILABLE');
+  return res.status(503).json({ok:false,error:'服务暂时不可用，请稍后重试'});
+}
+
+function registerStudyPortal({app,query,tenantId,owner,desktopContext,questionAssetDeliveries,...storage}) {
+  const accounts = createStudyAccounts({query,tenantId,owner});
+  const media = createStudyMedia({query,tenantId,...storage});
+  media.register(app);
+  const web = express.Router(), admin = express.Router();
+  const root = path.resolve(__dirname,'../..');
+  const display = fs.readFileSync(path.join(root,'miniapp/src/utils/questionDisplay.js'),'utf8');
+  web.use(noCache);
+  web.use((req,res,next) => {
+    res.set('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+    if (req.get('sec-fetch-site') === 'cross-site' && req.path.startsWith('/api/')) throw failure(403,'请从本站访问');
+    if (!['GET','HEAD'].includes(req.method) && (req.get('X-Study-Request') !== '1' || !req.is('application/json')
+      || (req.get('origin') && req.get('origin') !== 'https://' + req.get('host')))) throw failure(403,'请从本站访问');
+    next();
+  });
+  web.get('/question-display.js',(req,res)=>res.type('js').send(
+    '(function(){const module={exports:{}};\n' + display + '\nwindow.questionDisplay=module.exports;})();'));
+  web.get('/calendar-mountains.png',(req,res)=>res.sendFile('calendar-mountains.png',{root:path.join(root,'src/pages'),cacheControl:false}));
+  web.use(express.static(path.join(__dirname,'studyWeb'),{redirect:false,cacheControl:false,etag:false}));
+  web.post('/api/login',accounts.login);
+  web.post('/api/logout',accounts.logout);
+  web.use('/api',accounts.auth);
+  web.get('/api/me',accounts.me);
+  web.patch('/api/profile',accounts.profile);
+  web.use('/api',(req,res,next) => {
+    if (req.studyAccount.must_change) throw failure(403,'请先修改初始密码');
+    next();
+  });
+  web.get('/api/schedule',async (req,res) => {
+    if (req.studyAccount.subject !== 'owner') throw failure(403,'无权查看课表');
+    const {from,to} = req.query;
+    const days = (date(to)-date(from))/86400000;
+    if (days < 1 || days > 42) throw failure(400,'课表日期范围无效');
+    const result = await query(`SELECT s.id,c.display_name AS "courseName",s.start_at AS "startAt",
+      s.end_at AS "endAt",s.room_display_snapshot AS "roomDisplay",s.status
+      FROM business.schedules s JOIN business.courses c ON c.tenant_id=s.tenant_id AND c.id=s.course_id
+      WHERE s.tenant_id=$1 AND NOT s.legacy_deleted AND s.start_at >= $2::timestamptz
+      AND s.start_at < $3::timestamptz ORDER BY s.start_at,s.id`,
+      [tenantId,from+'T00:00:00+08:00',to+'T00:00:00+08:00']);
+    res.json({ok:true,schedules:result.rows});
+  });
+  web.get('/api/questions',async (req,res) => {
+    const terms = keywords(req.query.q);
+    const page = Number(req.query.page ?? 1);
+    if (!Number.isInteger(page) || page < 1 || page > 10000) throw failure(400,'页码无效');
+    const result = await query(`SELECT q.id,q.subject,c.stem AS "stemPreview",c.options_json AS options,
+      c.rich_content_json AS "richContent",c.answer,c.explanation,v.video_key IS NOT NULL AS "hasVideo"
+      ${published} AND ($2::boolean OR ${visible})
+      AND NOT EXISTS (SELECT FROM unnest($3::text[]) term WHERE
+        strpos(lower(normalize(concat_ws(' ',c.stem,c.options_json::text,c.rich_content_json::text),NFKC)),term)=0)
+      ORDER BY c.updated_at DESC,q.id LIMIT 11 OFFSET $4`,
+      [tenantId,req.studyAccount.subject==='owner',terms,(page-1)*10]);
+    res.json({ok:true,questions:result.rows.slice(0,10),hasMore:result.rows.length>10});
+  });
+  async function question(req,res,next) {
+    const {id} = req.params;
+    const adminOrOwner = req.studyAdmin === true || req.studyAccount?.subject==='owner';
+    const row = validId(id) && (await query(`SELECT ${visible} AS shared,v.video_key IS NOT NULL AS "hasVideo"
+      ${published} AND q.id=$2 AND ($3::boolean OR ${visible})`,[tenantId,id,adminOrOwner])).rows[0];
+    if (!row) throw failure(404,adminOrOwner ? '请先发布题目并同步到云端' : '未找到试题');
+    req.question = row;
+    next();
+  }
+  web.get('/api/questions/:id/assets/:key',question,async (req,res) => {
+    const args = {tenantId,accountId:'study:' + req.studyAccount.subject};
+    if (!/^[a-f0-9]{64}$/.test(req.params.key)) throw failure(404,'未找到题图');
+    const delivery = await questionAssetDeliveries.request({...args,questionId:req.params.id,assetKey:req.params.key});
+    if (delivery.status !== 'ready') return res.status(202).json({ok:true});
+    const asset = await questionAssetDeliveries.download({...args,deliveryId:delivery.deliveryId});
+    if (!/^image\/(png|jpe?g|gif|webp|bmp|avif)$/i.test(asset.mimeType)) throw failure(415,'图片格式暂不支持');
+    res.type(asset.mimeType).send(asset.bytes);
+  });
+  web.get('/api/questions/:id/video',question,(req,res)=>media.stream(req,res,req.params.id));
+  web.use(handle);
+  app.get('/study',(req,res,next) => req.path === '/study' ? res.redirect(308,'./study/') : next());
+  app.use('/study',web);
+
+  admin.use(noCache);
+  admin.use(async (req,res,next)=>{
+    const actor = await desktopContext(req).catch(()=>null);
+    if (!actor?.roles?.includes('super_admin') || actor.accountId !== owner.accountId) throw failure(403,'仅本人账号可管理');
+    req.studyAdmin = true;
+    next();
+  });
+  admin.route('/students/:id').get(accounts.student).post(accounts.student);
+  admin.get('/questions/:id',question,(req,res)=>res.json({ok:true,...req.question}));
+  admin.post('/questions/:id',question,async(req,res)=>{
+    if (typeof req.body?.shared !== 'boolean') throw failure(400,'请设置题目开放状态');
+    const result = await query(`INSERT INTO business.study_questions(tenant_id,question_id,shared,shared_version)
+      SELECT q.tenant_id,q.id,$3,c.updated_at ${published} AND q.id=$2
+      ON CONFLICT (tenant_id,question_id) DO UPDATE SET shared=EXCLUDED.shared,shared_version=EXCLUDED.shared_version
+      RETURNING shared,video_key IS NOT NULL AS "hasVideo"`,[tenantId,req.params.id,req.body.shared]);
+    if (!result.rows[0]) throw failure(404,'题目已下架');
+    res.json({ok:true,...result.rows[0]});
+  });
+  admin.post('/questions/:id/video',question,(req,res)=>media.upload(req,res,req.params.id));
+  admin.delete('/questions/:id/video',question,(req,res)=>media.remove(req,res,req.params.id));
+  admin.use(handle);
+  app.use('/api/business/study',admin);
+}
+module.exports = { registerStudyPortal, keywords };

@@ -79,6 +79,15 @@ interface Window {
   };
   desktopIdentitySessionProvider?: {
     businessAuthority: string;
+    manageStudy(input: {
+      resource: 'students'; id: string; action: 'get' | 'create' | 'reset' | 'enable' | 'disable';
+    }): Promise<{
+      account: { login: string; nickname: string; enabled: boolean; mustChange: boolean } | null;
+      initialPassword?: string;
+    }>;
+    manageStudy(input: { resource: 'questions'; id: string } & (
+      { action: 'get' | 'unbind' } | { action: 'share'; shared: boolean } | { action: 'upload'; video: File }
+    )): Promise<{ shared: boolean; hasVideo: boolean }>;
     listCloudBusinessProjection(options?: { module?: 'courses' | 'schedules' }): Promise<{
       students: any[];
       student_contacts: any[];
