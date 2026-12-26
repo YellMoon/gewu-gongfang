@@ -351,10 +351,10 @@ const DesktopIdentityGate: React.FC = () => {
             const currentSession = onlineSessionRef.current;
             const epoch = runtimeEpochRef.current;
             if (!currentSession || roleSwitchRecoveryRef.current) throw new Error('ONLINE_DESKTOP_SESSION_REQUIRED');
-            const result = await client.manageStudy({ ...input, baseUrl: identityBaseUrl, currentSession });
-            if (cancelled || epoch !== runtimeEpochRef.current || roleSwitchRecoveryRef.current) {
-              throw new Error('ONLINE_DESKTOP_SESSION_REQUIRED');
-            }
+            const isCurrent = () => !cancelled && epoch === runtimeEpochRef.current
+              && !roleSwitchRecoveryRef.current && !!onlineSessionRef.current;
+            const result = await client.manageStudy({ ...input, baseUrl: identityBaseUrl, currentSession, isCurrent });
+            if (!isCurrent()) throw new Error('ONLINE_DESKTOP_SESSION_REQUIRED');
             return result;
           },
           createCloudStudentRecord: async (input: any) => {

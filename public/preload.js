@@ -92,6 +92,18 @@ contextBridge.exposeInMainWorld('questionDraftProvenance', {
   issueDraft: authorization => ipcRenderer.invoke('issue-question-draft', { authorization }),
   verifyDraft: (questionId, authorization) => ipcRenderer.invoke('verify-question-draft-provenance', { questionId, authorization }),
 });
+contextBridge.exposeInMainWorld('studyLan', Object.freeze({
+  folder: input => ipcRenderer.invoke('study-lan:folder', input),
+  selectAndHash: batch => ipcRenderer.invoke('study-lan:selectAndHash', batch),
+  write: (id, input) => ipcRenderer.invoke('study-lan:write', id, input),
+  discard: id => ipcRenderer.invoke('study-lan:discard', id),
+  cancel: () => ipcRenderer.invoke('study-lan:cancel'),
+  onProgress: callback => {
+    const handler=(_event, progress) => callback(progress);
+    ipcRenderer.on('study-lan:progress', handler);
+    return () => ipcRenderer.removeListener('study-lan:progress',handler);
+  },
+}));
 contextBridge.exposeInMainWorld('questionImportRelay', Object.freeze({
   parseSource: input => ipcRenderer.invoke('parse-question-intake', input),
   sealSource: input => ipcRenderer.invoke('seal-question-import-source', input),

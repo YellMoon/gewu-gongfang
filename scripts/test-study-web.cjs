@@ -17,6 +17,7 @@ const selfsigned = require('selfsigned');
 const { studyFixture } = require('../cloud-business-api/src/studyFixture.testHelper');
 const { registerStudyPortal } = require('../cloud-business-api/src/studyPortal');
 const { sha } = require('../cloud-business-api/src/studyMediaRelay');
+const { BLOCK, hashFile, writeVerified } = require('../public/studyLanFiles');
 const { createStorageAgentService } = require('../cloud-business-api/src/storageAgentService');
 const { createStorageCloudClient } = require('../storage-agent/src/cloudClient');
 const { createObjectStore } = require('../storage-agent/src/objectStore');
@@ -135,7 +136,25 @@ async function run() {
         await delay(30);
       }
     })().catch(error => errors.push(error.message));
-    await admin('questions/q1/video', bytes);
+    // Build a 92 MiB MP4 from the captured clip and a valid free-space box.
+    // The identical padding blocks are stored just once in the local NAS fixture.
+    const length = 46 * BLOCK;
+    assert.ok(bytes.length + 8 <= BLOCK);
+    const first = Buffer.alloc(bytes.length + 8);
+    bytes.copy(first);
+    first.writeUInt32BE(length - bytes.length, bytes.length);
+    first.write('free', bytes.length + 4);
+    const file = path.join(temp, 'example.mp4');
+    fs.writeFileSync(file, first, { flag: 'wx' });
+    fs.truncateSync(file, length);
+    const manifest = await hashFile(file, () => {});
+    const { ticket, proof } = await admin('questions/q1/video/prepare', manifest);
+    const local = path.join(temp, 'objects');
+    fs.mkdirSync(local, { recursive: true });
+    await writeVerified(local, file, manifest, proof, () => {});
+    fs.unlinkSync(file);
+    assert.equal(fs.readdirSync(path.join(local, 'obj_study_video_lan', '1')).length, 3);
+    await admin('questions/q1/video/complete', { ticket });
     await admin('questions/q1', { shared: true });
 
     const fill = (id, value) => page.locator('#' + id).fill(value);
@@ -200,7 +219,7 @@ async function run() {
     await page.getByText('视频讲解').click();
     assert.equal(await page.locator('video').count(), 0);
     assert(rangeResponse);
-    assert(steps.includes('verified') && steps.includes('question_asset_delivery_uploaded'));
+    assert(!steps.includes('verified') && steps.filter(state => state === 'question_asset_delivery_uploaded').length >= 2);
     await search('斜面 小球');
     assert.equal(await page.locator('article').count(), 1);
     await logout();
@@ -227,7 +246,7 @@ async function run() {
     assert.equal(await secondTab.locator('article, video, .lesson').count(), 0);
     await secondTab.close();
     assert.deepEqual(errors, []);
-    console.log('Study web passed: HTTPS, roles, profile, multi-keyword search, calendar, MP4 Range and storage agent.');
+    console.log('Study web passed: HTTPS, roles, profile, multi-keyword search, calendar, 92 MiB LAN MP4 Range and storage agent.');
   } finally {
     stopped = true;
     await pump;

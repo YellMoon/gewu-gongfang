@@ -53,6 +53,22 @@ declare module './services/managedSyncConfig.mjs' {
 }
 declare module './services/systemSettingsRolePolicy.mjs' { export const systemSettingsRolePolicy: any; }
 
+interface StudyFolderRow {
+  id: string;
+  file: string;
+  label: string;
+  stem: string;
+  questionId?: string;
+  hasVideo?: boolean;
+  review?: boolean;
+  problem?: string;
+}
+interface StudyFolder {
+  batchId: string;
+  rows: StudyFolderRow[];
+  warnings: string[];
+}
+
 interface Window {
   api?: {
     invoke(channel: string, ...args: any[]): Promise<any>;
@@ -77,6 +93,14 @@ interface Window {
     invalidateOfflineLease(): Promise<any>;
     unlockOffline(input: { loginType: 'phone' | 'account_name'; login: string; password: string }): Promise<any>;
   };
+  studyLan?: {
+    folder(input: { token: string }): Promise<StudyFolder | null>;
+    selectAndHash(batch?: { batchId: string; id: string }): Promise<{ id: string; bytes: number } | null>;
+    write(id: string, input: { questionId: string; token: string }): Promise<{ ticket: string }>;
+    discard(id: string): Promise<unknown>;
+    cancel(): Promise<unknown>;
+    onProgress(callback: (event: { phase: 'hash' | 'write'; done: number; total: number }) => void): () => void;
+  };
   desktopIdentitySessionProvider?: {
     businessAuthority: string;
     manageStudy(input: {
@@ -85,8 +109,11 @@ interface Window {
       account: { login: string; nickname: string; enabled: boolean; mustChange: boolean } | null;
       initialPassword?: string;
     }>;
+    manageStudy(input: { resource: 'questions'; action: 'folder' }): Promise<StudyFolder | null>;
     manageStudy(input: { resource: 'questions'; id: string } & (
-      { action: 'get' | 'unbind' } | { action: 'share'; shared: boolean } | { action: 'upload'; video: File }
+      { action: 'get' | 'unbind' } | { action: 'share'; shared: boolean }
+      | { action: 'upload'; signal?: AbortSignal; batch?: { batchId: string; id: string }; replace: boolean;
+        onStage?: (stage: 'select' | 'write' | 'complete') => void }
     )): Promise<{ shared: boolean; hasVideo: boolean }>;
     listCloudBusinessProjection(options?: { module?: 'courses' | 'schedules' }): Promise<{
       students: any[];

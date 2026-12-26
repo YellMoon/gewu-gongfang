@@ -152,6 +152,7 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
   app.disable('x-powered-by');
   app.use('/study/api', express.json({limit:'8kb'}));
   app.use(desktopRendererCors);
+  app.post('/api/business/study/questions/:id/video/prepare', express.json({ limit: '3mb' }));
   app.use('/api/desktop/question-bank/assets/relay', express.json({ limit: '90mb' }));
   app.use('/api/desktop/question-imports', express.json({ limit: '90mb' }));
   app.use('/api/storage-agent/question-imports', express.json({ limit: '90mb' }));

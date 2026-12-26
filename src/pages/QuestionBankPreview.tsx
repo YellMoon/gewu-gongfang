@@ -25,6 +25,7 @@ const { normalizeDesktopQuestionDeleteContext, verifyNativeQuestionDraft } = req
 const { createNativeQuestionDraft } = require('../services/nativeQuestionDraftCreate');
 import { readDesktopAuthorizationSession } from '../services/desktopAuthorizationSession.mjs';
 import { StudyQuestionButton, useStudyAdmin } from '../components/StudyManagement';
+import { StudyBatchVideos } from '../components/StudyBatchVideos';
 import { QUESTION_TYPES, normalizeQuestionType } from '../constants/questionTypes';
 import { splitSearchTerms } from '../utils/highlightText';
 import QuestionBasket, { setQuestionBasket, toggleQuestionBasket, useQuestionBasketIds } from '../components/QuestionBasket';
@@ -1017,6 +1018,7 @@ const QuestionBankPreview: React.FC<{ context?: { questionId?: string; questionI
               actions={<>
                 <Checkbox checked={basketOnly} onChange={event => setBasketOnly(event.target.checked)}>只看已加入试题篮</Checkbox>
                 <Button size="small" aria-label="重置" type="link" icon={<ReloadOutlined />} onClick={resetFilters}>重置</Button>
+                {studyAdmin && <StudyBatchVideos />}
                 <div className="qb-result-search">
                   <Input size="small" placeholder="在结果中搜索" aria-label="在结果中搜索" allowClear
                     prefix={<SearchOutlined />} value={searchText}

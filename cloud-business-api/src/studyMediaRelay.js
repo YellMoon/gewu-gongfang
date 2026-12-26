@@ -25,18 +25,18 @@ function createStudyMediaRelay({ storageAgent, storageAgentPublicKey, storageAge
   const cache = new Map();
   let lastWrite = false;
 
-  function enqueue(hash, length, data, signal) {
+  function enqueue(hash, length, data, signal, scope = 'legacy') {
     if (signal?.aborted || !ready || (data && !writable)) throw unavailable();
     if (queue.size >= 18) throw issue(429, 'STUDY_VIDEO_BUSY');
     const id = (data ? TASK_PREFIX : DELIVERY_PREFIX) + crypto.randomBytes(16).toString('hex');
     const spec = {
-      objectId: 'obj_study_video_' + hash, objectVersion: 1,
+      objectId: scope === 'lan' ? 'obj_study_video_lan' : 'obj_study_video_' + hash, objectVersion: 1,
       expectedSha256: hash, expectedBytes: length,
     };
     const relay = data ? sealForAgent({
       agentPublicKey: storageAgentPublicKey, binding: id + ':' + spec.objectId + ':1', plaintext: data,
     }) : null;
-    const job = { id, spec, relay, expiresAt: new Date(Date.now() + timeoutMs).toISOString() };
+    const job = { id, spec, relay, scope, expiresAt: new Date(Date.now() + timeoutMs).toISOString() };
     job.promise = new Promise((resolve, reject) => {
       const stop = () => job.finish(unavailable());
       const timer = setTimeout(stop, timeoutMs);
@@ -66,13 +66,13 @@ function createStudyMediaRelay({ storageAgent, storageAgentPublicKey, storageAge
     timer.unref();
     cache.set(key, { bytes, timer });
   }
-  async function read(hash, length) {
-    const key = hash + ':' + length;
+  async function read(hash, length, scope = 'legacy') {
+    const key = scope + ':' + hash + ':' + length;
     if (cache.has(key)) return cache.get(key).bytes;
     for (const job of queue.values()) {
-      if (!job.relay && job.spec.expectedSha256 === hash && job.spec.expectedBytes === length) return job.promise;
+      if (!job.relay && job.scope === scope && job.spec.expectedSha256 === hash && job.spec.expectedBytes === length) return job.promise;
     }
-    const bytes = await enqueue(hash, length, null);
+    const bytes = await enqueue(hash, length, null, null, scope);
     remember(key, bytes);
     return bytes;
   }
@@ -142,8 +142,8 @@ function createStudyMediaRelay({ storageAgent, storageAgentPublicKey, storageAge
     app.post('/api/storage-agent/question-asset-deliveries/:deliveryId/upload', respond('upload', true));
   }
   return {
-    register, read, writable,
-    verifyRead: (hash, length) => enqueue(hash, length, null),
+    register, read, ready, writable,
+    verifyRead: (hash, length, scope) => enqueue(hash, length, null, null, scope),
     write: (hash, bytes, signal) => enqueue(hash, bytes.length, bytes, signal),
   };
 }

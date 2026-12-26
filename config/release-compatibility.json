@@ -1,6 +1,11 @@
 {
   "schema": "gewu.protocol-data-compatibility.v1",
   "contracts": {
+    "studyVideoLan": {
+      "version": "1",
+      "participants": ["desktop", "cloud_business"],
+      "rule": "Deploy 9.6.0 with the additive video manifest migration before desktop 8.44.0. New clients write verified blocks over local SMB to a reserved video subtree and submit only checksums to the owner-authorized API. Confirm the final marker using the unchanged NAS delivery protocol. Existing cloud uploads and video bindings remain compatible."
+    },
     "privateStudyPortal": {
       "version": "1",
       "participants": ["desktop", "cloud_business"],

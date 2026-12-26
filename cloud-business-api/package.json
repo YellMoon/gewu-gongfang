@@ -1,7 +1,7 @@
 {
   "name": "gewu-cloud-business-api",
   "private": true,
-  "version": "9.5.0",
+  "version": "9.6.0",
   "devDependencies": { "@electric-sql/pglite": "0.3.14" },
   "scripts": {
     "test:study": "node src/studyPortal.test.js && node src/studyMedia.test.js",

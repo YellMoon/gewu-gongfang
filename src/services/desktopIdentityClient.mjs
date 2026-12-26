@@ -301,10 +301,9 @@ function serializeBusinessVersion(key, value) {
   return `${instant.toISOString().slice(0, 19)}.${(match[2] || '').padEnd(3, '0')}Z`;
 }
 
-async function request(fetchImpl, baseUrl, pathname, { method = 'GET', body, video, token, commandId, payloadHash, timeoutMs = 0 } = {}) {
+async function request(fetchImpl, baseUrl, pathname, { method = 'GET', body, token, commandId, payloadHash, timeoutMs = 0 } = {}) {
   const headers = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (video) headers['Content-Type'] = 'video/mp4';
   if (token) headers.Authorization = `Bearer ${token}`;
   if (pathname.startsWith('/api/business/') && method !== 'GET' && (commandId || payloadHash)) {
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(commandId || '') || !/^[0-9a-f]{64}$/.test(payloadHash || '')) throw identityError('CLOUD_BUSINESS_COMMAND_INPUT_INVALID');
@@ -316,7 +315,6 @@ async function request(fetchImpl, baseUrl, pathname, { method = 'GET', body, vid
     method,
     headers,
     ...(pathname.startsWith('/api/business/study/') ? { cache: 'no-store', redirect: 'error', credentials: 'omit' } : {}),
-    ...(video ? { body: video } : {}),
     ...(body === undefined ? {} : { body: JSON.stringify(body, pathname.startsWith('/api/business/') ? serializeBusinessVersion : undefined) }),
   };
   let response;
@@ -380,6 +378,7 @@ function onlineSessionValue({ token, session, profile }) {
 
 export function createDesktopIdentityClient({
   desktopIdentity = globalThis.window?.desktopIdentity,
+  studyLan = globalThis.window?.studyLan,
   fetchImpl = globalThis.fetch,
   now = () => new Date(),
   sessionStore = defaultSessionStore(),
@@ -1232,11 +1231,65 @@ export function createDesktopIdentityClient({
     return data.student;
   }
 
+  // The main process obtains its own write authorization. No file path or bytes enter the renderer.
+  async function uploadStudyVideo(baseUrl, path, options, { id, signal, onStage, isCurrent, batch, replace }) {
+    const stillActive = () => {
+      if (signal?.aborted) throw identityError('STUDY_LAN_CANCELLED');
+      if (isCurrent && !isCurrent()) throw identityError('ONLINE_DESKTOP_SESSION_REQUIRED');
+    };
+    stillActive();
+    const permission = await request(fetchImpl, baseUrl, path, options);
+    if (typeof permission.shared !== 'boolean' || typeof permission.hasVideo !== 'boolean') {
+      throw identityError('STUDY_RESPONSE_INVALID');
+    }
+    if ((typeof replace === 'boolean' && replace !== permission.hasVideo)
+      || (batch && typeof replace !== 'boolean')) throw identityError('STUDY_BINDING_CHANGED');
+    if (!studyLan?.selectAndHash || !studyLan.write || !studyLan.discard) {
+      throw identityError('STUDY_LAN_UNAVAILABLE');
+    }
+    stillActive();
+    onStage?.('select');
+    const file = batch
+      ? await studyLan.selectAndHash({ batchId: batch.batchId, id: batch.id })
+      : await studyLan.selectAndHash();
+    if (!file) throw identityError('STUDY_LAN_CANCELLED');
+    try {
+      stillActive();
+      if (typeof file.id !== 'string' || !file.id || !Number.isSafeInteger(file.bytes) || file.bytes < 16) {
+        throw identityError('STUDY_VIDEO_INVALID');
+      }
+      onStage?.('write');
+      const { ticket } = await studyLan.write(file.id, { questionId: id, token: options.token }) || {};
+      stillActive();
+      if (typeof ticket !== 'string' || !ticket) throw identityError('STUDY_RESPONSE_INVALID');
+      onStage?.('complete');
+      return await request(fetchImpl, baseUrl, path + '/video/complete', {
+        ...options, method: 'POST', body: { ticket }, timeoutMs: 120000,
+      });
+    } finally {
+      // A closed IPC channel must not turn a confirmed binding into a retry.
+      try { await studyLan.discard(file.id); } catch { /* preserve the original operation result */ }
+    }
+  }
+
   // Account secrets and MP4s must never enter the offline command queue.
-  async function manageStudy({ baseUrl, currentSession, resource, id, action, shared, video } = {}) {
+  async function manageStudy({ baseUrl, currentSession, resource, id, action, shared, signal, onStage, isCurrent, batch, replace } = {}) {
     if (!currentSession?.token || currentSession.offline) throw identityError('ONLINE_DESKTOP_SESSION_REQUIRED');
     if ((currentSession.session?.activeRole || currentSession.profile?.activeRole) !== 'super_admin') {
       throw identityError('STUDY_ADMIN_REQUIRED');
+    }
+    if (resource === 'questions' && action === 'folder') {
+      if (!studyLan?.folder || !studyLan.discard) throw identityError('STUDY_LAN_UNAVAILABLE');
+      const folder = await studyLan.folder({ token: currentSession.token });
+      if (!folder) return null;
+      if (isCurrent && !isCurrent()) {
+        await studyLan.discard(folder.batchId);
+        throw identityError('ONLINE_DESKTOP_SESSION_REQUIRED');
+      }
+      return folder;
+    }
+    if (batch && (typeof batch.batchId !== 'string' || !batch.batchId || typeof batch.id !== 'string' || !batch.id)) {
+      throw identityError('STUDY_INPUT_INVALID');
     }
     if (typeof id !== 'string' || !id.trim() || id === '.' || id === '..' || /[\\/]/.test(id)) {
       throw identityError('STUDY_INPUT_INVALID');
@@ -1252,20 +1305,17 @@ export function createDesktopIdentityClient({
       if (action === 'share' && typeof shared === 'boolean') {
         options.method = 'POST';
         options.body = { shared };
-      } else if (action === 'upload' || action === 'unbind') {
+      } else if (action === 'unbind') {
         path += '/video';
-        options.method = action === 'upload' ? 'POST' : 'DELETE';
-        if (action === 'upload') {
-          if (!(video instanceof Blob) || !video.size || video.size > 90 * 1024 * 1024
-            || (video.type && video.type !== 'video/mp4')) throw identityError('STUDY_VIDEO_INVALID');
-          options.video = video;
-          options.timeoutMs = 10 * 60 * 1000;
-        }
-      } else if (action !== 'get') throw identityError('STUDY_INPUT_INVALID');
+        options.method = 'DELETE';
+      } else if (action !== 'get' && action !== 'upload') throw identityError('STUDY_INPUT_INVALID');
     } else throw identityError('STUDY_INPUT_INVALID');
-    const result = await request(fetchImpl, baseUrl, path, options);
+    const result = action === 'upload'
+      ? await uploadStudyVideo(baseUrl, path, options, { id, signal, onStage, isCurrent, batch, replace })
+      : await request(fetchImpl, baseUrl, path, options);
     if (resource === 'questions') {
-      if (typeof result.shared !== 'boolean' || typeof result.hasVideo !== 'boolean') {
+      if (typeof result.shared !== 'boolean' || typeof result.hasVideo !== 'boolean'
+        || (action === 'upload' && !result.hasVideo)) {
         throw identityError('STUDY_RESPONSE_INVALID');
       }
       return { shared: result.shared, hasVideo: result.hasVideo };

@@ -4,6 +4,7 @@ const path = require('node:path');
 const express = require('express');
 const { createStudyAccounts, failure } = require('./studyAccounts');
 const { createStudyMedia } = require('./studyMedia');
+const { createMatchHandler, revision } = require('./studyLectureMatch');
 
 const visible = 'COALESCE(v.shared AND v.shared_version=c.updated_at,false)';
 const published = ` FROM business.questions q
@@ -98,10 +99,15 @@ function registerStudyPortal({app,query,tenantId,owner,desktopContext,questionAs
   async function question(req,res,next) {
     const {id} = req.params;
     const adminOrOwner = req.studyAdmin === true || req.studyAccount?.subject==='owner';
-    const row = validId(id) && (await query(`SELECT ${visible} AS shared,v.video_key IS NOT NULL AS "hasVideo"
+    const row = validId(id) && (await query(`SELECT ${visible} AS shared,v.video_key IS NOT NULL AS "hasVideo",
+      c.updated_at::text AS content_version,coalesce(v.video_revision,0)::text AS video_revision
       ${published} AND q.id=$2 AND ($3::boolean OR ${visible})`,[tenantId,id,adminOrOwner])).rows[0];
     if (!row) throw failure(404,adminOrOwner ? '请先发布题目并同步到云端' : '未找到试题');
-    req.question = row;
+    req.question = { shared:row.shared, hasVideo:row.hasVideo };
+    req.studyVersion = { content:row.content_version, video:row.video_revision };
+    const expected = req.get('X-Study-Expected');
+    if (req.studyAdmin && expected && expected !== revision(id,row.content_version,row.video_revision))
+      return res.status(409).json({ok:false,code:'STUDY_VIDEO_CONFLICT'});
     next();
   }
   web.get('/api/questions/:id/assets/:key',question,async (req,res) => {
@@ -125,6 +131,7 @@ function registerStudyPortal({app,query,tenantId,owner,desktopContext,questionAs
     req.studyAdmin = true;
     next();
   });
+  admin.post('/match',createMatchHandler({query,tenantId,published}));
   admin.route('/students/:id').get(accounts.student).post(accounts.student);
   admin.get('/questions/:id',question,(req,res)=>res.json({ok:true,...req.question}));
   admin.post('/questions/:id',question,async(req,res)=>{
@@ -137,6 +144,8 @@ function registerStudyPortal({app,query,tenantId,owner,desktopContext,questionAs
     res.json({ok:true,...result.rows[0]});
   });
   admin.post('/questions/:id/video',question,(req,res)=>media.upload(req,res,req.params.id));
+  admin.post('/questions/:id/video/prepare',question,(req,res)=>media.prepare(req,res,req.params.id));
+  admin.post('/questions/:id/video/complete',question,(req,res)=>media.complete(req,res,req.params.id));
   admin.delete('/questions/:id/video',question,(req,res)=>media.remove(req,res,req.params.id));
   admin.use(handle);
   app.use('/api/business/study',admin);

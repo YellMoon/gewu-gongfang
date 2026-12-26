@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain, screen, shell, safeStorage, net } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, screen, shell, safeStorage, net, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -162,6 +162,7 @@ function startBackendService() {
   }
 }
 
+let studyLan;
 function createWindow() {
   const chrome = desktopWindowChrome();
   const developmentRenderer = resolveDevelopmentRenderer({
@@ -196,6 +197,14 @@ function createWindow() {
       enableRemoteModule: false,
       webSecurity: true,
     },
+  });
+  if (!studyLan) studyLan = require('./studyLan').registerStudyLan({
+    ipcMain,dialog,getWindow:()=>mainWindow,appRoot:path.join(__dirname,'..'),
+    devURL:developmentRenderer.url,localData:process.env.LOCALAPPDATA || app.getPath('userData'),
+  });
+  mainWindow.on('closed',()=>studyLan.reset());
+  mainWindow.webContents.on('did-start-navigation',(_e,_u,inPlace,main)=>{
+    if(main && !inPlace) studyLan.reset();
   });
   mainWindow.maximize();
   if (developmentRenderer.url) {

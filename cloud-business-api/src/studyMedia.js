@@ -2,6 +2,8 @@
 
 const crypto = require('node:crypto');
 const { BLOCK, MAX_VIDEO, SHA256, sha, issue, unavailable, createStudyMediaRelay } = require('./studyMediaRelay');
+const { createStudyMediaLan, MAX_BYTES } = require('./studyMediaLan');
+const { mp4Validator } = require('../../shared/studyMp4');
 
 // One silent 16x16 black frame generated with the FFmpeg color filter and
 // libx264 baseline. A fixed probe never touches a teacher or student record.
@@ -39,44 +41,6 @@ function fail(res, error) {
   res.status(controlled ? error.status : 503).json({
     ok: false, code: controlled ? error.code : 'STUDY_VIDEO_UNAVAILABLE',
   });
-}
-
-// Walk only top-level boxes. No codecs or metadata are decoded by the API.
-// This rejects truncated files and renamed documents before publishing a binding.
-function mp4Validator(length) {
-  const header = Buffer.alloc(16);
-  let offset = 0, headerSize = 0, skip = 0, moov = false, mdat = false;
-  function invalid() { throw issue(415, 'STUDY_VIDEO_MP4_REQUIRED'); }
-  return (data, last) => {
-    let pos = 0;
-    while (pos < data.length) {
-      if (skip) {
-        const n = Math.min(skip, data.length - pos);
-        skip -= n;
-        pos += n;
-        continue;
-      }
-      const required = headerSize < 8 ? 8 : 16;
-      const n = Math.min(required - headerSize, data.length - pos);
-      data.copy(header, headerSize, pos, pos + n);
-      pos += n;
-      headerSize += n;
-      if (headerSize < required) continue;
-      let size = header.readUInt32BE(0);
-      if (size === 1 && headerSize === 8) continue;
-      if (size === 1) size = Number(header.readBigUInt64BE(8));
-      else if (!size) size = length - offset;
-      if (size < headerSize || offset + size > length) invalid();
-      const type = header.toString('latin1', 4, 8);
-      if (!offset && (type !== 'ftyp' || size < headerSize + 8)) invalid();
-      if (type === 'moov' && size > headerSize) moov = true;
-      if (type === 'mdat' && size > headerSize) mdat = true;
-      offset += size;
-      skip = size - headerSize;
-      headerSize = 0;
-    }
-    if (last && (offset !== length || skip || headerSize || !moov || !mdat)) invalid();
-  };
 }
 
 async function* blocks(req, length) {
@@ -133,17 +97,31 @@ function createStudyMedia(options) {
   // The quota covers all unique NAS blocks, including superseded videos and
   // interrupted writes. A retry of the same block costs no additional quota.
   // Never overwrite/delete an immutable NAS original on an unbind.
-  async function reserve(hash, bytes) {
-    const result = await query(
-      'WITH added AS (' +
-      ' INSERT INTO business.study_video_chunks (tenant_id,sha256,bytes)' +
-      ' SELECT $1,$2,$3::integer FROM business.study_video_chunks WHERE tenant_id=$1' +
-      ' HAVING count(*) < 100000 AND coalesce(sum(bytes),0) + $3::integer <= $4::bigint' +
-      ' ON CONFLICT (tenant_id,sha256) DO NOTHING RETURNING bytes)' +
-      ' SELECT bytes FROM added UNION ALL SELECT bytes FROM business.study_video_chunks WHERE tenant_id=$1 AND sha256=$2',
-      [tenantId, hash, bytes, quota],
-    );
-    if (Number(result.rows[0]?.bytes) !== bytes) throw issue(507, 'STUDY_VIDEO_QUOTA_EXCEEDED');
+  async function reserve(scope, items) {
+    const result = await query('SELECT business.reserve_study_video($1,$2,$3::jsonb,$4) AS admitted',
+      [tenantId, scope, JSON.stringify(items), Math.min(quota, MAX_BYTES)]);
+    if (!result.rows[0]?.admitted) throw issue(507, 'STUDY_VIDEO_QUOTA_EXCEEDED');
+  }
+
+  // An upload via either client may take minutes. Recheck publication and
+  // both versions on the write so an older upload cannot replace a newer one.
+  async function bind(id, version, scope, sha256, bytes, chunks) {
+    const result = await query(`
+      INSERT INTO business.study_questions AS current_video
+        (tenant_id,question_id,video_scope,video_revision,video_key,video_bytes,video_chunks)
+      SELECT q.tenant_id,q.id,$5,1,$6,$7,$8::jsonb
+      FROM business.questions q JOIN business.question_contents c
+        ON c.tenant_id=q.tenant_id AND c.question_id=q.id
+      WHERE q.tenant_id=$1 AND q.id=$2 AND q.status='published' AND NOT q.deleted AND NOT c.deleted
+        AND c.updated_at=$3::timestamptz
+      ON CONFLICT (tenant_id,question_id) DO UPDATE SET
+        video_scope=EXCLUDED.video_scope,video_revision=current_video.video_revision+1,video_key=EXCLUDED.video_key,
+        video_bytes=EXCLUDED.video_bytes,video_chunks=EXCLUDED.video_chunks
+      WHERE current_video.video_revision=$4::bigint
+      RETURNING coalesce(shared AND shared_version=$3::timestamptz,false) AS shared,video_revision::text AS revision`,
+    [tenantId, id, version.content, version.video, scope, sha256, bytes, JSON.stringify(chunks)]);
+    if (!result.rows[0]) throw issue(409, 'STUDY_VIDEO_CONFLICT');
+    return result.rows[0];
   }
 
   async function upload(req, res, questionId) {
@@ -172,7 +150,7 @@ function createStudyMedia(options) {
         hash.update(block);
         const digest = sha(block);
         chunks.push(digest);
-        await reserve(digest, block.length);
+        await reserve('legacy', { [digest]: block.length });
         const transfer = relay.write(digest, block, controller.signal);
         transfer.catch(() => {}); // The uploader awaits each transfer below.
         pending.push(transfer);
@@ -180,15 +158,8 @@ function createStudyMedia(options) {
       }
       await Promise.all(pending);
       if (res.destroyed) throw unavailable();
-      const result = await query(
-        'INSERT INTO business.study_questions (tenant_id,question_id,shared,video_key,video_bytes,video_chunks)' +
-        ' VALUES ($1,$2,false,$3,$4,$5::jsonb) ON CONFLICT (tenant_id,question_id) DO UPDATE' +
-        ' SET video_key=EXCLUDED.video_key,video_bytes=EXCLUDED.video_bytes,video_chunks=EXCLUDED.video_chunks RETURNING shared',
-        [tenantId, questionId, hash.digest('hex'), length, JSON.stringify(chunks)],
-      );
-      // A newer question revision can suspend sharing even if the old
-      // publication row still has its shared flag set.
-      res.json({ ok: true, shared: result.rows[0].shared && req.question?.shared !== false, hasVideo: true });
+      const binding = await bind(questionId, req.studyVersion, 'legacy', hash.digest('hex'), length, chunks);
+      res.json({ ok: true, shared: binding.shared, hasVideo: true });
     } catch (error) {
       req.resume();
       fail(res, error);
@@ -203,8 +174,10 @@ function createStudyMedia(options) {
     if (uploading === questionId) return fail(res, issue(409, 'STUDY_VIDEO_BUSY'));
     try {
       const result = await query(
-        'UPDATE business.study_questions SET video_key=NULL,video_bytes=NULL,video_chunks=NULL' +
-        ' WHERE tenant_id=$1 AND question_id=$2 RETURNING shared', [tenantId, questionId],
+        'INSERT INTO business.study_questions AS v (tenant_id,question_id,video_revision)' +
+        ' VALUES ($1,$2,1) ON CONFLICT (tenant_id,question_id) DO UPDATE' +
+        " SET video_scope='legacy',video_revision=v.video_revision+1,video_key=NULL,video_bytes=NULL,video_chunks=NULL" +
+        ' RETURNING shared', [tenantId, questionId],
       );
       res.json({ ok: true, shared: !!result.rows[0]?.shared && req.question?.shared !== false, hasVideo: false });
     } catch (error) { fail(res, error); }
@@ -215,14 +188,15 @@ function createStudyMedia(options) {
     playing++;
     try {
       const result = await query(
-        'SELECT video_key,video_bytes,video_chunks FROM business.study_questions WHERE tenant_id=$1 AND question_id=$2',
+        'SELECT video_scope,video_key,video_bytes,video_chunks FROM business.study_questions WHERE tenant_id=$1 AND question_id=$2',
         [tenantId, questionId],
       );
       const row = result.rows[0];
       if (!row?.video_key) throw issue(404, 'STUDY_VIDEO_NOT_FOUND');
       const length = Number(row.video_bytes);
       const chunks = row.video_chunks;
-      if (!Number.isSafeInteger(length) || length < 16 || length > MAX_VIDEO || !SHA256.test(row.video_key) ||
+      const limit = row.video_scope === 'lan' ? MAX_BYTES : MAX_VIDEO;
+      if (!Number.isSafeInteger(length) || length < 16 || length > limit || !SHA256.test(row.video_key) ||
         !Array.isArray(chunks) || chunks.length !== Math.ceil(length / BLOCK) ||
         chunks.some(key => typeof key !== 'string' || !SHA256.test(key))) throw unavailable();
       const etag = '"' + row.video_key + '"';
@@ -233,7 +207,7 @@ function createStudyMedia(options) {
       if (!range) return res.status(416).set('Content-Range', 'bytes */' + length).end();
       const { start, end } = range;
       const first = Math.floor(start / BLOCK), last = Math.floor(end / BLOCK);
-      const fetchBlock = i => relay.read(chunks[i], Math.min(BLOCK, length - i * BLOCK));
+      const fetchBlock = i => relay.read(chunks[i], Math.min(BLOCK, length - i * BLOCK), row.video_scope);
       let block = req.method === 'HEAD' ? null : await fetchBlock(first);
       if (res.destroyed) return;
       res.status(partial ? 206 : 200).set({
@@ -265,7 +239,7 @@ function createStudyMedia(options) {
       try {
         mp4Validator(probe.length)(probe, true);
         const hash = sha(probe);
-        await reserve(hash, probe.length);
+        await reserve('legacy', { [hash]: probe.length });
         await relay.write(hash, probe);
         const returned = await relay.verifyRead(hash, probe.length);
         if (!returned.equals(probe)) throw issue(502, 'STUDY_VIDEO_INTEGRITY_FAILED');
@@ -277,7 +251,7 @@ function createStudyMedia(options) {
       }
     });
   }
-  return { upload, remove, stream, register };
+  return { upload, remove, stream, register, ...createStudyMediaLan({ relay, reserve, bind, fail }) };
 }
 
 module.exports = { createStudyMedia };

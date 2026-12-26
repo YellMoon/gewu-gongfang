@@ -27,6 +27,7 @@ async function studyFixture() {
     INSERT INTO business.schedules VALUES ('t','lesson','c','2026-12-26 09:00+08','2026-12-26 10:00+08','实验室','scheduled',false);
   `);
   await db.exec(fs.readFileSync(path.join(__dirname,'../sql/20261226-study-portal.sql'),'utf8'));
+  await db.exec(fs.readFileSync(path.join(__dirname,'../sql/20261226-study-video-lan.sql'),'utf8'));
   await db.exec('SET ROLE gewu_cloud_schedule_reader');
   const owner = {login:'13900000000',accountId:'teacher',active:async()=>true,verify:async pwd=>pwd==='demo-only-owner'};
   return { db, options:{ query:(sql,args)=>db.query(sql,args), tenantId:'t', owner,

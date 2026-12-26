@@ -7,15 +7,15 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const express = require('express');
-const { PGlite } = require('@electric-sql/pglite');
-const { createStudyMedia } = require('./studyMedia');
+const { studyFixture } = require('./studyFixture.testHelper');
+const { registerStudyPortal } = require('./studyPortal');
 const { BLOCK, sha } = require('./studyMediaRelay');
 const { createStorageAgentService } = require('./storageAgentService');
 const { createStorageCloudClient } = require('../../storage-agent/src/cloudClient');
 const { createObjectStore } = require('../../storage-agent/src/objectStore');
 const { createStorageWorker } = require('../../storage-agent/src/worker');
 
-async function exercise(t, database) {
+async function exercise(t, database, options) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'gewu-study-media-'));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519');
@@ -28,36 +28,48 @@ async function exercise(t, database) {
   let full = false;
   const reservations = new Set();
   const query = async (sql, args) => {
-    assert.equal(args[0], 'tenant');
-    if (sql.startsWith('WITH added')) {
+    if (sql.startsWith('SELECT business.reserve_study_video')) {
+      assert.equal(args[0], 't');
       if (full) args[3] = 0;
-      reservations.add(args[1]);
+      for (const hash of Object.keys(JSON.parse(args[2]))) reservations.add(hash);
     }
     return database.query(sql, args);
   };
-  const media = createStudyMedia({
-    query, tenantId: 'tenant', storageAgent, timeoutMs: 1400,
-    storageAgentPublicKey: key.toString('base64url'), storageAgentKeyFingerprint: sha(key),
-  });
   const app = express();
+  app.post('/api/business/study/questions/:id/video/prepare', express.json({ limit: '3mb' }));
   app.use(express.json());
   app.use('/api/storage-agent/question-asset-deliveries', express.raw({ type: 'application/octet-stream', limit: '64mb' }));
-  media.register(app);
+  registerStudyPortal({
+    ...options, app, query, storageAgent, timeoutMs: 1400,
+    storageAgentPublicKey: key.toString('base64url'), storageAgentKeyFingerprint: sha(key),
+    desktopContext: async req => req.get('authorization') === 'test-owner'
+      ? { accountId: 'teacher', roles: ['super_admin'] }
+      : { accountId: 'other', roles: ['super_admin'] },
+  });
   app.post('/api/storage-agent/lease', (_, res) => res.json({ ok: true, task: null }));
   app.post('/api/storage-agent/artifact-deliveries/lease', (_, res) => res.json({ ok: true, delivery: null }));
   app.post('/api/storage-agent/question-asset-deliveries/lease', (_, res) => res.json({ ok: true, delivery: null }));
   app.post('/api/storage-agent/tasks/:taskId/download', (_, res) => res.status(409).end());
-  app.post('/video', (req, res) => media.upload(req, res, 'q'));
-  app.get('/video', (req, res) => media.stream(req, res, 'q'));
-  app.delete('/video', (req, res) => media.remove(req, res, 'q'));
   const server = await new Promise(resolve => {
     const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
   });
   t.after(() => { server.close(); server.closeAllConnections(); });
   const base = 'http://127.0.0.1:' + server.address().port;
-  const video = base + '/video';
+  const login = await fetch(base + '/study/api/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Study-Request': '1' },
+    body: JSON.stringify({ login: options.owner.login, password: 'demo-only-owner' }),
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const video = (opts = {}) => {
+    const admin = opts.method === 'POST' || opts.method === 'DELETE';
+    const prefix = admin ? '/api/business/study' : '/study/api';
+    const identity = admin ? { authorization: 'test-owner' } : { cookie };
+    return fetch(base + prefix + '/questions/q2/video', { ...opts, headers: { ...opts.headers, ...identity } });
+  };
   const verify = base + '/internal/study/nas-verify';
   let sabotage = false, checkedLease = false;
+  const transfers = [];
   const client = createStorageCloudClient({
     cloudBaseUrl: 'https://test.invalid', agentId, token,
     async fetch(url, request) {
@@ -69,7 +81,10 @@ async function exercise(t, database) {
         assert.equal((await fetch(target, { ...request, headers })).status, 403);
         checkedLease = true;
       }
-      if (sabotage && target.endsWith('/upload')) request.body = Buffer.alloc(request.body.length);
+      if (target.endsWith('/upload')) {
+        transfers.push(request.body.length);
+        if (sabotage) request.body = Buffer.alloc(request.body.length);
+      }
       return fetch(target, request);
     },
   });
@@ -95,8 +110,8 @@ async function exercise(t, database) {
     }
     assert.fail('No NAS job: ' + expected);
   };
-  const upload = data => fetch(video, { method: 'POST', headers: { 'Content-Type': 'video/mp4' }, body: data });
-  const range = value => fetch(video, { headers: { range: value } });
+  const upload = data => video({ method: 'POST', headers: { 'Content-Type': 'video/mp4' }, body: data });
+  const range = value => video({ headers: { range: value } });
   const bytes = async res => Buffer.from(await res.arrayBuffer());
   const read = 'question_asset_delivery_uploaded';
   for (const header of ['forwarded', 'x-forwarded-for', 'x-real-ip', 'origin']) {
@@ -104,7 +119,7 @@ async function exercise(t, database) {
   }
   assert.equal((await fetch(base + '/api/storage-agent/tasks/task_ordinary/download', { method: 'POST' })).status, 409);
   assert.equal((await upload(Buffer.alloc(100))).status, 415);
-  assert.equal((await fetch(video)).status, 404);
+  assert.equal((await video()).status, 404);
   assert.equal(reservations.size, 0);
   for (let i = 0; i < 2; i++) {
     const check = fetch(verify, { method: 'POST' });
@@ -114,7 +129,7 @@ async function exercise(t, database) {
   }
   assert.ok(checkedLease);
   assert.equal(reservations.size, 1);
-  assert.equal((await fetch(video)).status, 404);
+  assert.equal((await video()).status, 404);
   const free = Buffer.alloc(BLOCK + 37, 128);
   free.writeUInt32BE(free.length);
   free.write('free', 4);
@@ -124,12 +139,12 @@ async function exercise(t, database) {
   full = false;
   const pending = upload(movie);
   await step('verified');
-  assert.equal((await fetch(video)).status, 404);
+  assert.equal((await video()).status, 404);
   assert.equal((await upload(fixture)).status, 429);
   await step('verified');
   assert.deepEqual(await (await pending).json(), { ok: true, shared: false, hasVideo: true });
   assert.equal(reservations.size, 3);
-  const head = await fetch(video, { method: 'HEAD' });
+  const head = await video({ method: 'HEAD' });
   assert.equal(head.headers.get('content-length'), String(movie.length));
   for (const value of ['bytes=0-1,5-9', 'bytes=8-4', 'bytes=-0', 'bytes=99999999-']) {
     const bad = await range(value);
@@ -154,23 +169,112 @@ async function exercise(t, database) {
   assert.deepEqual(await bytes(await second), movie.subarray(0, 2));
   assert.deepEqual(await bytes(await range('bytes=-24')), movie.subarray(-24));
   assert.deepEqual(await bytes(await range('bytes=15-')), movie.subarray(15));
-  assert.deepEqual(await bytes(await fetch(video)), movie);
+  assert.deepEqual(await bytes(await video()), movie);
   assert.equal((await worker.runOnce()).state, 'idle');
   assert.equal((await upload(fixture)).status, 503); // Offline, preserve previous binding.
   assert.equal((await worker.runOnce()).state, 'idle');
-  assert.deepEqual(await bytes(await fetch(video)), movie);
-  assert.deepEqual(await (await fetch(video, { method: 'DELETE' })).json(), { ok: true, shared: false, hasVideo: false });
-  assert.equal((await fetch(video)).status, 404);
+  assert.deepEqual(await bytes(await video()), movie);
+  assert.deepEqual(await (await video({ method: 'DELETE' })).json(), { ok: true, shared: false, hasVideo: false });
+  assert.equal((await video()).status, 404);
   assert.equal(fs.readdirSync(path.join(temp, 'objects')).length, 3);
   assert.deepEqual(fs.readdirSync(path.join(temp, '.gewu-storage-agent', 'staging')), []);
+
+  // A valid large MP4 with a repeated padding box payload exercises >90 blocks
+  // without persisting a large test file. The agent only sees the scoped share.
+  const bytesTotal = 91 * BLOCK + 37;
+  const opening = Buffer.alloc(BLOCK);
+  fixture.copy(opening);
+  opening.writeUInt32BE(bytesTotal - fixture.length, fixture.length);
+  opening.write('free', fixture.length + 4);
+  const middle = Buffer.alloc(BLOCK, 37);
+  const ending = Buffer.alloc(37, 51);
+  const chunks = [sha(opening), ...Array(90).fill(sha(middle)), sha(ending)];
+  const digest = crypto.createHash('sha256').update(opening);
+  for (let i = 0; i < 90; i++) digest.update(middle);
+  const manifest = { bytes: bytesTotal, sha256: digest.update(ending).digest('hex'), chunks };
+  const owner = { 'Content-Type': 'application/json', Authorization: 'test-owner' };
+  const admin = (suffix, body, headers = owner, question = 'q1') => fetch(
+    base + '/api/business/study/questions/' + question + '/video' + suffix,
+    { method: body ? 'POST' : 'DELETE', headers, body: body && JSON.stringify(body) },
+  );
+  const prepare = async () => {
+    const response = await admin('/prepare', manifest);
+    const json = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(json));
+    assert.match(json.ticket, /^[A-Za-z0-9_-]{43}$/);
+    assert.equal(json.proof, 'GEWU-STUDY-LAN-V1 ' + sha(JSON.stringify([bytesTotal, manifest.sha256, chunks])));
+    return json;
+  };
+  assert.equal((await admin('/prepare', manifest, { 'content-type': 'application/json' })).status, 403);
+  assert.equal((await admin('/prepare', { ...manifest, bytes: 37 })).status, 400);
+  assert.equal((await admin('/prepare', { ...manifest, chunks: chunks.map(() => sha(middle)) })).status, 400);
+  assert.equal((await admin('/prepare', { ...manifest, scope: 'legacy' })).status, 400);
+  const over = { bytes: 50 * 1024 ** 3, sha256: sha('large'), chunks: Array.from({ length: 25600 }, (_, i) => sha('part' + i)) };
+  assert.ok(JSON.stringify(over).length > 1024 ** 2);
+  assert.equal((await admin('/prepare', over)).status, 507);
+  const count = async () => Number((await database.query('SELECT count(*) FROM business.study_video_lan_chunks')).rows[0].count);
+  assert.equal(await count(), 0);
+  const stale = await prepare();
+  assert.equal(await count(), 4);
+  assert.equal((await admin('/complete', { ticket: stale.ticket }, owner, 'q2')).status, 410);
+  assert.equal((await admin('')).status, 200);
+  assert.equal((await admin('/complete', { ticket: stale.ticket })).status, 409);
+  const previous = await prepare();
+  const { ticket, proof } = await prepare();
+  assert.equal(previous.proof, proof);
+  assert.equal((await admin('/complete', { ticket: previous.ticket })).status, 410);
+  assert.equal(await count(), 4);
+  const share = path.join(temp, 'objects', 'obj_study_video_lan', '1');
+  fs.mkdirSync(share, { recursive: true });
+  for (const data of [opening, middle, ending, Buffer.from(proof)]) {
+    const file = path.join(share, sha(data));
+    fs.writeFileSync(file, data, { flag: 'wx' });
+    assert.equal(sha(fs.readFileSync(file)), sha(data));
+  }
+  transfers.length = 0;
+  sabotage = true;
+  const incorrect = admin('/complete', { ticket });
+  await assert.rejects(step(read), /STORAGE_CLOUD_HTTP_422/);
+  assert.equal((await incorrect).status, 502);
+  sabotage = false;
+  const finish = admin('/complete', { ticket });
+  await step(read);
+  const completed = { ok: true, shared: false, hasVideo: true };
+  assert.deepEqual(await (await finish).json(), completed);
+  assert.deepEqual(await (await admin('/complete', { ticket })).json(), completed);
+  assert.deepEqual(transfers, [82, 82]);
+  const view = base + '/study/api/questions/q1/video';
+  assert.equal((await fetch(view)).status, 401);
+  const largeRange = fetch(view, { headers: { cookie, range: 'bytes=' + (bytesTotal - 42) + '-' } });
+  await step(read);
+  await step(read);
+  const tail = await largeRange;
+  assert.equal(tail.status, 206);
+  assert.deepEqual(await bytes(tail), Buffer.concat([middle.subarray(-5), ending]));
+  const play = fetch(view, { headers: { cookie } });
+  await step(read);
+  const movieReply = await play;
+  assert.equal(movieReply.status, 200);
+  const observed = crypto.createHash('sha256');
+  let size = 0;
+  for await (const data of movieReply.body) {
+    observed.update(data);
+    size += data.length;
+  }
+  assert.equal(size, bytesTotal);
+  assert.equal(observed.digest('hex'), manifest.sha256);
+  assert.deepEqual(transfers, [82, 82, BLOCK, ending.length, BLOCK]);
+  const staleContent = await prepare();
+  await database.exec("RESET ROLE; UPDATE business.question_contents SET updated_at=now() WHERE question_id='q1'; SET ROLE gewu_cloud_schedule_reader");
+  assert.equal((await admin('/complete', { ticket: staleContent.ticket })).status, 409);
+  assert.equal((await admin('')).status, 200);
+  assert.equal((await fetch(view, { headers: { cookie } })).status, 404);
+  console.log('LAN video verified: 182 MiB + 37 bytes, 92 chunks, 82-byte completion marker, complete SHA-256 and suffix Range');
 }
 
 test('NAS video relay, one-time agent leases, integrity, quota, Range, offline rollback and unbind', async t => {
-  const db = new PGlite();
+  const { db, options } = await studyFixture();
   t.after(() => db.close());
-  await db.exec('CREATE SCHEMA IF NOT EXISTS business; CREATE ROLE gewu_cloud_schedule_reader NOLOGIN;');
-  await db.exec(fs.readFileSync(path.join(__dirname, '../sql/20261226-study-portal.sql'), 'utf8'));
-  await db.exec('GRANT USAGE ON SCHEMA business TO gewu_cloud_schedule_reader; SET ROLE gewu_cloud_schedule_reader;');
-  await exercise(t, db);
+  await exercise(t, db, options);
   assert.equal(Number((await db.query('SELECT count(*) FROM business.study_video_chunks')).rows[0].count), 3);
 });
