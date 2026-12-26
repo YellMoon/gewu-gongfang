@@ -115,9 +115,10 @@ async function run() {
     const { account, initialPassword } = await admin('students/s1', { action: 'create' });
     assert(account.mustChange);
     browser = await chromium.launch({ headless: true });
-    const page = await browser.newPage({
+    const context = await browser.newContext({
       viewport: { width: 390, height: 844 }, timezoneId: 'America/Los_Angeles', ignoreHTTPSErrors: true,
     });
+    const page = await context.newPage();
     page.setDefaultTimeout(10000);
     page.on('pageerror', error => errors.push(error.message));
     let rangeResponse = false;
@@ -218,7 +219,7 @@ async function run() {
     await click('questions');
     await search('斜面 小球');
     assert.equal(await page.locator('article').count(), 2);
-    const secondTab = await page.context().newPage();
+    const secondTab = await context.newPage();
     await secondTab.goto(web);
     await secondTab.waitForSelector('#schedule');
     await logout();
