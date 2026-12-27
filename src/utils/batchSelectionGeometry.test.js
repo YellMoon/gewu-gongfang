@@ -26,24 +26,38 @@ const clipboard = {
   weekDates: sourceDates,
   bounds: { ds: 0, de: 1, ss: timeToSlot(10, 0), se: timeToSlot(12, 0) },
 };
-const paste = options => pasteBatchSchedules({ schedules: [], clipboard, weekDates: targetDates, targetDay: 3, targetSlot: timeToSlot(14, 0), ...options });
+const paste = options => pasteBatchSchedules({ schedules: [], clipboard, weekDates: targetDates, targetDay: 3, ...options });
 const snapshot = JSON.stringify(clipboard);
+const times = result => result.nextSchedules.map(s => [s.start_time, s.end_time].map(t => dayjs(t).format('YYYY-MM-DD HH:mm')));
 const placed = paste({});
 assert.equal(placed.success, true);
-assert.deepEqual(placed.nextSchedules.map(s => dayjs(s.start_time).format('YYYY-MM-DD HH:mm')), [targetDates[3] + ' 14:00', targetDates[4] + ' 15:00']);
-const edge = paste({ targetDay: 13, targetSlot: timeToSlot(23, 0) });
-assert.deepEqual(edge.nextSchedules.map(s => dayjs(s.start_time).format('YYYY-MM-DD HH:mm')), [targetDates[12] + ' 22:00', targetDates[13] + ' 23:00']);
-const occupied = { id: 'occupied', status: 1, start_time: targetDates[3] + ' 14:00', end_time: targetDates[3] + ' 15:00' };
-const shifted = paste({ schedules: [occupied] });
-assert.equal(dayjs(shifted.nextSchedules[1].start_time).format('HH:mm'), '13:00');
-const fullDay = { ...occupied, start_time: targetDates[3] + ' 00:00', end_time: targetDates[4] + ' 00:00' };
-assert.equal(dayjs(paste({ schedules: [fullDay] }).nextSchedules[1].start_time).format('YYYY-MM-DD HH:mm'), targetDates[1] + ' 14:00');
-const blocked = paste({ targetDay: 0, targetSlot: timeToSlot(0, 0), schedules: [{ ...fullDay, start_time: targetDates[0] + ' 00:00', end_time: targetDates[1] + ' 00:00' }] });
+assert.deepEqual(times(placed), [
+  [targetDates[3] + ' 10:00', targetDates[3] + ' 11:00'],
+  [targetDates[4] + ' 11:00', targetDates[4] + ' 12:00'],
+]);
+const monday = { ...clipboard.schedules[0], start_time: '2026-11-02T00:00:00Z', end_time: '2026-11-02T02:00:00Z' };
+for (const targetDay of [0, 1]) {
+  for (const targetSlot of [timeToSlot(0, 0), timeToSlot(14, 0), timeToSlot(23, 55)]) {
+    const result = paste({ clipboard: { schedules: [monday] }, targetDay, targetSlot });
+    assert.deepEqual(times(result), [[targetDates[targetDay] + ' 08:00', targetDates[targetDay] + ' 10:00']]);
+  }
+}
+const late = { ...monday, start_time: '2026-11-02 22:03', end_time: '2026-11-02 24:00' };
+assert.deepEqual(times(paste({ clipboard: { schedules: [late] } })), [['2026-11-19 22:03', '2026-11-20 00:00']]);
+const occupied = { id: 'occupied', course_name: 'Math', status: 1, start_time: targetDates[4] + ' 11:30', end_time: targetDates[4] + ' 12:30' };
+const existing = [occupied];
+const blocked = paste({ schedules: existing });
 assert.equal(blocked.success, false);
-assert.equal(blocked.nextSchedules.length, 1);
-const repeated = paste({ schedules: placed.nextSchedules });
-assert.equal(repeated.success, true);
-assert.equal(new Set(repeated.nextSchedules.map(s => s.id)).size, 4);
+assert.equal(blocked.conflictName, 'Math');
+assert.strictEqual(blocked.nextSchedules, existing);
+assert.deepEqual(blocked.changedIds, []);
+assert.equal(existing.length, 1);
+assert.equal(paste({ schedules: [{ ...occupied, status: 3 }] }).success, true);
+assert.equal(paste({ schedules: [{ ...occupied, start_time: targetDates[4] + ' 12:00' }] }).success, true);
+assert.equal(paste({ schedules: placed.nextSchedules }).success, false);
+const edge = paste({ targetDay: 13 });
+assert.equal(edge.success, false);
+assert.deepEqual(edge.nextSchedules, []);
 assert.equal(JSON.stringify(clipboard), snapshot);
 const cloudLesson={id:'cloud',course_name:'物理',start_time:'2026-09-07T16:30:00Z',end_time:'2026-09-07T17:30:00Z',status:1,
   calculated_tuition:180,calculated_teacher_fee:120,billing_unit:1,teacher_fee_mode:1,student_pricings:[{student_id:'student',tuition:180,teacher_fee:120}]};

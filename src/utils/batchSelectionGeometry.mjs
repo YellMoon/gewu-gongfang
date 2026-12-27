@@ -66,6 +66,12 @@ function formatBatchConflictMessage(conflictName) {
   return `时间冲突：与「${conflictName || '其他课程'}」时间段重叠，批量操作已取消`;
 }
 
+function copyScheduleId(schedule) {
+  // Strip previous copy suffixes to keep repeated copies within the draft ID limit.
+  const base = String(schedule.id || '').split(/_(?:cpy|copy)_/i)[0].slice(0, 64);
+  return `${base}_copy_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
 function applyBatchScheduleDrag({
   schedules,
   selectedIds,
@@ -74,22 +80,20 @@ function applyBatchScheduleDrag({
   slotDelta,
   isCopy,
   generateId = undefined,
-  sourceSchedules = schedules,
-  sourceWeekDates = weekDates,
 }) {
   const selectedSet = new Set(selectedIds || []);
   const nextSchedules = (schedules || []).map(schedule => ({ ...schedule }));
   const changedIds = [];
 
   for (const selectedId of selectedSet) {
-    const schedule = (sourceSchedules || []).find(item => item && item.id === selectedId);
+    const schedule = (schedules || []).find(item => item && item.id === selectedId);
     if (!schedule) continue;
 
     const { date: oldDate, time: oldStart } = splitScheduleTime(schedule.start_time);
     const { time: oldEnd } = splitScheduleTime(schedule.end_time, oldDate);
     if (!oldDate || !oldStart || !oldEnd) continue;
 
-    const oldDayIndex = (sourceWeekDates || []).findIndex(date => date === oldDate);
+    const oldDayIndex = (weekDates || []).findIndex(date => date === oldDate);
     const newDayIndex = oldDayIndex + dayDelta;
     if (oldDayIndex < 0 || newDayIndex < 0 || newDayIndex >= (weekDates || []).length) continue;
 
@@ -102,10 +106,7 @@ function applyBatchScheduleDrag({
     };
 
     if (isCopy) {
-      const id = typeof generateId === 'function'
-        ? generateId(schedule)
-        // UTF-8: base excludes any prior copy suffix so repeated copies cannot grow past the draft id limit.
-        : `${String(schedule.id || '').split(/_(?:cpy|copy)_/i)[0].slice(0, 64)}_copy_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const id = typeof generateId === 'function' ? generateId(schedule) : copyScheduleId(schedule);
       nextSchedules.push({ ...updated, id });
       changedIds.push(id);
     } else {
@@ -117,6 +118,10 @@ function applyBatchScheduleDrag({
     }
   }
 
+  return validateBatchChanges(schedules, nextSchedules, changedIds);
+}
+
+function validateBatchChanges(schedules, nextSchedules, changedIds) {
   for (const changedId of changedIds) {
     const checkItem = nextSchedules.find(item => item && item.id === changedId);
     if (!checkItem || isInactiveSchedule(checkItem)) continue;
@@ -143,40 +148,31 @@ function applyBatchScheduleDrag({
   };
 }
 
-// Keep the entire copied rectangle together, searching upward before moving left.
-function pasteBatchSchedules({ schedules, clipboard, weekDates, targetDay, targetSlot }) {
-  const { bounds, schedules: sourceSchedules, weekDates: sourceWeekDates } = clipboard;
-  const width = bounds.de - bounds.ds + 1;
-  const height = bounds.se - bounds.ss;
-  const minSlot = timeToSlot(0, 0);
-  const maxSlot = timeToSlot(24, 0);
+// Anchor the first lesson day to the pointer date, ignoring empty selection margins.
+function pasteBatchSchedules({ schedules, clipboard, weekDates, targetDay }) {
   const failure = { success: false, nextSchedules: schedules, changedIds: [], conflictName: null };
-  if (width > weekDates.length || height > maxSlot - minSlot || !sourceSchedules.length) return failure;
-  const occupied = schedules.filter(schedule => !isInactiveSchedule(schedule)).map(schedule => ({
-    start: dayjs(schedule.start_time).valueOf(), end: dayjs(schedule.end_time).valueOf(),
+  if (!clipboard.schedules.length || !weekDates[targetDay]) return failure;
+
+  const lessons = clipboard.schedules.map(schedule => ({
+    schedule, start: dayjs(schedule.start_time), end: dayjs(schedule.end_time),
   }));
-  const sourceOrigin = dayjs(sourceWeekDates[bounds.ds]).startOf('day').valueOf();
-  const sourceIntervals = sourceSchedules.map(schedule => ({
-    start: dayjs(schedule.start_time).valueOf() - sourceOrigin,
-    end: dayjs(schedule.end_time).valueOf() - sourceOrigin,
-  }));
-  const lastDay = Math.min(targetDay, weekDates.length - width);
-  const lastSlot = Math.min(targetSlot, maxSlot - height);
-  for (let day = lastDay; day >= 0; day--) {
-    const targetOrigin = dayjs(weekDates[day]).startOf('day').valueOf();
-    for (let startSlot = lastSlot; startSlot >= minSlot; startSlot--) {
-      const offset = targetOrigin + (startSlot - bounds.ss) * SLOT_DURATION_MINUTES * 60000;
-      if (sourceIntervals.some(source => occupied.some(other =>
-        source.start + offset < other.end && source.end + offset > other.start))) continue;
-      const result = applyBatchScheduleDrag({
-        schedules, sourceSchedules, sourceWeekDates, weekDates,
-        selectedIds: sourceSchedules.map(schedule => schedule.id),
-        dayDelta: day - bounds.ds, slotDelta: startSlot - bounds.ss, isCopy: true,
-      });
-      if (result.success && result.changedIds.length === sourceSchedules.length) return result;
-    }
+  if (lessons.some(({ start, end }) => !end.isAfter(start))) return failure;
+
+  const firstDay = dayjs(Math.min(...lessons.map(({ start }) => start.valueOf()))).startOf('day');
+  const dayDelta = dayjs(weekDates[targetDay]).diff(firstDay, 'day');
+  const copies = [];
+  for (const { schedule, start, end } of lessons) {
+    // Calendar days preserve exact times, including minutes between grid slots and midnight ends.
+    const newStart = start.add(dayDelta, 'day');
+    if (!weekDates.includes(newStart.format('YYYY-MM-DD'))) return failure;
+    copies.push({
+      ...schedule,
+      id: copyScheduleId(schedule),
+      start_time: newStart.toISOString(),
+      end_time: end.add(dayDelta, 'day').toISOString(),
+    });
   }
-  return failure;
+  return validateBatchChanges(schedules, [...schedules, ...copies], copies.map(copy => copy.id));
 }
 
 export {
