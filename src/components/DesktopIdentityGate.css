@@ -64,27 +64,6 @@
   width: 100%;
 }
 
-.desktop-identity-copy {
-  margin-bottom: 0 !important;
-  line-height: 1.75;
-}
-
-.desktop-identity-qr {
-  width: max-content;
-  margin: 0 auto;
-  padding: 10px;
-  border: 1px solid #e5ebf3;
-  border-radius: 18px;
-  background: #fff;
-}
-
-.desktop-identity-code {
-  text-align: center;
-  font: 700 30px/1.2 ui-monospace, SFMono-Regular, Consolas, monospace;
-  letter-spacing: 0.2em;
-  color: #17345c;
-}
-
 .desktop-identity-runtime {
   display: flex;
   flex-direction: column;

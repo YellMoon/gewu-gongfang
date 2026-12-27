@@ -377,10 +377,7 @@ async function main() {
     },
     fetchImpl: async (url, options = {}) => {
       unifiedCloudRequests.push({ url, method: options.method, body: options.body ? JSON.parse(options.body) : null });
-      if (url === 'https://cloud.test/api/desktop/pairing/start') {
-        return { ok: true, json: async () => ({ ok: true, pairingId: 'pairing-cloud-1', pairingSecret: 'pairing-secret-1', expiresAt: '2026-08-21T12:05:00.000Z', qrImageDataUrl: 'data:image/png;base64,cHJvZHVjdGlvbi1xci1jb2Rl' }) };
-      }
-      if (url === 'https://cloud.test/api/desktop/pairing/pairing-cloud-1?secret=pairing-secret-1') {
+      if (url === 'https://cloud.test/api/desktop/password-verification') {
         return { ok: true, json: async () => ({ ok: true, status: 'verified', verificationToken: 'verification-token-1', deviceChallenge: 'cloud-device-proof-1' }) };
       }
       if (url === 'https://cloud.test/api/desktop/teacher-self-registration') {
@@ -584,14 +581,15 @@ async function main() {
       throw new Error(`unexpected unified cloud request ${url}`);
     },
   });
-  const unifiedPending = await unifiedCloudClient.beginUnifiedOnlineRegistration({
+  assert.equal(unifiedCloudClient.beginUnifiedOnlineRegistration, undefined);
+  assert.equal(unifiedCloudClient.beginPasswordEnrollment, undefined);
+  assert.equal(unifiedCloudClient.enrollPasswordForVerifiedRegistration, undefined);
+  const login = { loginType: 'account_name', login: 'teacher.demo', password: 'fixture-pass' };
+  const passwordVerification = () => unifiedCloudClient.beginPasswordVerification({
+    ...login,
     baseUrl: 'https://cloud.test', deviceName: 'Unified cloud desktop', idempotencyKey: 'unified-registration-1',
   });
-  assert.strictEqual(unifiedPending.status, 'awaiting_online_verification',
-    'a newly rendered WeChat code must start the desktop gate polling without a manual refresh');
-  assert.strictEqual(unifiedPending.qrImageDataUrl, 'data:image/png;base64,cHJvZHVjdGlvbi1xci1jb2Rl');
-  assert.strictEqual(unifiedPending.qrValue, undefined);
-  const unifiedVerified = await unifiedCloudClient.pollUnifiedOnlineRegistration(unifiedPending);
+  const unifiedVerified = await passwordVerification();
   assert.deepStrictEqual(unifiedVerified.desktopAccess, { access: 'teacher_registration_required', roles: [], teacherId: null });
   await assert.rejects(
     () => unifiedCloudClient.completeUnifiedOnlineRegistration({ pending: unifiedVerified }),
@@ -613,21 +611,18 @@ async function main() {
   });
   assert.strictEqual(unifiedCompleted.session.rowVersion, 1, 'cloud session row version is required for signed role elevation');
   assert.deepStrictEqual(unifiedCloudRequests.map(entry => entry.url), [
-    'https://cloud.test/api/desktop/pairing/start',
-    'https://cloud.test/api/desktop/pairing/pairing-cloud-1?secret=pairing-secret-1',
+    'https://cloud.test/api/desktop/password-verification',
     'https://cloud.test/api/desktop/verified-access',
     'https://cloud.test/api/desktop/teacher-self-registration',
     'https://cloud.test/api/desktop/online-registration',
     'https://cloud.test/api/desktop/session-context',
   ]);
-  assert.deepStrictEqual(unifiedCloudRequests[0].body, {
-    installationId: 'desktop-device-a1b2c3d4e5f60708', installationPublicKey: 'unified-public-key', idempotencyKey: 'unified-registration-1',
-  });
-  assert.deepStrictEqual(unifiedCloudRequests[2].body, { verificationToken: 'verification-token-1' });
-  assert.deepStrictEqual(unifiedCloudRequests[3].body, {
+  assert.deepStrictEqual(unifiedCloudRequests[0].body, login);
+  assert.deepStrictEqual(unifiedCloudRequests[1].body, { verificationToken: 'verification-token-1' });
+  assert.deepStrictEqual(unifiedCloudRequests[2].body, {
     verificationToken: 'verification-token-1', name: 'Cloud Teacher', subject: 'Math',
   });
-  assert.deepStrictEqual(unifiedCloudRequests[4].body, {
+  assert.deepStrictEqual(unifiedCloudRequests[3].body, {
     verificationToken: 'verification-token-1', installationId: 'desktop-device-a1b2c3d4e5f60708',
     installationPublicKey: 'unified-public-key', deviceProof: 'unified-device-proof', idempotencyKey: 'unified-registration-1',
     offlineLeaseVersion: 2,
@@ -666,7 +661,7 @@ async function main() {
   assert.strictEqual(unifiedCloudRequests[nameRequestStart].body.deviceName, unifiedVerified.publicIdentity.deviceName);
   for (const capability of [true, false, 'true', 1]) {
     deviceNameSupported = capability;
-    const polled = await unifiedCloudClient.pollUnifiedOnlineRegistration(unifiedPending);
+    const polled = await passwordVerification();
     assert.strictEqual(polled.desktopAccess.deviceNameSupported, capability === true ? true : undefined);
     const teacher = await unifiedCloudClient.registerTeacherForVerifiedRegistration({ pending: polled, name: 'Cloud Teacher', subject: 'Math' });
     assert.strictEqual(teacher.desktopAccess.deviceNameSupported, capability === true ? true : undefined);
@@ -699,12 +694,6 @@ async function main() {
           ? { ok: true, json: async () => ({ ok: true, access: 'allowed', roles: ['teacher'], teacherId: 'teacher-password-1' }) }
           : { ok: true, json: async () => ({ ok: true, access: 'teacher_registration_required', roles: [], teacherId: null }) };
       }
-      if (url.endsWith('/api/desktop/password-enrollment-from-verification')) {
-        return { ok: true, json: async () => ({ ok: true, verificationToken: 'already-verified-ticket', deviceChallenge: 'existing-device-proof' }) };
-      }
-      if (url.endsWith('/api/desktop/password-enrollment')) {
-        return { ok: true, json: async () => ({ ok: true, verificationToken: 'password-enrollment-ticket', deviceChallenge: 'cloud-password-enrollment-proof' }) };
-      }
       return { ok: true, json: async () => ({ ok: true, verificationToken: 'password-verification-ticket', deviceChallenge: 'cloud-password-device-proof' }) };
     },
   });
@@ -728,37 +717,6 @@ async function main() {
     { url: 'https://cloud.test/api/desktop/verified-access', body: { verificationToken: 'password-verification-ticket' } },
   ]);
   assert.strictEqual(passwordClientStored, false, 'password verification must only produce an online registration pending state, never a local session or vault write');
-  const enrollmentPending = await passwordVerificationClient.beginPasswordEnrollment({
-    baseUrl: 'https://cloud.test', deviceName: 'Password enrollment desktop', idempotencyKey: 'password-enrollment-1',
-    phoneCode: 'wechat-phone-proof', loginName: 'teacher.a', password: 'correct horse battery staple',
-  });
-  assert.strictEqual(enrollmentPending.status, 'verified');
-  assert.strictEqual(enrollmentPending.verificationToken, 'password-enrollment-ticket');
-  assert.strictEqual(enrollmentPending.deviceChallenge, 'cloud-password-enrollment-proof');
-  assert.deepStrictEqual(enrollmentPending.desktopAccess, { access: 'teacher_registration_required', roles: [], teacherId: null });
-  assert.deepStrictEqual(passwordVerificationRequests.at(-2), {
-    url: 'https://cloud.test/api/desktop/password-enrollment',
-    body: { phoneCode: 'wechat-phone-proof', loginName: 'teacher.a', password: 'correct horse battery staple' },
-  });
-  assert.deepStrictEqual(passwordVerificationRequests.at(-1), {
-    url: 'https://cloud.test/api/desktop/verified-access', body: { verificationToken: 'password-enrollment-ticket' },
-  });
-  assert.strictEqual(passwordClientStored, false, 'password enrollment must also stop before any local vault or session persistence');
-  const ticketEnrollmentPending = await passwordVerificationClient.enrollPasswordForVerifiedRegistration({
-    pending: {
-      baseUrl: 'https://cloud.test', idempotencyKey: 'ticket-registration-1', status: 'verified',
-      verificationToken: 'already-verified-ticket', deviceChallenge: 'existing-device-proof',
-      pairingId: 'pairing-verified-1', publicIdentity: enrollmentPending.publicIdentity,
-    },
-    loginName: 'teacher.ticket', password: 'ticket scoped correct password',
-  });
-  assert.strictEqual(ticketEnrollmentPending.cloudPasswordEnrolled, true);
-  assert.strictEqual(ticketEnrollmentPending.verificationToken, 'already-verified-ticket', 'ticket enrollment must keep the existing short-lived registration ticket');
-  assert.deepStrictEqual(passwordVerificationRequests.at(-1), {
-    url: 'https://cloud.test/api/desktop/password-enrollment-from-verification',
-    body: { verificationToken: 'already-verified-ticket', loginName: 'teacher.ticket', password: 'ticket scoped correct password' },
-  });
-  assert.strictEqual(passwordClientStored, false, 'ticket-scoped password enrollment must not persist a local vault or session');
   const cloudSchedules = await unifiedCloudClient.listCloudSchedules({
     baseUrl: 'https://cloud.test', currentSession: unifiedCompleted,
   });

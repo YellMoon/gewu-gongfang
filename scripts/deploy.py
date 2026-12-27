@@ -107,12 +107,11 @@ def read_root_version():
         return ""
 
 
-RELEASE_MATRIX_TARGETS = ("desktop", "cloud_business", "storage_proxy", "miniapp")
+RELEASE_MATRIX_TARGETS = ("desktop", "cloud_business", "storage_proxy")
 RELEASE_COMPONENT_PACKAGES = {
     "desktop": PROJECT_ROOT / "package.json",
     "cloud_business": PROJECT_ROOT / "cloud-business-api" / "package.json",
     "storage_proxy": PROJECT_ROOT / "storage-agent" / "package.json",
-    "miniapp": PROJECT_ROOT / "miniapp" / "package.json",
 }
 
 
@@ -179,6 +178,10 @@ def current_source_commit():
     return commit
 
 
+def has_retirement_evidence(evidence):
+    return bool(re.search(r"(?:^|;\s*)miniappRetired=true;\s*miniappRetirementSha256=[0-9a-f]{64}(?:;|$)", evidence))
+
+
 def require_release_manifest(target, allowed_statuses=("pending",)):
     """Fail closed unless this deployment belongs to the one prepared release."""
     if target not in RELEASE_MATRIX_TARGETS:
@@ -196,6 +199,8 @@ def require_release_manifest(target, allowed_statuses=("pending",)):
     if (manifest.get("schema") != RELEASE_MATRIX_SCHEMA
             or manifest.get("version") != component_versions["desktop"]
             or manifest.get("componentVersions") != component_versions
+            or not isinstance(manifest.get("targets"), dict)
+            or set(manifest["targets"]) != set(RELEASE_MATRIX_TARGETS)
             or manifest.get("compatibility") != read_release_compatibility()):
         raise SystemExit("Release compatibility manifest does not match the checked-out component versions or contracts")
     if manifest.get("commit") != current_source_commit():
@@ -208,6 +213,7 @@ def require_release_manifest(target, allowed_statuses=("pending",)):
         if (not isinstance(receipt, dict) or receipt.get("version") != component_versions[target]
                 or not is_release_receipt_timestamp(receipt.get("verifiedAt"))
                 or not isinstance(receipt.get("evidence"), str) or not receipt.get("evidence").strip()
+                or (target == "cloud_business" and not has_retirement_evidence(receipt["evidence"]))
                 or receipt.get("compatibility") != manifest["compatibility"]["schema"]):
             raise SystemExit(f"Unified release target {target} has an invalid verified receipt")
     return manifest
@@ -216,6 +222,8 @@ def require_release_manifest(target, allowed_statuses=("pending",)):
 def record_release_receipt(target, evidence):
     if not isinstance(evidence, str) or not evidence.strip():
         raise SystemExit(f"Release receipt evidence is required for {target}")
+    if target == "cloud_business" and not has_retirement_evidence(evidence):
+        raise SystemExit("Missing verified miniapp retirement evidence")
     manifest = require_release_manifest(target)
     manifest["targets"][target] = {
         "status": "verified",

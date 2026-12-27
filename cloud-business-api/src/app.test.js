@@ -106,8 +106,7 @@ async function request(app, path, { method = 'GET', body, headers = {} } = {}) {
     },
   };
   const verification = await request(createCloudBusinessApp({ query: async () => ({ rows: [] }), desktopRegistration: identity }), '/api/desktop/online-verification', { method: 'POST', body: { phoneCode: 'provider-code' } });
-  assert.strictEqual(verification.status, 200);
-  assert.deepStrictEqual(verification.body, { ok: true, verificationToken: 'ticket-1' });
+  assert.strictEqual(verification.status, 410);
   const passwordCalls = [];
   const desktopPasswordAuthentication = {
     enroll: async input => { passwordCalls.push(['enroll', input]); return { verificationToken: 'password-enrollment-ticket', deviceChallenge: 'password-enrollment-challenge' }; },
@@ -119,15 +118,13 @@ async function request(app, path, { method = 'GET', body, headers = {} } = {}) {
   }), '/api/desktop/password-enrollment', {
     method: 'POST', body: { phoneCode: 'provider-code', loginName: 'teacher.a', password: 'correct password' },
   });
-  assert.strictEqual(passwordEnrollment.status, 200);
-  assert.deepStrictEqual(passwordEnrollment.body, { ok: true, verificationToken: 'password-enrollment-ticket', deviceChallenge: 'password-enrollment-challenge' });
+  assert.strictEqual(passwordEnrollment.status, 410);
   const ticketEnrollment = await request(createCloudBusinessApp({
     query: async () => ({ rows: [] }), desktopRegistration: identity, desktopPasswordAuthentication,
   }), '/api/desktop/password-enrollment-from-verification', {
     method: 'POST', body: { verificationToken: 'already-verified-ticket', loginName: 'teacher.ticket', password: 'ticket scoped correct password' },
   });
-  assert.strictEqual(ticketEnrollment.status, 200);
-  assert.deepStrictEqual(ticketEnrollment.body, { ok: true, verificationToken: 'verified-ticket', deviceChallenge: 'verified-challenge' });
+  assert.strictEqual(ticketEnrollment.status, 410);
   const passwordVerification = await request(createCloudBusinessApp({
     query: async () => ({ rows: [] }), desktopRegistration: identity, desktopPasswordAuthentication,
   }), '/api/desktop/password-verification', {
@@ -136,8 +133,6 @@ async function request(app, path, { method = 'GET', body, headers = {} } = {}) {
   assert.strictEqual(passwordVerification.status, 200);
   assert.deepStrictEqual(passwordVerification.body, { ok: true, verificationToken: 'password-verification-ticket', deviceChallenge: 'password-verification-challenge' });
   assert.deepStrictEqual(passwordCalls, [
-    ['enroll', { phoneCode: 'provider-code', loginName: 'teacher.a', password: 'correct password' }],
-    ['enrollFromVerificationTicket', { verificationToken: 'already-verified-ticket', loginName: 'teacher.ticket', password: 'ticket scoped correct password' }],
     ['verify', { loginType: 'account_name', login: 'teacher.a', password: 'correct password' }],
   ]);
   const teacherRegistrationCalls = [];
@@ -191,130 +186,35 @@ async function request(app, path, { method = 'GET', body, headers = {} } = {}) {
       return { accountId: 'miniapp-account-1', status: 'active', roles: ['super_admin'] };
     },
   };
-  const miniappLogin = await request(createCloudBusinessApp({ query: async () => ({ rows: [] }), miniappCloudAccount: miniappIdentity }), '/api/miniapp/cloud-login', { method: 'POST', body: { loginCode: 'miniapp-login-proof', phoneCode: 'miniapp-proof' } });
-  assert.strictEqual(miniappLogin.status, 200);
-  assert.deepStrictEqual(miniappLogin.body, { ok: true, token: 'miniapp-ticket.signature', identity: { accountId: 'miniapp-account-1', status: 'active', roles: ['super_admin'] } });
-  const miniappContext = await request(createCloudBusinessApp({ query: async () => ({ rows: [] }), miniappCloudAccount: miniappIdentity }), '/api/miniapp/cloud-context', { headers: { authorization: 'Bearer miniapp-ticket.signature' } });
-  assert.strictEqual(miniappContext.status, 200);
-  assert.deepStrictEqual(miniappContext.body, {
-    ok: true,
-    identity: { accountId: 'miniapp-account-1', status: 'active', roles: ['super_admin'] },
-    capabilities: ['business:all', 'question-bank:view'],
-  });
-  const rejectedMiniappContext = await request(createCloudBusinessApp({ query: async () => ({ rows: [] }), miniappCloudAccount: miniappIdentity }), '/api/miniapp/cloud-context', { headers: { authorization: 'Bearer rejected-ticket.signature' } });
-  assert.strictEqual(rejectedMiniappContext.status, 403);
-  assert.deepStrictEqual(rejectedMiniappContext.body, { ok: false, code: 'CLOUD_MINIAPP_IDENTITY_REJECTED' });
-  const roleApplications = {
-    mine: async ({ token }) => {
-      if (token !== 'visitor-ticket.signature') throw Object.assign(new Error('rejected'), { code: 'CLOUD_ROLE_APPLICATION_ACCESS_DENIED' });
-      return { state: 'not_submitted', application: null };
-    },
-    submit: async input => {
-      assert.deepStrictEqual(input, {
-        token: 'visitor-ticket.signature', idempotencyKey: 'role-application-visitor-1',
-        requestedIdentity: 'teacher', profileMode: 'existing', profileName: 'Teacher One', profilePhone: '13800138000',
-      });
-      return { state: 'submitted', application: { applicationId: 'role_application_0001', requestedIdentity: 'teacher', profileMode: 'existing', bindingHint: 'name:Teacher One;phone:13800138000', profileName: 'Teacher One', profilePhone: '13800138000', status: 'submitted', submittedAt: '2026-08-26T08:00:00.000Z' } };
-    },
-    listSubmittedForDesktop: async ({ actor }) => {
-      assert.deepStrictEqual(actor, { accountId: 'desktop-super-admin-1', roles: ['super_admin'] });
-      return { applications: [{ applicationId: 'role_application_0001', requestedIdentity: 'teacher', profileMode: 'existing', bindingHint: 'teacher profile 1', status: 'submitted', submittedAt: '2026-08-26T08:00:00.000Z' }] };
-    },
-    reviewForDesktop: async input => {
-      assert.deepStrictEqual(input, { actor: { accountId: 'desktop-super-admin-1', roles: ['super_admin'] }, applicationId: 'role_application_0001', decision: 'approved', profileId: 'teacher-1' });
-      return { state: 'approved', application: { applicationId: 'role_application_0001', requestedIdentity: 'teacher', profileMode: 'existing', bindingHint: 'teacher profile 1', status: 'approved', submittedAt: '2026-08-26T08:00:00.000Z', reviewedAt: '2026-08-26T08:05:00.000Z', reviewedByAccountId: 'desktop-super-admin-1', profileId: 'teacher-1' } };
-    },
-  };
-  const visitorApplications = await request(createCloudBusinessApp({ query: async () => ({ rows: [] }), miniappRoleApplications: roleApplications }), '/api/miniapp/role-applications/me', { headers: { authorization: 'Bearer visitor-ticket.signature' } });
-  assert.strictEqual(visitorApplications.status, 200);
-  assert.deepStrictEqual(visitorApplications.body, { ok: true, state: 'not_submitted', application: null });
-  const submittedApplication = await request(createCloudBusinessApp({ query: async () => ({ rows: [] }), miniappRoleApplications: roleApplications }), '/api/miniapp/role-applications', {
-    method: 'POST', headers: { authorization: 'Bearer visitor-ticket.signature', 'x-idempotency-key': 'role-application-visitor-1' }, body: { requestedIdentity: 'teacher', profileMode: 'existing', profileName: 'Teacher One', profilePhone: '13800138000' },
-  });
-  assert.strictEqual(submittedApplication.status, 201);
-  assert.strictEqual(submittedApplication.body.ok, true);
-  const mismatchedVerifiedPhone = await request(createCloudBusinessApp({
-    query: async () => ({ rows: [] }),
-    miniappRoleApplications: { ...roleApplications, submit: async () => { throw Object.assign(new Error('phone mismatch'), { code: 'CLOUD_ROLE_APPLICATION_VERIFIED_PHONE_REQUIRED' }); } },
-  }), '/api/miniapp/role-applications', {
-    method: 'POST', headers: { authorization: 'Bearer visitor-ticket.signature', 'x-idempotency-key': 'role-application-phone-mismatch' },
-    body: { requestedIdentity: 'teacher', profileMode: 'new', profileName: 'Teacher Two', profilePhone: '13900139000' },
-  });
-  assert.deepStrictEqual({ status: mismatchedVerifiedPhone.status, body: mismatchedVerifiedPhone.body }, {
-    status: 409, body: { ok: false, code: 'CLOUD_ROLE_APPLICATION_VERIFIED_PHONE_REQUIRED' },
-  });
-  const retiredMiniappReviewQueue = await request(createCloudBusinessApp({ query: async () => ({ rows: [] }), miniappRoleApplications: roleApplications }), '/api/miniapp/role-applications/review/pending', { headers: { authorization: 'Bearer super-admin-ticket.signature' } });
-  assert.strictEqual(retiredMiniappReviewQueue.status, 404, 'a miniapp must not read the role approval queue');
-  const retiredMiniappReview = await request(createCloudBusinessApp({ query: async () => ({ rows: [] }), miniappRoleApplications: roleApplications }), '/api/miniapp/role-applications/role_application_0001/review', {
-    method: 'POST', headers: { authorization: 'Bearer super-admin-ticket.signature' }, body: { decision: 'approved', profileId: 'teacher-1' },
-  });
-  assert.strictEqual(retiredMiniappReview.status, 404, 'a miniapp must not approve a role application');
-  const desktopRoleSession = {
-    begin: async () => null,
-    register: async () => null,
-    sessionContext: async ({ sessionToken }) => {
-      if (sessionToken !== 'desktop-super-admin-ticket.signature') throw Object.assign(new Error('rejected'), { code: 'CLOUD_BUSINESS_ACCESS_DENIED' });
-      return { accountId: 'desktop-super-admin-1', roles: ['super_admin'] };
-    },
-  };
-  const desktopPendingApplications = await request(createCloudBusinessApp({ query: async () => ({ rows: [] }), miniappRoleApplications: roleApplications, desktopRegistration: desktopRoleSession }), '/api/desktop/role-applications/pending', { headers: { authorization: 'Bearer desktop-super-admin-ticket.signature' } });
-  assert.strictEqual(desktopPendingApplications.status, 200);
-  assert.strictEqual(desktopPendingApplications.body.applications.length, 1);
-  const desktopReviewedApplication = await request(createCloudBusinessApp({ query: async () => ({ rows: [] }), miniappRoleApplications: roleApplications, desktopRegistration: desktopRoleSession }), '/api/desktop/role-applications/role_application_0001/review', {
-    method: 'POST', headers: { authorization: 'Bearer desktop-super-admin-ticket.signature' }, body: { decision: 'approved', profileId: 'teacher-1' },
-  });
-  assert.strictEqual(desktopReviewedApplication.status, 200);
-  assert.strictEqual(desktopReviewedApplication.body.state, 'approved');
-  const reviewConflict = await request(createCloudBusinessApp({
-    query: async () => ({ rows: [] }), desktopRegistration: desktopRoleSession,
-    miniappRoleApplications: { ...roleApplications, reviewForDesktop: async () => { throw Object.assign(new Error('name conflict'), { code: 'CLOUD_ROLE_APPLICATION_PROFILE_NAME_CONFLICT' }); } },
-  }), '/api/desktop/role-applications/role_application_0001/review', {
-    method: 'POST', headers: { authorization: 'Bearer desktop-super-admin-ticket.signature' }, body: { decision: 'approved', profileId: null },
-  });
-  assert.deepStrictEqual({ status: reviewConflict.status, body: reviewConflict.body }, {
-    status: 409, body: { ok: false, code: 'CLOUD_ROLE_APPLICATION_PROFILE_NAME_CONFLICT' },
-  });
-  const miniappCannotUseDesktopReview = await request(createCloudBusinessApp({ query: async () => ({ rows: [] }), miniappRoleApplications: roleApplications, desktopRegistration: desktopRoleSession }), '/api/desktop/role-applications/pending', { headers: { authorization: 'Bearer super-admin-ticket.signature' } });
-  assert.strictEqual(miniappCannotUseDesktopReview.status, 403);
-  const retiredDirectGrant = await request(createCloudBusinessApp({ query: async () => ({ rows: [] }), miniappCloudAccount: miniappIdentity }), '/api/miniapp/cloud-accounts/miniapp-account-pending/role', {
-    method: 'PUT', headers: { authorization: 'Bearer miniapp-ticket.signature' }, body: { role: 'teacher', profileId: 'teacher-1', studentRelationship: null },
-  });
-  assert.strictEqual(retiredDirectGrant.status, 404, 'a miniapp session must not retain a direct role-grant route');
-  const retiredPendingQueue = await request(createCloudBusinessApp({ query: async () => ({ rows: [] }), miniappCloudAccount: miniappIdentity }), '/api/miniapp/cloud-accounts', { headers: { authorization: 'Bearer miniapp-ticket.signature' } });
-  assert.strictEqual(retiredPendingQueue.status, 404, 'a visitor must not be exposed as a pending-account queue entry');
-  const miniappBusiness = await request(createCloudBusinessApp({
-    query: async () => ({ rows: [] }), miniappCloudAccount: miniappIdentity, businessTenantId: 'default',
-  }), '/api/business/schedules', { headers: { authorization: 'Bearer miniapp-ticket.signature' } });
-  assert.strictEqual(miniappBusiness.status, 200);
   const scopedQueries = [];
   const teacherIdentity = {
-    ...miniappIdentity,
-    context: async input => {
-      if (input.token !== 'teacher-ticket.signature') throw Object.assign(new Error('rejected'), { code: 'CLOUD_MINIAPP_IDENTITY_REJECTED' });
+    ...identity,
+    sessionContext: async input => {
+      if (input.sessionToken !== 'teacher-ticket.signature') throw Object.assign(new Error('rejected'), { code: 'CLOUD_MINIAPP_IDENTITY_REJECTED' });
       return { accountId: 'teacher-account', status: 'active', roles: ['teacher'], profile: { type: 'teacher', id: 'teacher-1' } };
     },
   };
   const teacherSchedules = await request(createCloudBusinessApp({
-    query: async (text, values) => { scopedQueries.push([text, values]); return { rows: [] }; }, miniappCloudAccount: teacherIdentity, businessTenantId: 'default',
+    query: async (text, values) => { scopedQueries.push([text, values]); return { rows: [] }; }, desktopRegistration: teacherIdentity, businessTenantId: 'default',
   }), '/api/business/schedules', { headers: { authorization: 'Bearer teacher-ticket.signature' } });
   assert.strictEqual(teacherSchedules.status, 200);
   assert.deepStrictEqual(scopedQueries[0][1], ['default', 'teacher', 'teacher-1']);
   assert.ok(scopedQueries[0][0].includes('c.teacher_id=$3'), 'a teacher schedule query must bind the assigned teacher profile');
   const studentIdentity = {
-    ...miniappIdentity,
-    context: async input => {
-      if (input.token !== 'student-ticket.signature') throw Object.assign(new Error('rejected'), { code: 'CLOUD_MINIAPP_IDENTITY_REJECTED' });
+    ...identity,
+    sessionContext: async input => {
+      if (input.sessionToken !== 'student-ticket.signature') throw Object.assign(new Error('rejected'), { code: 'CLOUD_MINIAPP_IDENTITY_REJECTED' });
       return { accountId: 'student-account', status: 'active', roles: ['student'], profile: { type: 'student', id: 'student-1' } };
     },
   };
   const studentSchedules = await request(createCloudBusinessApp({
-    query: async (text, values) => { scopedQueries.push([text, values]); return { rows: [] }; }, miniappCloudAccount: studentIdentity, businessTenantId: 'default',
+    query: async (text, values) => { scopedQueries.push([text, values]); return { rows: [] }; }, desktopRegistration: studentIdentity, businessTenantId: 'default',
   }), '/api/business/schedules', { headers: { authorization: 'Bearer student-ticket.signature' } });
   assert.strictEqual(studentSchedules.status, 200);
   assert.deepStrictEqual(scopedQueries[1][1], ['default', 'student', 'student-1']);
   assert.ok(scopedQueries[1][0].includes('course_student_pricings'), 'a student schedule query must use the assigned student profile, not a client-provided identifier');
   const legacyBusiness = await request(createCloudBusinessApp({
-    query: async () => ({ rows: [] }), miniappCloudAccount: miniappIdentity, businessTenantId: 'default',
+    query: async () => ({ rows: [] }), miniappCloudAccount: miniappIdentity, desktopRegistration: studentIdentity, businessTenantId: 'default',
   }), '/api/business/schedules', { headers: { authorization: 'Bearer old.jwt.token' } });
   assert.strictEqual(legacyBusiness.status, 403);
   const businessQueries = [];
@@ -661,7 +561,6 @@ async function request(app, path, { method = 'GET', body, headers = {} } = {}) {
   assert.strictEqual(registrationRequired.status, 409);
   assert.deepStrictEqual(registrationRequired.body, { ok: false, code: 'CLOUD_DESKTOP_TEACHER_REGISTRATION_REQUIRED' });
   assert.deepStrictEqual(calls, [
-    ['begin', { phoneCode: 'provider-code' }],
     ['register', { verificationToken: 'ticket-1', installationId: 'install-1', installationPublicKey: 'public-key', deviceProof: 'proof', idempotencyKey: 'retry-1' }],
    ['sessionContext', { sessionToken: 'eyJ2IjoxfQ.signature' }],
    ['sessionContext', { sessionToken: 'eyJ2IjoxfQ.signature' }],
@@ -676,62 +575,6 @@ async function request(app, path, { method = 'GET', body, headers = {} } = {}) {
    ['sessionContext', { sessionToken: 'eyJ2IjoxfQ.signature' }],
    ['sessionContext', { sessionToken: 'eyJ2IjoxfQ.signature' }],
  ]);
-  const denied = await request(createCloudBusinessApp({ query: async () => ({ rows: [] }), desktopRegistration: { begin: async () => { throw Object.assign(new Error('no'), { code: 'CLOUD_ONLINE_IDENTITY_REJECTED' }); }, register: async () => null } }), '/api/desktop/online-verification', { method: 'POST', body: { phoneCode: 'bad' } });
-  assert.strictEqual(denied.status, 403);
-  assert.deepStrictEqual(denied.body, { ok: false, code: 'CLOUD_ONLINE_IDENTITY_REJECTED' });
-  const invalid = await request(createCloudBusinessApp({ query: async () => ({ rows: [] }), desktopRegistration: { begin: async () => { throw Object.assign(new Error('bad input'), { code: 'CLOUD_ONLINE_IDENTITY_INVALID' }); }, register: async () => null } }), '/api/desktop/online-verification', { method: 'POST', body: {} });
-  assert.strictEqual(invalid.status, 400);
-  assert.deepStrictEqual(invalid.body, { ok: false, code: 'CLOUD_ONLINE_IDENTITY_INPUT_INVALID' });
-
-  const pairingCalls = [];
-  const pairing = {
-    start: async input => { pairingCalls.push(['start', input]); return { pairingId: 'pair-1', pairingSecret: 'secret-1', expiresAt: '2026-08-21T12:05:00.000Z', qrImageDataUrl: 'data:image/png;base64,cXItMQ==' }; },
-    confirm: async input => { pairingCalls.push(['confirm', input]); return { status: 'verified' }; },
-    confirmLegacy: async input => { pairingCalls.push(['confirmLegacy', input]); return { status: 'verified' }; },
-    read: input => { pairingCalls.push(['read', input]); return { status: 'verified', verificationToken: 'ticket-1' }; },
-  };
-  const pairedApp = createCloudBusinessApp({ query: async () => ({ rows: [] }), desktopRegistration: identity, desktopPairing: pairing, miniappCloudAccount: miniappIdentity });
-  const pairingStart = await request(pairedApp, '/api/desktop/pairing/start', { method: 'POST', body: { installationId: 'install-1', installationPublicKey: 'public-key', idempotencyKey: 'retry-1' } });
-  assert.strictEqual(pairingStart.status, 200);
-  assert.deepStrictEqual(pairingStart.body, { ok: true, pairingId: 'pair-1', pairingSecret: 'secret-1', expiresAt: '2026-08-21T12:05:00.000Z', qrImageDataUrl: 'data:image/png;base64,cXItMQ==' });
-  const pairingConfirm = await request(pairedApp, '/api/desktop/pairing/confirm', {
-    method: 'POST', headers: { authorization: 'Bearer miniapp-ticket.signature' }, body: { scene: 'd_123456789012345678901234567890' },
-  });
-  assert.strictEqual(pairingConfirm.status, 200);
-  assert.deepStrictEqual(pairingConfirm.body, { ok: true, status: 'verified' });
-  const rejectedSessionPairingConfirm = await request(pairedApp, '/api/desktop/pairing/confirm', {
-    method: 'POST', headers: { authorization: 'Bearer rejected-ticket.signature' }, body: { scene: 'd_123456789012345678901234567890' },
-  });
-  assert.strictEqual(rejectedSessionPairingConfirm.status, 403);
-  assert.deepStrictEqual(rejectedSessionPairingConfirm.body, { ok: false, code: 'CLOUD_MINIAPP_IDENTITY_REJECTED' });
-  const missingSessionPairingConfirm = await request(pairedApp, '/api/desktop/pairing/confirm', {
-    method: 'POST', body: { scene: 'd_123456789012345678901234567890', loginCode: 'legacy-login-code', phoneCode: 'legacy-phone-code' },
-  });
-  assert.strictEqual(missingSessionPairingConfirm.status, 200);
-  assert.deepStrictEqual(missingSessionPairingConfirm.body, { ok: true, status: 'verified' });
-  const pairingRead = await request(pairedApp, '/api/desktop/pairing/pair-1?secret=secret-1');
-  assert.strictEqual(pairingRead.status, 200);
-  assert.deepStrictEqual(pairingRead.body, { ok: true, status: 'verified', verificationToken: 'ticket-1' });
-  assert.deepStrictEqual(pairingCalls, [
-    ['start', { installationId: 'install-1', installationPublicKey: 'public-key', idempotencyKey: 'retry-1' }],
-    ['confirm', { scene: 'd_123456789012345678901234567890', accountId: 'miniapp-account-1' }],
-    ['confirmLegacy', { scene: 'd_123456789012345678901234567890', loginCode: 'legacy-login-code', phoneCode: 'legacy-phone-code' }],
-    ['read', { pairingId: 'pair-1', pairingSecret: 'secret-1' }],
-  ]);
-
-  const pairingUnavailable = await request(createCloudBusinessApp({
-    query: async () => ({ rows: [] }),
-    desktopRegistration: identity,
-    desktopPairing: {
-      start: async () => { throw Object.assign(new Error('wechat unavailable'), { code: 'CLOUD_DESKTOP_PAIRING_UNAVAILABLE' }); },
-      confirm: async () => null,
-      confirmLegacy: async () => null,
-      read: () => null,
-    },
-  }), '/api/desktop/pairing/start', { method: 'POST', body: { installationId: 'install-2', installationPublicKey: 'public-key', idempotencyKey: 'retry-2' } });
-  assert.strictEqual(pairingUnavailable.status, 503);
-  assert.deepStrictEqual(pairingUnavailable.body, { ok: false, code: 'CLOUD_DESKTOP_PAIRING_UNAVAILABLE' });
-
   const questionCalls = [];
   const questionAuthority = {
     async list(input) {

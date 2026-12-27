@@ -9,14 +9,7 @@ const { createOperationAuditMiddleware, parseFilters: operationAuditFilters } = 
 const { STUDENT_SCHEDULE_TUITION_SQL } = require('./studentScheduleTuitionSql');
 const { withDesktopStudentLedgerProjection } = require('./desktopStudentLedgerProjection');
 const { MODULE_COLLECTIONS, scopeProjectionSql } = require('./desktopProjectionScope');
-const { withMiniappStudentLedgerProjection, hasMiniappStudentLedger } = require('./miniappStudentLedgerProjection');
 const { withScheduleCourseContextSql, applyScheduleCourseContext } = require('./scheduleCoursePresentation');
-const { metadataReadColumn } = require('./questionAuthorityService');
-const { labelValues } = require('../../shared/questionDeduplication'); // UTF-8
-
-const { MINIAPP_VISITOR_QUESTION_LIMIT, MINIAPP_QUESTION_ORDER_SQL } = require('./miniappQuestionVisibility');
-const MINIAPP_QUESTION_PAGE_MAXIMUM = 200;
-const MINIAPP_QUESTION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const DESKTOP_RENDERER_ORIGINS = new Set([
   'http://localhost:3000',
   'http://127.0.0.1:3000',
@@ -45,76 +38,7 @@ function desktopRendererCors(request, response, next) {
   return next();
 }
 
-function normalizedCursorInstant(value) {
-  const parsed = value instanceof Date ? value : new Date(value);
-  return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null;
-}
-
-function decodeMiniappQuestionCursor(value) {
-  if (typeof value !== 'string' || value.length < 1 || value.length > 512 || !/^[A-Za-z0-9_-]+$/u.test(value)) return null;
-  try {
-    const decoded = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
-    if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)
-      || Object.getPrototypeOf(decoded) !== Object.prototype
-      || Reflect.ownKeys(decoded).length !== 3
-      || decoded.v !== 1
-      || !MINIAPP_QUESTION_ID_PATTERN.test(decoded.id)) return null;
-    const updatedAt = normalizedCursorInstant(decoded.updatedAt);
-    if (!updatedAt || updatedAt !== decoded.updatedAt) return null;
-    return Object.freeze({ updatedAt, id: decoded.id });
-  } catch (_) {
-    return null;
-  }
-}
-
-function encodeMiniappQuestionCursor(row) {
-  const updatedAt = normalizedCursorInstant(row?.contentUpdatedAt);
-  const id = typeof row?.id === 'string' && MINIAPP_QUESTION_ID_PATTERN.test(row.id) ? row.id : null;
-  if (!updatedAt || !id) return null;
-  return Buffer.from(JSON.stringify({ v: 1, updatedAt, id }), 'utf8').toString('base64url');
-}
-
-function miniappQuestionPagination(query) {
-  const suppliedLimit = query?.limit;
-  const suppliedCursor = query?.cursor;
-  if (suppliedLimit === undefined && suppliedCursor === undefined) return Object.freeze({ limit: null, cursor: null });
-  if (typeof suppliedLimit !== 'string' || !/^[1-9][0-9]{0,2}$/u.test(suppliedLimit)) return null;
-  const limit = Number(suppliedLimit);
-  if (!Number.isSafeInteger(limit) || limit > MINIAPP_QUESTION_PAGE_MAXIMUM) return null;
-  if (suppliedCursor === undefined) return Object.freeze({ limit, cursor: null });
-  const cursor = decodeMiniappQuestionCursor(suppliedCursor);
-  return cursor ? Object.freeze({ limit, cursor }) : null;
-}
-
-function miniappQuestionBrowseFilters(query) {
-  const optionalText = (key, maximumLength) => {
-    const value = query?.[key];
-    if (value === undefined || value === '') return null;
-    if (typeof value !== 'string') return undefined;
-    const trimmed = value.trim();
-    return trimmed && trimmed.length <= maximumLength ? trimmed : undefined;
-  };
-  const subject = optionalText('subject', 128);
-  const queryText = optionalText('query', 512);
-  const source = optionalText('source', 256);
-  const knowledgePoint = optionalText('knowledgePoint', 256);
-  const type = optionalText('type', 128);
-  const grade = optionalText('grade', 128);
-  const semester = optionalText('semester', 128);
-  const examType = optionalText('examType', 128);
-  const examYear = optionalText('examYear', 64);
-  const suppliedDifficulty = query?.difficulty;
-  const difficulty = suppliedDifficulty === undefined || suppliedDifficulty === ''
-    ? null
-    : (typeof suppliedDifficulty === 'string' && /^[1-5]$/u.test(suppliedDifficulty) ? Number(suppliedDifficulty) : undefined);
-  if ([subject, queryText, source, knowledgePoint, type, difficulty, grade, semester, examType, examYear].includes(undefined)) return null;
-  if (!subject && (queryText || source || knowledgePoint || type || difficulty !== null || grade || semester || examType || examYear)) return null;
-  const queryTerms = queryText ? queryText.toLowerCase().split(/\s+/u).filter(Boolean) : [];
-  if (queryTerms.length > 32) return null;
-  return Object.freeze({ subject, queryTerms, source, knowledgePoint, type, difficulty, grade, semester, examType, examYear });
-}
-
-function createCloudBusinessApp({ query, businessCommandWriter = null, operationAudits = null, operationAuditsRequired = false, businessScheduleUpdate = null, businessScheduleStudentOverride = null, businessScheduleLifecycleMutations = null, businessFoundationLifecycleMutations = null, businessSupplementalLifecycleMutations = null, businessStudentUpdate = null, businessStudentRecordUpdate = null, businessStudentLifecycleMutations = null, businessTeacherLifecycleMutations = null, businessRoomLifecycleMutations = null, businessCourseLifecycleMutations = null, desktopRegistration = null, desktopCloudIdentity = null, desktopAccountProfile = null, desktopVerifiedAccess = null, desktopTeacherSelfRegistration = null, desktopPasswordAuthentication = null, miniappCloudAccount = null, miniappRoleApplications = null, desktopPairing = null, storageAgent = null, questionAuthority = null, paperExportTasks = null, questionImportTasks = null, encryptedStorageRelay = null, storageAgentKeyFingerprint = null, storageAgentPublicKey = null, businessTenantId = null, releaseVersion = 'unknown', miniappArtifactDeliveries = null, questionAssetDeliveries = null, personalAssetImports = null, personalFinance = null, financeMaterializations = null, financeWorkAllowed = () => true, billMailbox = null, billArchiveTransfers = null, studyOwner = null }) {
+function createCloudBusinessApp({ query, businessCommandWriter = null, operationAudits = null, operationAuditsRequired = false, businessScheduleUpdate = null, businessScheduleStudentOverride = null, businessScheduleLifecycleMutations = null, businessFoundationLifecycleMutations = null, businessSupplementalLifecycleMutations = null, businessStudentUpdate = null, businessStudentRecordUpdate = null, businessStudentLifecycleMutations = null, businessTeacherLifecycleMutations = null, businessRoomLifecycleMutations = null, businessCourseLifecycleMutations = null, desktopRegistration = null, desktopCloudIdentity = null, desktopAccountProfile = null, desktopVerifiedAccess = null, desktopTeacherSelfRegistration = null, desktopPasswordAuthentication = null, storageAgent = null, questionAuthority = null, paperExportTasks = null, questionImportTasks = null, encryptedStorageRelay = null, storageAgentKeyFingerprint = null, storageAgentPublicKey = null, businessTenantId = null, releaseVersion = 'unknown', questionAssetDeliveries = null, personalFinance = null, financeMaterializations = null, financeWorkAllowed = () => true, billMailbox = null, billArchiveTransfers = null, studyOwner = null }) {
   if (typeof query !== 'function') throw new TypeError('query is required');
   if (businessScheduleUpdate !== null && typeof businessScheduleUpdate !== 'function') throw new TypeError('businessScheduleUpdate is invalid');
   if (businessScheduleStudentOverride !== null && typeof businessScheduleStudentOverride !== 'function') throw new TypeError('businessScheduleStudentOverride is invalid');
@@ -132,17 +56,11 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
   if (desktopAccountProfile && typeof desktopAccountProfile.read !== 'function') throw new TypeError('desktopAccountProfile is invalid');
   if (desktopVerifiedAccess && typeof desktopVerifiedAccess.read !== 'function') throw new TypeError('desktopVerifiedAccess is invalid');
   if (desktopTeacherSelfRegistration && typeof desktopTeacherSelfRegistration.register !== 'function') throw new TypeError('desktopTeacherSelfRegistration is invalid');
-  if (desktopPasswordAuthentication && (typeof desktopPasswordAuthentication.enroll !== 'function' || typeof desktopPasswordAuthentication.enrollFromVerificationTicket !== 'function' || typeof desktopPasswordAuthentication.verify !== 'function')) throw new TypeError('desktopPasswordAuthentication is invalid');
-  if (miniappCloudAccount && (typeof miniappCloudAccount.login !== 'function' || typeof miniappCloudAccount.context !== 'function')) throw new TypeError('miniappCloudAccount is invalid');
-  if (miniappRoleApplications && (typeof miniappRoleApplications.mine !== 'function' || typeof miniappRoleApplications.submit !== 'function'
-    || typeof miniappRoleApplications.listSubmittedForDesktop !== 'function' || typeof miniappRoleApplications.reviewForDesktop !== 'function')) throw new TypeError('miniappRoleApplications is invalid');
-  if (desktopPairing && (typeof desktopPairing.start !== 'function' || typeof desktopPairing.confirm !== 'function' || typeof desktopPairing.confirmLegacy !== 'function' || typeof desktopPairing.read !== 'function')) throw new TypeError('desktopPairing is invalid');
+  if (desktopPasswordAuthentication && typeof desktopPasswordAuthentication.verify !== 'function') throw new TypeError('desktopPasswordAuthentication is invalid');
   if (storageAgent && (typeof storageAgent.lease !== 'function' || typeof storageAgent.download !== 'function' || typeof storageAgent.complete !== 'function')) throw new TypeError('storageAgent is invalid');
   if (questionAuthority && (typeof questionAuthority.list !== 'function' || typeof questionAuthority.create !== 'function')) throw new TypeError('questionAuthority is invalid');
   if (paperExportTasks && (typeof paperExportTasks.create !== 'function' || typeof paperExportTasks.read !== 'function' || typeof paperExportTasks.cancel !== 'function')) throw new TypeError('paperExportTasks is invalid');
-  if (miniappArtifactDeliveries && (typeof miniappArtifactDeliveries.request !== 'function' || typeof miniappArtifactDeliveries.status !== 'function' || typeof miniappArtifactDeliveries.download !== 'function')) throw new TypeError('miniappArtifactDeliveries is invalid');
   if (questionAssetDeliveries && (typeof questionAssetDeliveries.request !== 'function' || typeof questionAssetDeliveries.status !== 'function' || typeof questionAssetDeliveries.download !== 'function')) throw new TypeError('questionAssetDeliveries is invalid');
-  if (personalAssetImports && typeof personalAssetImports.import !== 'function') throw new TypeError('personalAssetImports is invalid');
   if (questionImportTasks && (typeof questionImportTasks.create !== 'function' || typeof questionImportTasks.read !== 'function' || typeof questionImportTasks.prepareDrafts !== 'function' || typeof questionImportTasks.completeSourceAndStoreCandidates !== 'function')) throw new TypeError('questionImportTasks is invalid');
   if (encryptedStorageRelay && typeof encryptedStorageRelay.create !== 'function') throw new TypeError('encryptedStorageRelay is invalid');
   if (storageAgentKeyFingerprint !== null && (typeof storageAgentKeyFingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(storageAgentKeyFingerprint))) throw new TypeError('storageAgentKeyFingerprint is invalid');
@@ -152,20 +70,24 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
   app.disable('x-powered-by');
   app.use('/study/api', express.json({limit:'8kb'}));
   app.use(desktopRendererCors);
+  // Retire these paths ahead of body parsing, billing, audit and business writes.
+  // An installed legacy client must never acquire a new ticket or exchange an old one.
+  app.use(/^\/api\/(?:miniapp(?:\/|$)|business\/miniapp(?:-|\/|$)|desktop\/(?:pairing|role-applications|online-verification|password-enrollment(?:-from-verification)?)(?:\/|$)).*$/i,
+    (_request, response) => response.status(410).set('Cache-Control', 'no-store').json({ ok: false, code: 'MINIAPP_RETIRED' }));
   app.post('/api/business/study/questions/:id/video/prepare', express.json({ limit: '3mb' }));
+  app.post('/api/business/study/lecture/preview', express.json({ limit: '32mb' }));
   app.use('/api/desktop/question-bank/assets/relay', express.json({ limit: '90mb' }));
   app.use('/api/desktop/question-imports', express.json({ limit: '90mb' }));
   app.use('/api/storage-agent/question-imports', express.json({ limit: '90mb' }));
   app.use('/api/storage-agent/artifact-deliveries', express.raw({ type: 'application/octet-stream', limit: '64mb' }));
   app.use('/api/storage-agent/question-asset-deliveries', express.raw({ type: 'application/octet-stream', limit: '64mb' }));
   app.use('/api/business/personal-finance', express.json({ limit: '30mb' }));
-  app.use('/api/business/miniapp-personal-finance', express.json({ limit: '30mb' }));
   app.use(express.json({ limit: '1mb' }));
   if (studyOwner && businessTenantId) require('./studyPortal').registerStudyPortal({
-    app, query, tenantId: businessTenantId, owner: studyOwner, desktopContext: desktopQuestionContext,
+    app, query, tenantId: businessTenantId, owner: studyOwner, desktopContext: desktopQuestionContext, questionAuthority,
     questionAssetDeliveries, storageAgent, storageAgentPublicKey, storageAgentKeyFingerprint,
   });
-  app.use(createOperationAuditMiddleware({ repository: operationAudits, required: operationAuditsRequired, tenantId: businessTenantId, desktopContext: desktopQuestionContext, miniappContext: miniappBusinessContext, businessContext }));
+  app.use(createOperationAuditMiddleware({ repository: operationAudits, required: operationAuditsRequired, tenantId: businessTenantId, desktopContext: desktopQuestionContext, businessContext: desktopQuestionContext }));
   app.use(createBusinessCommandMiddleware({ writer: businessCommandWriter, tenantId: businessTenantId, desktopContext: desktopQuestionContext }));
   app.get('/api/desktop/operation-audits', async (request, response) => {
     if (!operationAudits || !businessTenantId) return response.status(503).json({ success:false,code:'CLOUD_OPERATION_AUDIT_UNAVAILABLE' });
@@ -238,30 +160,11 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
     }
     return response.status(503).json({ success: false, code: 'CLOUD_ONLINE_IDENTITY_UNAVAILABLE' });
   }
-  function pairingFailure(response, error) {
-    const code = String(error?.code || '');
-    if (code === 'CLOUD_DESKTOP_PAIRING_UNAVAILABLE') {
-      return response.status(503).json({ ok: false, code });
-    }
-    return response.status(403).json({ ok: false, code: 'CLOUD_DESKTOP_PAIRING_REJECTED' });
-  }
   function businessUnavailable(response) {
     response.status(503).json({ ok: false, code: 'CLOUD_BUSINESS_UNAVAILABLE' });
   }
   function businessInputInvalid(response) {
     response.status(400).json({ ok: false, code: 'CLOUD_BUSINESS_INPUT_INVALID' });
-  }
-  function roleApplicationFailure(response, error, miniapp = false) {
-    const code = String(error?.code || '');
-    if (['CLOUD_ROLE_APPLICATION_INVALID', 'CLOUD_ROLE_APPLICATION_INPUT_INVALID'].includes(code)) return businessInputInvalid(response);
-    if (code === 'CLOUD_ROLE_APPLICATION_ACCESS_DENIED' || code === 'CLOUD_ROLE_APPLICATION_REVIEWER_DENIED') {
-      return response.status(403).json({ ok: false, code: miniapp ? 'CLOUD_MINIAPP_IDENTITY_REJECTED' : 'CLOUD_BUSINESS_ACCESS_DENIED' });
-    }
-    if (/^CLOUD_ROLE_APPLICATION_(?:IDEMPOTENCY_CONFLICT|PROFILE_[A-Z_]+|VERIFIED_PHONE_REQUIRED|GUARDIAN_RELATION_REQUIRED|ACCOUNT_ROLE_CONFLICT|NOT_REVIEWABLE|CONFLICT)$/u.test(code)) {
-      return response.status(409).json({ ok: false, code });
-    }
-    process.stderr.write(`role-application runtime failure: ${code || 'UNKNOWN'}:${String(error?.message || 'NO_MESSAGE').slice(0, 512)}\n`);
-    return businessUnavailable(response);
   }
   function businessAccessDenied() {
     return Object.assign(new Error('cloud business access denied'), { code: 'CLOUD_BUSINESS_ACCESS_DENIED' });
@@ -489,25 +392,6 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
     if (!bytes.length || bytes.length > (64 * 1024 * 1024) || bytes.toString('base64url') !== value) return null;
     return bytes;
   }
-  async function businessContext(request) {
-    const token = sessionToken(request);
-    if (!token) throw businessAccessDenied();
-    if (miniappCloudAccount) {
-      try {
-        return await miniappCloudAccount.context({ token });
-      } catch (_) {
-        // A desktop ticket is intentionally not a miniapp ticket; try its own verifier next.
-      }
-    }
-    if (desktopRegistration && typeof desktopRegistration.sessionContext === 'function') {
-      try {
-        return desktopEffectiveContext(await desktopRegistration.sessionContext({ sessionToken: token }));
-      } catch (_) {
-        // Do not expose ticket-verification internals to callers.
-      }
-    }
-    throw businessAccessDenied();
-  }
   function desktopEffectiveContext(context) {
     if (!context || !Array.isArray(context.roles)) throw businessAccessDenied();
     if (context.activeRole === undefined) return context;
@@ -523,28 +407,6 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
       throw businessAccessDenied();
     }
   }
-  async function miniappBusinessContext(request) {
-    const token = sessionToken(request);
-    if (!token || !miniappCloudAccount) throw businessAccessDenied();
-    try {
-      return await miniappCloudAccount.context({ token });
-    } catch (_) {
-      throw businessAccessDenied();
-    }
-  }
-  function miniappCapabilities(context) {
-    if (!context || !Array.isArray(context.roles)) throw businessAccessDenied();
-    if (context.status === 'visitor' && context.roles.length === 0) {
-      return ['projection:read', 'role-application:read', 'role-application:submit', 'question-preview:read'];
-    }
-    if (context.status !== 'active') throw businessAccessDenied();
-    if (context.roles.includes('super_admin')) return ['business:all', 'question-bank:view'];
-    if (context.roles.includes('teacher')) return ['business:teacher-scope', 'question-bank:view'];
-    if (context.roles.includes('student') || context.roles.includes('family_member')) return ['question-bank:view'];
-    throw businessAccessDenied();
-  }
-  // Core teaching records are desktop-only mutations.  Miniapp tickets may read
-  // their scoped data and run explicitly limited task APIs, but never write these tables.
   async function desktopBusinessContext(request) {
     return desktopQuestionContext(request);
   }
@@ -579,7 +441,7 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
     return error?.code === 'CLOUD_BUSINESS_ACCESS_DENIED'
       || (error?.code === '42501' && ['VNEXT_TEACHER_COURSE_SCOPE_DENIED', 'VNEXT_TEACHER_PROFILE_SCOPE_DENIED'].includes(error.message));
   }
-  function miniappProjectionScope(context) {
+  function desktopTeacherProjectionScope(context) {
     if (!context || !Array.isArray(context.roles)) throw businessAccessDenied();
     if (context.roles.includes('super_admin')) return { role: 'manager', profileId: null, accountId: context.accountId };
     const profile = context.profile && typeof context.profile === 'object' ? context.profile : null;
@@ -595,7 +457,7 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
   }
   // Retained teaching-only profiles still scope history; the teachers list itself remains live-only.
   const managedTeacherScopeSql = "managed_teachers AS (SELECT t.id FROM business.teachers t JOIN business.teachers owner ON owner.tenant_id=t.tenant_id AND owner.id=t.created_by_teacher_id AND owner.legacy_deleted=false WHERE t.tenant_id=$1 AND t.created_by_teacher_id=$3 AND t.account_claimed=false)";
-  const miniappProjectionSql = [
+  const scopedProjectionSql = [
     // UTF-8: creator-managed profiles are visible before any course, but never after an account claim.
     `WITH request_identity AS (SELECT $4::text AS account_id), ${managedTeacherScopeSql}, scoped_schedules AS (`,
     'SELECT s.* FROM business.schedules s JOIN business.courses c ON c.tenant_id=s.tenant_id AND c.id=s.course_id WHERE s.tenant_id=$1 AND s.legacy_deleted=false AND (',
@@ -623,7 +485,7 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
     "'assetCategories','[]'::jsonb",
     ') AS projection',
   ].join(' ');
-  function isMiniappProjection(value) {
+  function isScopedProjection(value) {
     return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
       && ['students', 'studentContacts', 'teachers', 'courses', 'schedules', 'institutions', 'schools', 'rooms', 'assetRecords', 'assetCategories'].every(key => Array.isArray(value[key]));
   }
@@ -651,7 +513,7 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
       && ['students', 'student_contacts', 'teachers', 'courses', 'schedules', 'institutions', 'schools', 'rooms', 'grades', 'payments', 'consumptions', 'assetRecords', 'assetCategories', 'taxonomy_systems', 'taxonomy_nodes'].every(key => Array.isArray(value[key]));
   }
   function scopedDesktopProjection(value) {
-    if (!isMiniappProjection(value) || !Array.isArray(value.payments) || !Array.isArray(value.consumptions)) return null;
+    if (!isScopedProjection(value) || !Array.isArray(value.payments) || !Array.isArray(value.consumptions)) return null;
     return {
       students: value.students,
       student_contacts: value.studentContacts,
@@ -670,33 +532,6 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
       taxonomy_nodes: value.taxonomy_nodes || [],
     };
   }
-  app.post('/api/desktop/online-verification', async (request, response) => {
-    if (!desktopRegistration) return desktopUnavailable(response);
-    try {
-      const result = await desktopRegistration.begin(request.body);
-      response.json({ ok: true, verificationToken: result.verificationToken });
-    } catch (error) {
-      identityFailure(response, error);
-    }
-  });
-  app.post('/api/desktop/password-enrollment', async (request, response) => {
-    if (!desktopPasswordAuthentication) return desktopUnavailable(response);
-    try {
-      const result = await desktopPasswordAuthentication.enroll(request.body);
-      response.json({ ok: true, verificationToken: result.verificationToken, deviceChallenge: result.deviceChallenge });
-    } catch (error) {
-      identityFailure(response, error);
-    }
-  });
-  app.post('/api/desktop/password-enrollment-from-verification', async (request, response) => {
-    if (!desktopPasswordAuthentication) return desktopUnavailable(response);
-    try {
-      const result = await desktopPasswordAuthentication.enrollFromVerificationTicket(request.body);
-      response.json({ ok: true, verificationToken: result.verificationToken, deviceChallenge: result.deviceChallenge });
-    } catch (error) {
-      identityFailure(response, error);
-    }
-  });
   app.post('/api/desktop/password-verification', async (request, response) => {
     if (!desktopPasswordAuthentication) return desktopUnavailable(response);
     try {
@@ -776,13 +611,13 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
     const idempotencyKey = String(request.get('x-idempotency-key') || '');
     if (!body || !idempotencyKey || idempotencyKey.length > 256) return businessInputInvalid(response);
     try {
-      const currentActor = await businessContext(request);
+      const currentActor = await desktopQuestionContext(request);
       const task = await paperExportTasks.create({
         tenantId: businessTenantId, actor: currentActor, idempotencyKey, taskType: body.taskType, request: body.request,
       });
       response.status(task.replayed ? 200 : 202).json({ ok: true, task });
     } catch (error) {
-      if (error && error.code === 'CLOUD_PAPER_EXPORT_ACCESS_DENIED') return response.status(403).json({ ok: false, code: error.code });
+      if (error && ['CLOUD_BUSINESS_ACCESS_DENIED', 'CLOUD_PAPER_EXPORT_ACCESS_DENIED'].includes(error.code)) return response.status(403).json({ ok: false, code: error.code });
       if (error && ['CLOUD_PAPER_EXPORT_INPUT_INVALID', 'CLOUD_PAPER_EXPORT_SELECTION_INVALID', 'CLOUD_PAPER_EXPORT_CONFLICT'].includes(error.code)) {
         return response.status(400).json({ ok: false, code: error.code });
       }
@@ -792,10 +627,10 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
   app.get('/api/desktop/paper-export-tasks/:taskId', async (request, response) => {
     if (!paperExportTasks || businessTenantId === null) return businessUnavailable(response);
     try {
-      const task = await paperExportTasks.read({ tenantId: businessTenantId, actor: await businessContext(request), taskId: request.params.taskId });
+      const task = await paperExportTasks.read({ tenantId: businessTenantId, actor: await desktopQuestionContext(request), taskId: request.params.taskId });
       response.json({ ok: true, task });
     } catch (error) {
-      if (error && error.code === 'CLOUD_PAPER_EXPORT_ACCESS_DENIED') return response.status(403).json({ ok: false, code: error.code });
+      if (error && ['CLOUD_BUSINESS_ACCESS_DENIED', 'CLOUD_PAPER_EXPORT_ACCESS_DENIED'].includes(error.code)) return response.status(403).json({ ok: false, code: error.code });
       if (error && error.code === 'CLOUD_PAPER_EXPORT_NOT_FOUND') return response.status(404).json({ ok: false, code: error.code });
       businessUnavailable(response);
     }
@@ -803,10 +638,10 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
   app.post('/api/desktop/paper-export-tasks/:taskId/cancel', async (request, response) => {
     if (!paperExportTasks || businessTenantId === null || !exactBody(request.body, [])) return businessUnavailable(response);
     try {
-      const task = await paperExportTasks.cancel({ tenantId: businessTenantId, actor: await businessContext(request), taskId: request.params.taskId });
+      const task = await paperExportTasks.cancel({ tenantId: businessTenantId, actor: await desktopQuestionContext(request), taskId: request.params.taskId });
       response.json({ ok: true, task });
     } catch (error) {
-      if (error && error.code === 'CLOUD_PAPER_EXPORT_ACCESS_DENIED') return response.status(403).json({ ok: false, code: error.code });
+      if (error && ['CLOUD_BUSINESS_ACCESS_DENIED', 'CLOUD_PAPER_EXPORT_ACCESS_DENIED'].includes(error.code)) return response.status(403).json({ ok: false, code: error.code });
       if (error && error.code === 'CLOUD_PAPER_EXPORT_NOT_CANCELLABLE') return response.status(409).json({ ok: false, code: error.code });
       businessUnavailable(response);
     }
@@ -1109,416 +944,10 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
       desktopCloudIdentityFailure(response, error);
     }
   });
-  app.post('/api/miniapp/cloud-login', async (request, response) => {
-    if (!miniappCloudAccount) return desktopUnavailable(response);
+  app.get('/api/business/schedules', async (request, response) => {
+    if (!desktopRegistration || !businessTenantId) return businessUnavailable(response);
     try {
-      const result = await miniappCloudAccount.login(request.body);
-      response.json({ ok: true, token: result.token, identity: result.identity });
-    } catch (error) {
-      if (error && error.code === 'CLOUD_MINIAPP_IDENTITY_INVALID') return businessInputInvalid(response);
-      response.status(403).json({ ok: false, code: 'CLOUD_MINIAPP_IDENTITY_REJECTED' });
-    }
-  });
-  app.get('/api/miniapp/cloud-context', async (request, response) => {
-    try {
-      const identity = await miniappBusinessContext(request);
-      response.json({ ok: true, identity, capabilities: miniappCapabilities(identity) });
-    } catch (_) {
-      response.status(403).json({ ok: false, code: 'CLOUD_MINIAPP_IDENTITY_REJECTED' });
-    }
-  });
-  app.get('/api/miniapp/role-applications/me', async (request, response) => {
-    if (!miniappRoleApplications) return businessUnavailable(response);
-    const token = sessionToken(request);
-    if (!token) return response.status(403).json({ ok: false, code: 'CLOUD_MINIAPP_IDENTITY_REJECTED' });
-    try {
-      const result = await miniappRoleApplications.mine({ token });
-      response.json({ ok: true, ...result });
-    } catch (error) {
-      response.status(403).json({ ok: false, code: 'CLOUD_MINIAPP_IDENTITY_REJECTED' });
-    }
-  });
-  app.post('/api/miniapp/role-applications', async (request, response) => {
-    if (!miniappRoleApplications) return businessUnavailable(response);
-    const token = sessionToken(request);
-    const idempotencyKey = String(request.get('x-idempotency-key') || '').trim();
-    const body = exactBody(request.body, ['requestedIdentity', 'profileMode', 'profileName', 'profilePhone']);
-    if (!token || !idempotencyKey || !body) return businessInputInvalid(response);
-    try {
-      const result = await miniappRoleApplications.submit({ token, idempotencyKey, ...body });
-      response.status(201).json({ ok: true, ...result });
-    } catch (error) {
-      return roleApplicationFailure(response, error, true);
-    }
-  });
-  app.get('/api/desktop/role-applications/pending', async (request, response) => {
-    if (!miniappRoleApplications || !desktopRegistration) return businessUnavailable(response);
-    try {
-      const result = await miniappRoleApplications.listSubmittedForDesktop({ actor: await desktopQuestionContext(request) });
-      response.json({ ok: true, ...result });
-    } catch (_) {
-      response.status(403).json({ ok: false, code: 'CLOUD_BUSINESS_ACCESS_DENIED' });
-    }
-  });
-  app.post('/api/desktop/role-applications/:applicationId/review', async (request, response) => {
-    if (!miniappRoleApplications || !desktopRegistration) return businessUnavailable(response);
-    const applicationId = String(request.params.applicationId || '').trim();
-    const body = exactBody(request.body, ['decision', 'profileId']);
-    if (!applicationId || !body) return businessInputInvalid(response);
-    try {
-      const result = await miniappRoleApplications.reviewForDesktop({
-        actor: await desktopQuestionContext(request), applicationId, ...body,
-      });
-      response.json({ ok: true, ...result });
-    } catch (error) {
-      return roleApplicationFailure(response, error);
-    }
-  });
-  app.get('/api/business/miniapp-projection', async (request, response) => {
-    if ((!desktopRegistration && !miniappCloudAccount) || !businessTenantId) return businessUnavailable(response);
-    try {
-      const scope = miniappProjectionScope(await miniappBusinessContext(request));
-      const result = await query(withScheduleCourseContextSql(withMiniappStudentLedgerProjection(miniappProjectionSql)), [businessTenantId, scope.role, scope.profileId, scope.accountId]);
-      const projection = applyScheduleCourseContext(result?.rows?.[0]?.projection);
-      if (!isMiniappProjection(projection) || !hasMiniappStudentLedger(projection)) return businessUnavailable(response);
-      response.json({ ok: true, projection });
-    } catch (error) {
-      if (error && error.code === 'CLOUD_BUSINESS_ACCESS_DENIED') return response.status(403).json({ ok: false, code: 'CLOUD_BUSINESS_ACCESS_DENIED' });
-      businessUnavailable(response);
-    }
-  });
-  app.get('/api/business/miniapp-question-previews', async (request, response) => {
-    if (!questionAuthority || businessTenantId === null) return businessUnavailable(response);
-    const pagination = miniappQuestionPagination(request.query);
-    const filters = miniappQuestionBrowseFilters(request.query);
-    if (!pagination || !filters) return businessInputInvalid(response);
-    try {
-      const actor = await miniappBusinessContext(request);
-      const capabilities = miniappCapabilities(actor);
-      const isVisitor = actor.status === 'visitor';
-      const requiredCapability = isVisitor ? 'question-preview:read' : 'question-bank:view';
-      if (!capabilities.includes(requiredCapability)) throw businessAccessDenied();
-      if (isVisitor && pagination.cursor) return businessInputInvalid(response);
-      const values = [
-        businessTenantId,
-        filters.subject,
-        filters.queryTerms,
-        filters.source,
-        filters.knowledgePoint,
-        filters.type,
-        filters.difficulty,
-        filters.grade,
-        filters.semester,
-        filters.examType,
-        filters.examYear,
-        !isVisitor && pagination.cursor ? pagination.cursor.updatedAt : null,
-        !isVisitor && pagination.cursor ? pagination.cursor.id : null,
-        isVisitor ? MINIAPP_VISITOR_QUESTION_LIMIT + 1 : (pagination.limit === null ? null : pagination.limit + 1),
-      ];
-      const result = await query(
-        `WITH published AS (
-           SELECT q.id,q.tenant_id,q.subject,q.question_type AS type,
-                  CASE WHEN q.difficulty_coefficient IS NULL THEN q.difficulty WHEN q.difficulty_coefficient>=0.7 THEN 2 WHEN q.difficulty_coefficient>=0.4 THEN 3 ELSE 4 END AS difficulty,
-                  q.difficulty_coefficient AS "difficultyCoefficient",q.source,q.region,q.organization_type,${metadataReadColumn('school','school')},${metadataReadColumn('metadata_labels','metadata_labels')},q.exam_type,q.exam_year,q.grade,q.semester,q.taxonomy_json,q.status,
-                  c.stem,c.answer,c.explanation,c.options_json AS options,c.rich_content_json AS "richContent",c.updated_at AS "contentUpdatedAt"
-             FROM business.questions q
-             JOIN business.question_contents c ON c.question_id=q.id AND c.tenant_id=q.tenant_id
-            WHERE q.tenant_id=$1 AND q.status='published' AND q.deleted=false AND c.deleted=false
-         ), filter_options AS (
-           SELECT jsonb_build_object(
-             'subjects', COALESCE((
-               SELECT jsonb_agg(subject ORDER BY subject)
-                 FROM (SELECT DISTINCT subject FROM published) subject_values
-             ), '[]'::jsonb),
-             'types', COALESCE((
-               SELECT jsonb_agg(type ORDER BY type)
-                 FROM (SELECT DISTINCT type FROM published WHERE $2::text IS NOT NULL AND subject=$2) type_values
-             ), '[]'::jsonb),
-             'sources', COALESCE((
-               SELECT jsonb_agg(source ORDER BY source)
-                 FROM (SELECT DISTINCT labels.value AS source FROM published p CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(p.metadata_labels->'source','[]'::jsonb) || jsonb_build_array(p.source)) labels(value) WHERE $2::text IS NOT NULL AND p.subject=$2 AND btrim(COALESCE(labels.value,''))<>'') source_values
-             ), '[]'::jsonb),
-             'knowledgePoints', COALESCE((
-               SELECT jsonb_agg(name ORDER BY name)
-                 FROM (
-                   SELECT DISTINCT n.name
-                     FROM published p
-                     JOIN jsonb_array_elements_text(CASE WHEN jsonb_typeof(p.taxonomy_json->'taxonomyIds'->'knowledge')='array' THEN p.taxonomy_json->'taxonomyIds'->'knowledge' ELSE '[]'::jsonb END) selected(node_id) ON true
-                     JOIN business.question_taxonomy_nodes n ON n.tenant_id=p.tenant_id AND n.system_id='knowledge' AND n.id=selected.node_id AND n.deleted=false
-                    WHERE $2::text IS NOT NULL AND p.subject=$2
-                 ) knowledge_values
-             ), '[]'::jsonb),
-             'difficulties', COALESCE((
-               SELECT jsonb_agg(difficulty ORDER BY difficulty)
-                 FROM (SELECT DISTINCT difficulty FROM published WHERE $2::text IS NOT NULL AND subject=$2 AND "difficultyCoefficient" IS NOT NULL) difficulty_values
-             ), '[]'::jsonb),
-             'grades', COALESCE((
-               SELECT jsonb_agg(grade ORDER BY grade)
-                 FROM (SELECT DISTINCT labels.value AS grade FROM published p CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(p.metadata_labels->'grade','[]'::jsonb) || jsonb_build_array(p.grade)) labels(value) WHERE $2::text IS NOT NULL AND p.subject=$2 AND btrim(COALESCE(labels.value,''))<>'') grade_values
-             ), '[]'::jsonb),
-             'semesters', COALESCE((
-               SELECT jsonb_agg(semester ORDER BY semester)
-                 FROM (SELECT DISTINCT labels.value AS semester FROM published p CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(p.metadata_labels->'semester','[]'::jsonb) || jsonb_build_array(p.semester)) labels(value) WHERE $2::text IS NOT NULL AND p.subject=$2 AND btrim(COALESCE(labels.value,''))<>'') semester_values
-             ), '[]'::jsonb),
-             'examTypes', COALESCE((
-               SELECT jsonb_agg(exam_type ORDER BY exam_type)
-                 FROM (SELECT DISTINCT labels.value AS exam_type FROM published p CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(p.metadata_labels->'exam_type','[]'::jsonb) || jsonb_build_array(p.exam_type)) labels(value) WHERE $2::text IS NOT NULL AND p.subject=$2 AND btrim(COALESCE(labels.value,''))<>'') exam_type_values
-             ), '[]'::jsonb),
-             'examYears', COALESCE((
-               SELECT jsonb_agg(exam_year ORDER BY exam_year)
-                 FROM (SELECT DISTINCT labels.value AS exam_year FROM published p CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(p.metadata_labels->'year','[]'::jsonb) || jsonb_build_array(p.exam_year)) labels(value) WHERE $2::text IS NOT NULL AND p.subject=$2 AND btrim(COALESCE(labels.value,''))<>'') exam_year_values
-             ), '[]'::jsonb)
-           ) AS options
-         ), filtered AS (
-           SELECT p.*,
-                  COALESCE((
-                    SELECT jsonb_agg(DISTINCT n.name ORDER BY n.name)
-                      FROM business.question_taxonomy_nodes n
-                      JOIN jsonb_array_elements_text(CASE WHEN jsonb_typeof(p.taxonomy_json->'taxonomyIds'->'knowledge')='array' THEN p.taxonomy_json->'taxonomyIds'->'knowledge' ELSE '[]'::jsonb END) selected(node_id) ON true
-                     WHERE n.tenant_id=p.tenant_id AND n.deleted=false AND n.system_id='knowledge' AND n.id=selected.node_id
-                  ), '[]'::jsonb) AS "knowledgeLabels"
-             FROM published p
-            WHERE ($2::text IS NULL OR p.subject=$2)
-              AND (cardinality($3::text[])=0 OR NOT EXISTS (
-                SELECT 1 FROM unnest($3::text[]) term
-                 WHERE strpos(lower(concat_ws(' ',p.id,p.stem,p.options::text,p."richContent"::text)),term)=0
-              ))
-              AND ($4::text IS NULL OR strpos(lower(concat_ws(' ',p.source,p.region,p.school,p.exam_type,p.exam_year,p.organization_type,p.metadata_labels::text)),lower($4))>0)
-              AND ($5::text IS NULL OR EXISTS (
-                SELECT 1
-                  FROM business.question_taxonomy_nodes n
-                  JOIN jsonb_array_elements_text(CASE WHEN jsonb_typeof(p.taxonomy_json->'taxonomyIds'->'knowledge')='array' THEN p.taxonomy_json->'taxonomyIds'->'knowledge' ELSE '[]'::jsonb END) selected(node_id) ON true
-                 WHERE n.tenant_id=p.tenant_id AND n.deleted=false AND n.system_id='knowledge' AND n.id=selected.node_id AND lower(n.name)=lower($5)
-              ))
-              AND ($6::text IS NULL OR p.type=$6)
-              AND ($7::integer IS NULL OR p.difficulty=$7 AND p."difficultyCoefficient" IS NOT NULL)
-              AND ($8::text IS NULL OR p.grade=$8 OR p.metadata_labels->'grade' ? $8)
-              AND ($9::text IS NULL OR p.semester=$9 OR p.metadata_labels->'semester' ? $9)
-              AND ($10::text IS NULL OR p.exam_type=$10 OR p.metadata_labels->'exam_type' ? $10)
-              AND ($11::text IS NULL OR p.exam_year=$11 OR p.metadata_labels->'year' ? $11)
-         ), filtered_total AS (
-           SELECT count(*)::integer AS "filteredTotal" FROM filtered
-         ), page_rows AS (
-           SELECT * FROM filtered
-            WHERE ($12::timestamptz IS NULL OR ("contentUpdatedAt" < $12::timestamptz OR ("contentUpdatedAt" = $12::timestamptz AND id > $13)))
-            ORDER BY "contentUpdatedAt" DESC,id ASC
-            LIMIT COALESCE($14::integer,2147483647)
-         )
-         SELECT page_rows.*,filtered_total."filteredTotal",filter_options.options AS "filterOptions"
-           FROM filtered_total
-           CROSS JOIN filter_options
-           LEFT JOIN page_rows ON true
-          ORDER BY page_rows."contentUpdatedAt" DESC NULLS LAST,page_rows.id ASC`,
-        values,
-      );
-      if (!result || !Array.isArray(result.rows)) return businessUnavailable(response);
-      const envelope = result.rows[0] || null;
-      const total = Number(envelope?.filteredTotal);
-      if (!Number.isSafeInteger(total) || total < 0) return businessUnavailable(response);
-      const rows = result.rows.filter(question => typeof question?.id === 'string' && question.id);
-      const pageSize = isVisitor ? MINIAPP_VISITOR_QUESTION_LIMIT : pagination.limit;
-      const hasMore = pageSize !== null && rows.length > pageSize;
-      const visibleQuestions = pageSize === null ? rows : rows.slice(0, pageSize);
-      const nextCursor = !isVisitor && pagination.limit !== null && hasMore
-        ? encodeMiniappQuestionCursor(visibleQuestions.at(-1))
-        : null;
-      if (!isVisitor && pagination.limit !== null && hasMore && !nextCursor) return businessUnavailable(response);
-      const rawFilterOptions = envelope?.filterOptions && typeof envelope.filterOptions === 'object' && !Array.isArray(envelope.filterOptions)
-        ? envelope.filterOptions
-        : {};
-      const stringOptions = value => Array.isArray(value)
-        ? Array.from(new Set(value.filter(item => typeof item === 'string').map(item => item.trim()).filter(Boolean)))
-        : [];
-      const filterOptions = {
-        subjects: stringOptions(rawFilterOptions.subjects),
-        types: stringOptions(rawFilterOptions.types),
-        sources: stringOptions(rawFilterOptions.sources),
-        knowledgePoints: stringOptions(rawFilterOptions.knowledgePoints),
-        difficulties: Array.isArray(rawFilterOptions.difficulties)
-          ? Array.from(new Set(rawFilterOptions.difficulties.map(Number).filter(value => Number.isSafeInteger(value) && value >= 1 && value <= 5))).sort((left, right) => left - right)
-          : [],
-        grades: stringOptions(rawFilterOptions.grades),
-        semesters: stringOptions(rawFilterOptions.semesters),
-        examTypes: stringOptions(rawFilterOptions.examTypes),
-        examYears: stringOptions(rawFilterOptions.examYears),
-      };
-      const textValue = value => value === null || value === undefined ? '' : String(value).trim();
-      const payload = { ok: true, hasMore, total, filterOptions, questions: visibleQuestions.map(question => {
-        const source = textValue(question.source);
-        const region = textValue(question.region);
-        const school = textValue(question.school);
-        const examType = textValue(question.exam_type);
-        const examYear = textValue(question.exam_year);
-        const sourceLabel = Array.from(new Set(['source','region','school','exam_type','year','grade','semester','organization_type']
-          .flatMap(field => labelValues({ ...question, year: examYear },field)))).join(' / ');
-        return {
-          id: question.id, subject: question.subject, type: question.type, stemPreview: String(question.stem || ''),
-          answer: question.answer === null || question.answer === undefined ? '' : String(question.answer),
-          explanation: question.explanation === null || question.explanation === undefined ? '' : String(question.explanation),
-          options: Array.isArray(question.options) ? question.options : [],
-          richContent: question.richContent && typeof question.richContent === 'object' ? question.richContent : null,
-          difficulty: Number.isSafeInteger(Number(question.difficulty)) ? Number(question.difficulty) : 3,
-          difficultyCoefficient: question.difficultyCoefficient == null ? null : Number(question.difficultyCoefficient),
-          source, sourceLabel, region, school, examType, examYear,
-          grade: textValue(question.grade), semester: textValue(question.semester),
-          knowledgeLabels: Array.isArray(question.knowledgeLabels) ? question.knowledgeLabels.filter(label => typeof label === 'string' && label.trim()) : [],
-          status: question.status,
-        };
-      }) };
-      if (!isVisitor && pagination.limit !== null) payload.nextCursor = nextCursor;
-      response.json(payload);
-    } catch (error) {
-      if (error && (error.code === 'CLOUD_BUSINESS_ACCESS_DENIED' || error.code === 'CLOUD_QUESTION_ACCESS_DENIED')) return response.status(403).json({ ok: false, code: 'CLOUD_BUSINESS_ACCESS_DENIED' });
-      businessUnavailable(response);
-    }
-  });
-  app.post('/api/business/miniapp-question-assets/:assetKey/delivery', async (request, response) => {
-    const body = exactBody(request.body, ['questionId']);
-    if (!questionAssetDeliveries || !questionAuthority || businessTenantId === null || !body) return businessUnavailable(response);
-    try {
-      const actor = await miniappBusinessContext(request);
-      miniappCapabilities(actor);
-      const questionId = String(body.questionId || '');
-      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(questionId)) return businessInputInvalid(response);
-      const result = await query(
-        actor.status === 'visitor'
-          ? `SELECT visible.id FROM (
-               SELECT q.id
-                 FROM business.questions q
-                 JOIN business.question_contents c ON c.question_id=q.id AND c.tenant_id=q.tenant_id
-                WHERE q.tenant_id=$1 AND q.status='published' AND q.deleted=false AND c.deleted=false
-                ORDER BY ${MINIAPP_QUESTION_ORDER_SQL} LIMIT ${MINIAPP_VISITOR_QUESTION_LIMIT}
-             ) visible WHERE visible.id=$2`
-          : "SELECT q.id FROM business.questions q JOIN business.question_contents c ON c.question_id=q.id AND c.tenant_id=q.tenant_id WHERE q.tenant_id=$1 AND q.id=$2 AND q.status='published' AND q.deleted=false AND c.deleted=false",
-        [businessTenantId, questionId],
-      );
-      const allowed = Array.isArray(result?.rows) && result.rows.length === 1;
-      if (!allowed) throw businessAccessDenied();
-      const delivery = await questionAssetDeliveries.request({ tenantId: businessTenantId, accountId: actor.accountId, questionId, assetKey: String(request.params.assetKey || '') });
-      response.status(delivery.status === 'ready' ? 200 : 202).json({ ok: true, delivery });
-    } catch (error) {
-      if (error && ['CLOUD_BUSINESS_ACCESS_DENIED', 'QUESTION_ASSET_DELIVERY_NOT_FOUND'].includes(error.code)) return response.status(403).json({ ok: false, code: 'CLOUD_BUSINESS_ACCESS_DENIED' });
-      if (error && error.code === 'QUESTION_ASSET_DELIVERY_INPUT_INVALID') return businessInputInvalid(response);
-      businessUnavailable(response);
-    }
-  });
-  app.get('/api/business/miniapp-question-asset-deliveries/:deliveryId', async (request, response) => {
-    if (!questionAssetDeliveries || businessTenantId === null) return businessUnavailable(response);
-    try {
-      const actor = await miniappBusinessContext(request);
-      miniappCapabilities(actor);
-      const delivery = await questionAssetDeliveries.status({ tenantId: businessTenantId, accountId: actor.accountId, deliveryId: String(request.params.deliveryId || '') }, { publishedLimit: actor.status === 'visitor' ? MINIAPP_VISITOR_QUESTION_LIMIT : null });
-      response.json({ ok: true, delivery });
-    } catch (error) {
-      if (error && ['CLOUD_BUSINESS_ACCESS_DENIED', 'QUESTION_ASSET_DELIVERY_NOT_FOUND'].includes(error.code)) return response.status(403).json({ ok: false, code: 'CLOUD_BUSINESS_ACCESS_DENIED' });
-      if (error && error.code === 'QUESTION_ASSET_DELIVERY_INPUT_INVALID') return businessInputInvalid(response);
-      businessUnavailable(response);
-    }
-  });
-  app.get('/api/business/miniapp-question-asset-deliveries/:deliveryId/download', async (request, response) => {
-    if (!questionAssetDeliveries || businessTenantId === null) return businessUnavailable(response);
-    try {
-      const actor = await miniappBusinessContext(request);
-      miniappCapabilities(actor);
-      const asset = await questionAssetDeliveries.download({ tenantId: businessTenantId, accountId: actor.accountId, deliveryId: String(request.params.deliveryId || '') }, { publishedLimit: actor.status === 'visitor' ? MINIAPP_VISITOR_QUESTION_LIMIT : null });
-      response.set('Cache-Control', 'no-store');
-      response.set('Content-Type', asset.mimeType);
-      response.set('Content-Length', String(asset.bytes.length));
-      response.send(asset.bytes);
-    } catch (error) {
-      if (error && ['CLOUD_BUSINESS_ACCESS_DENIED', 'QUESTION_ASSET_DELIVERY_NOT_READY'].includes(error.code)) return response.status(403).json({ ok: false, code: 'CLOUD_BUSINESS_ACCESS_DENIED' });
-      if (error && error.code === 'QUESTION_ASSET_DELIVERY_INPUT_INVALID') return businessInputInvalid(response);
-      businessUnavailable(response);
-    }
-  });
-  app.post('/api/business/miniapp-personal-assets/import', (_request,response) => response.status(403).json({ok:false,code:'CLOUD_BUSINESS_ACCESS_DENIED'}));
-  app.post('/api/business/miniapp-paper-export-tasks', async (request, response) => {
-    if (!paperExportTasks || businessTenantId === null) return businessUnavailable(response);
-    const body = exactBody(request.body, ['taskType', 'request']);
-    const idempotencyKey = String(request.get('x-idempotency-key') || '');
-    if (!body || !['paper-export-word', 'paper-export-pdf'].includes(body.taskType) || !idempotencyKey || idempotencyKey.length > 256) return businessInputInvalid(response);
-    try {
-      const actor = await miniappBusinessContext(request);
-      if (!Array.isArray(actor.roles) || !actor.roles.some(role => ['super_admin', 'teacher'].includes(role))) throw businessAccessDenied();
-      const task = await paperExportTasks.create({
-        tenantId: businessTenantId, actor, idempotencyKey, taskType: body.taskType, request: body.request,
-      });
-      response.status(task.replayed ? 200 : 202).json({ ok: true, task });
-    } catch (error) {
-      if (error && ['CLOUD_PAPER_EXPORT_ACCESS_DENIED', 'CLOUD_BUSINESS_ACCESS_DENIED'].includes(error.code)) return response.status(403).json({ ok: false, code: 'CLOUD_BUSINESS_ACCESS_DENIED' });
-      if (error && ['CLOUD_PAPER_EXPORT_INPUT_INVALID', 'CLOUD_PAPER_EXPORT_SELECTION_INVALID', 'CLOUD_PAPER_EXPORT_CONFLICT'].includes(error.code)) return businessInputInvalid(response);
-      businessUnavailable(response);
-    }
-  });
-  app.get('/api/business/miniapp-paper-export-tasks/:taskId', async (request, response) => {
-    if (!paperExportTasks || businessTenantId === null) return businessUnavailable(response);
-    try {
-      const task = await paperExportTasks.read({ tenantId: businessTenantId, actor: await miniappBusinessContext(request), taskId: request.params.taskId });
-      response.json({ ok: true, task });
-    } catch (error) {
-      if (error && error.code === 'CLOUD_BUSINESS_ACCESS_DENIED') return response.status(403).json({ ok: false, code: error.code });
-      if (error && error.code === 'CLOUD_PAPER_EXPORT_ACCESS_DENIED') return response.status(403).json({ ok: false, code: error.code });
-      if (error && error.code === 'CLOUD_PAPER_EXPORT_NOT_FOUND') return response.status(404).json({ ok: false, code: error.code });
-      businessUnavailable(response);
-    }
-  });
-  app.post('/api/business/miniapp-paper-export-tasks/:taskId/cancel', async (request, response) => {
-    if (!paperExportTasks || businessTenantId === null || !exactBody(request.body, [])) return businessUnavailable(response);
-    try {
-      const task = await paperExportTasks.cancel({ tenantId: businessTenantId, actor: await miniappBusinessContext(request), taskId: request.params.taskId });
-      response.json({ ok: true, task });
-    } catch (error) {
-      if (error && error.code === 'CLOUD_BUSINESS_ACCESS_DENIED') return response.status(403).json({ ok: false, code: error.code });
-      if (error && error.code === 'CLOUD_PAPER_EXPORT_ACCESS_DENIED') return response.status(403).json({ ok: false, code: error.code });
-      if (error && error.code === 'CLOUD_PAPER_EXPORT_NOT_CANCELLABLE') return response.status(409).json({ ok: false, code: error.code });
-      businessUnavailable(response);
-    }
-  });
-  app.post('/api/business/miniapp-paper-export-tasks/:taskId/delivery', async (request, response) => {
-    if (!miniappArtifactDeliveries || businessTenantId === null || !exactBody(request.body, [])) return businessUnavailable(response);
-    try {
-      const actor = await miniappBusinessContext(request);
-      const delivery = await miniappArtifactDeliveries.request({ tenantId: businessTenantId, accountId: actor.accountId, taskId: request.params.taskId });
-      response.status(delivery.status === 'ready' ? 200 : 202).json({ ok: true, delivery });
-    } catch (error) {
-      if (error && ['CLOUD_BUSINESS_ACCESS_DENIED', 'MINIAPP_ARTIFACT_DELIVERY_NOT_FOUND'].includes(error.code)) return response.status(403).json({ ok: false, code: 'CLOUD_BUSINESS_ACCESS_DENIED' });
-      if (error && error.code === 'MINIAPP_ARTIFACT_DELIVERY_INPUT_INVALID') return businessInputInvalid(response);
-      businessUnavailable(response);
-    }
-  });
-  app.get('/api/business/miniapp-artifact-deliveries/:deliveryId', async (request, response) => {
-    if (!miniappArtifactDeliveries || businessTenantId === null) return businessUnavailable(response);
-    try {
-      const actor = await miniappBusinessContext(request);
-      const delivery = await miniappArtifactDeliveries.status({ tenantId: businessTenantId, accountId: actor.accountId, deliveryId: request.params.deliveryId });
-      response.json({ ok: true, delivery });
-    } catch (error) {
-      if (error && ['CLOUD_BUSINESS_ACCESS_DENIED', 'MINIAPP_ARTIFACT_DELIVERY_NOT_FOUND'].includes(error.code)) return response.status(403).json({ ok: false, code: 'CLOUD_BUSINESS_ACCESS_DENIED' });
-      if (error && error.code === 'MINIAPP_ARTIFACT_DELIVERY_INPUT_INVALID') return businessInputInvalid(response);
-      businessUnavailable(response);
-    }
-  });
-  app.get('/api/business/miniapp-artifact-deliveries/:deliveryId/download', async (request, response) => {
-    if (!miniappArtifactDeliveries || businessTenantId === null) return businessUnavailable(response);
-    try {
-      const actor = await miniappBusinessContext(request);
-      const artifact = await miniappArtifactDeliveries.download({ tenantId: businessTenantId, accountId: actor.accountId, deliveryId: request.params.deliveryId });
-      const filename = artifact.fileName.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 512) || 'paper-export';
-      response.set('Cache-Control', 'no-store');
-      response.set('Content-Type', artifact.mimeType);
-      response.set('Content-Disposition', `attachment; filename="${filename}"`);
-      response.set('Content-Length', String(artifact.bytes.length));
-      response.send(artifact.bytes);
-    } catch (error) {
-      if (error && ['CLOUD_BUSINESS_ACCESS_DENIED', 'MINIAPP_ARTIFACT_DELIVERY_NOT_READY'].includes(error.code)) return response.status(403).json({ ok: false, code: 'CLOUD_BUSINESS_ACCESS_DENIED' });
-      if (error && error.code === 'MINIAPP_ARTIFACT_DELIVERY_INPUT_INVALID') return businessInputInvalid(response);
-      businessUnavailable(response);
-    }
-  });
- app.get('/api/business/schedules', async (request, response) => {
-   if ((!desktopRegistration && !miniappCloudAccount) || !businessTenantId) return businessUnavailable(response);
-    try {
-      const context = await businessContext(request);
+      const context = await desktopQuestionContext(request);
       const scope = scheduleScope(context);
       const result = await query(
         `WITH ${managedTeacherScopeSql} SELECT s.id AS "id", s.course_id AS "courseId", c.display_name AS "courseName", s.start_at AS "startAt", s.end_at AS "endAt", s.updated_at AS "updatedAt", s.status AS "status", s.room_display_snapshot AS "roomDisplay",
@@ -1556,9 +985,9 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
         result = await query(sql, module ? [businessTenantId] : [businessTenantId, context.accountId]);
         projection = applyScheduleCourseContext(result?.rows?.[0]?.projection);
       } else {
-        const scope = miniappProjectionScope(context);
+        const scope = desktopTeacherProjectionScope(context);
         if (scope.role !== 'teacher') throw businessAccessDenied();
-        const sql = module ? scopeProjectionSql(miniappProjectionSql, module) : withDesktopStudentLedgerProjection(miniappProjectionSql);
+        const sql = module ? scopeProjectionSql(scopedProjectionSql, module) : withDesktopStudentLedgerProjection(scopedProjectionSql);
         result = await query(withScheduleCourseContextSql(sql), [businessTenantId, scope.role, scope.profileId, scope.accountId]);
         const raw = applyScheduleCourseContext(result?.rows?.[0]?.projection);
         projection = scopedDesktopProjection(module && raw ? { ...raw, payments: [], consumptions: [] } : raw);
@@ -2247,52 +1676,12 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
       storageAgentFailure(response, error);
     }
   });
-  app.post('/api/desktop/pairing/start', async (request, response) => {
-    if (!desktopPairing) return desktopUnavailable(response);
-    try {
-      const result = await desktopPairing.start(request.body);
-      response.json({ ok: true, pairingId: result.pairingId, pairingSecret: result.pairingSecret, expiresAt: result.expiresAt, qrImageDataUrl: result.qrImageDataUrl });
-    } catch (error) {
-      pairingFailure(response, error);
-    }
-  });
-  app.post('/api/desktop/pairing/confirm', async (request, response) => {
-    if (!desktopPairing) return desktopUnavailable(response);
-    const token = sessionToken(request);
-    let context = null;
-    if (token) {
-      if (!miniappCloudAccount) return response.status(403).json({ ok: false, code: 'CLOUD_MINIAPP_IDENTITY_REJECTED' });
-      try {
-        context = await miniappCloudAccount.context({ token });
-      } catch (_) {
-        return response.status(403).json({ ok: false, code: 'CLOUD_MINIAPP_IDENTITY_REJECTED' });
-      }
-    }
-    try {
-      const body = context ? exactBody(request.body, ['scene']) : null;
-      const result = context
-        ? await desktopPairing.confirm({ scene: body?.scene, accountId: context.accountId })
-        : await desktopPairing.confirmLegacy(request.body);
-      response.json({ ok: true, status: result.status });
-    } catch (error) {
-      pairingFailure(response, error);
-    }
-  });
-  app.get('/api/desktop/pairing/:pairingId', (request, response) => {
-    if (!desktopPairing) return desktopUnavailable(response);
-    try {
-      const result = desktopPairing.read({ pairingId: request.params.pairingId, pairingSecret: request.query.secret });
-      response.json({ ok: true, ...result });
-    } catch (error) {
-      pairingFailure(response, error);
-    }
-  });
   const financeProjectionService = financeMaterializations
     ? require('./financeMaterializationService').createFinanceMaterializationService({ finance: personalFinance, store: financeMaterializations, marketData: require('./securityMarketDataService').createSecurityMarketDataService({query}), canRun: financeWorkAllowed })
     : personalFinance && typeof personalFinance.getRevision === 'function'
       ? require('./financeProjectionService').createFinanceProjectionService({ finance: personalFinance, loadInWorker: true }) : null;
   app.locals.financeProjectionService = financeProjectionService;
-  registerPersonalFinanceRoutes({ app, finance: personalFinance, projectionService: financeProjectionService, tenantId: businessTenantId, desktopContext: desktopQuestionContext, miniappContext: miniappBusinessContext,
+  registerPersonalFinanceRoutes({ app, finance: personalFinance, projectionService: financeProjectionService, tenantId: businessTenantId, desktopContext: desktopQuestionContext,
     tuitionReview: require('./tuitionBillReview').createTuitionBillReview({ writer: businessCommandWriter }) });
   registerBillMailboxRoutes({ app, mailbox: billMailbox, finance: personalFinance, projectionService: financeProjectionService, tenantId: businessTenantId, desktopContext: desktopQuestionContext });
   registerBillNasArchiveRoutes({ app, transfers: billArchiveTransfers, storageAgent });

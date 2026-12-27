@@ -1,10 +1,12 @@
 {
   "name": "gewu-cloud-business-api",
   "private": true,
-  "version": "9.6.0",
-  "devDependencies": { "@electric-sql/pglite": "0.3.14" },
+  "version": "10.0.0",
+  "devDependencies": {
+    "@electric-sql/pglite": "0.3.14"
+  },
   "scripts": {
-    "test:study": "node src/studyPortal.test.js && node src/studyMedia.test.js",
+    "test:study": "node src/studyPortal.test.js && node src/studyMedia.test.js && node src/studyLectureImport.test.js",
     "test:finance-nas": "node src/billNasArchive.test.js && node sql/finance-source-nas.postgres.test.js",
     "posttest:miniapp-cloud-read": "node sql/personal-asset-import.postgres.test.js",
     "test:desktop-device-names": "node ../shared/vnext-pg17/desktopDeviceNames.postgres.test.js && node ../scripts/vnext-migration/cloudControlPlaneM29Upgrade.test.js && node ../scripts/vnext-migration/cloudControlPlaneM29Upgrade.postgres.test.js",

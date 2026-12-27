@@ -341,7 +341,7 @@ function candidateRows(value, randomId) {
 }
 
 // Client parser revisions are audit data. All candidate identity and validation are decided here.
-function bindDesktopRichMedia(richContent, assets) {
+function bindDesktopRichMedia(richContent, assets, studyLecture) {
   const aliases = new Map();
   const addAlias = (alias, hash) => {
     if (!aliases.has(alias)) aliases.set(alias, new Set());
@@ -377,14 +377,20 @@ function bindDesktopRichMedia(richContent, assets) {
       node.attrs.src = 'question-asset://' + hash;
     }
     if (['formula', 'formulaBlock'].includes(node.type) && node.attrs.previewRef != null) {
-      node.attrs.previewRef = 'question-asset://' + resolve(node.attrs.previewRef);
+      // A fully converted MathType formula can survive Word deduplicating
+      // its optional WMF thumbnail. Never accept an unallocated image/URL.
+      const ref = node.attrs.previewRef;
+      if (studyLecture && node.attrs.sourceFormat === 'mathtype' && node.attrs.conversionStatus === 'complete'
+        && node.attrs.canonicalLatex?.trim() && /^word\/media\/image[0-9]+\.(wmf|emf)$/i.test(ref) && !aliases.has(ref)) {
+        delete node.attrs.previewRef;
+      } else node.attrs.previewRef = 'question-asset://' + resolve(ref);
     }
     Object.values(node).forEach(child => Array.isArray(child) ? child.forEach(visit) : visit(child));
   };
   visit(richContent);
 }
 
-function desktopCandidateRows(value, randomId) {
+function desktopCandidateRows(value, randomId, studyLecture = false) {
   if (!Array.isArray(value)) throw failure('CLOUD_QUESTION_IMPORT_INPUT_INVALID');
   const normalized = value.map(entry => {
     const item = exact(entry, ['contentHash', 'candidate', 'validation', 'mediaManifest']);
@@ -416,7 +422,7 @@ function desktopCandidateRows(value, randomId) {
         || typeof asset.fileName !== 'string' || !asset.fileName || asset.fileName.length > 512
         || asset.contentHash !== manifest.sha256 || asset.sizeBytes !== manifest.bytes || asset.mimeType !== manifest.mimeType;
     })) throw failure('CLOUD_QUESTION_IMPORT_INPUT_INVALID');
-    if (candidate.rich_content) bindDesktopRichMedia(candidate.rich_content, assets);
+    if (candidate.rich_content) bindDesktopRichMedia(candidate.rich_content, assets, studyLecture);
     const codes = [];
     if (typeof candidate.stem !== 'string' || !candidate.stem.trim()) codes.push('missing_stem');
     if (typeof candidate.answer !== 'string' || !candidate.answer.trim()) codes.push('missing_answer');
@@ -495,7 +501,8 @@ function createQuestionImportTaskRepository({
       const source = sourceRequest(sourceBody, now());
       if (!Array.isArray(parsed.candidates)) throw failure('CLOUD_QUESTION_IMPORT_INPUT_INVALID');
       const candidates = desktopCandidateRows(parsed.candidates.map(item => ({ ...item,
-        candidate: applyImportLabels(item.candidate, source.metadata, source.sourceType) })), randomId);
+        candidate: applyImportLabels(item.candidate, source.metadata, source.sourceType) })), randomId,
+        source.sourceType === 'lecture' && source.metadata.studyLecture === true);
       const hash = requestHash({ ...sourceBody, relay: { agentKeyFingerprint: source.relay.agentKeyFingerprint,
         envelope: source.relay.envelope, expiresAt: source.relay.expiresAt }, parsed: { parserSha256: parsed.parserSha256,
         candidates: candidates.map(item => ({ candidate: item.candidate, validation: item.validation,
@@ -675,4 +682,4 @@ function createQuestionImportTaskRepository({
   });
 }
 
-module.exports = Object.freeze({ createQuestionImportTaskRepository });
+module.exports = Object.freeze({ createQuestionImportTaskRepository, desktopCandidateRows });

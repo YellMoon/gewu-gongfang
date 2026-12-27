@@ -259,7 +259,7 @@ function normalizeAuthorization(value, publicIdentity) {
     ),
   };
   if (authorization.status !== 'active'
-    || !['wechat_phone', 'single_user_local_bootstrap', 'single_user_pairing']
+    || !['desktop_password', 'wechat_phone', 'single_user_local_bootstrap', 'single_user_pairing']
       .includes(authorization.authorizationSource)
     || authorization.deviceId !== publicIdentity.deviceId
     || authorization.deviceKind !== publicIdentity.deviceKind

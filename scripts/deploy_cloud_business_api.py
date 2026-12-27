@@ -86,16 +86,30 @@ process.stdout.write(crypto.createHash('sha256').update(publicDer).digest('hex')
     return base64.b64encode(source.encode("utf-8")).decode("ascii")
 
 
-def candidate_pairing_verification_script():
-    source = """
-const fs = require('fs');
-const payload = JSON.parse(fs.readFileSync(0, 'utf8'));
-const image = String(payload && payload.qrImageDataUrl || '');
-const validImage = image.startsWith('data:image/png;base64,') || image.startsWith('data:image/jpeg;base64,');
-if (!payload || payload.ok !== true || !payload.pairingId || !payload.pairingSecret
-    || !payload.expiresAt || !validImage || image.length < 256) process.exit(2);
-""".strip()
-    return base64.b64encode(source.encode("utf-8")).decode("ascii")
+# An old QR credential must no longer be issued. The website must require login.
+RETIRED_PROBES = {
+    "/api/desktop/pairing/start": ("POST", 410),
+    "/api/miniapp/cloud-login": ("POST", 410),
+    "/api/business/miniapp-question-previews": ("GET", 410),
+    "/study/api/questions": ("GET", 401),
+    "/study/api/schedule": ("GET", 401),
+    "/study/": ("GET", 200),
+}
+
+
+def retirement_probe_command(base):
+    return "".join(
+        f"status=$(curl -sS --max-time 15 -X {method} -o /dev/null -w '%{{http_code}}' '{base}{route}'); "
+        f"test \"$status\" = {expected} || exit 6; printf '%s\\n' \"$status\"; "
+        for route, (method, expected) in RETIRED_PROBES.items()
+    )
+
+
+def probe_retirement(ssh):
+    output, _ = deploy.run(ssh, "set -eu; " + retirement_probe_command(health_url().removesuffix("/api/health")), timeout=120)
+    if output.strip().splitlines() != [str(expected) for _, expected in RETIRED_PROBES.values()]:
+        raise RuntimeError("MINIAPP_RETIREMENT_INVALID")
+    return dict(RETIRED_PROBES)
 
 
 def release_tag(version, revision):
@@ -132,29 +146,6 @@ def runtime_override_env_path(tag, operation_id):
     return f"/tmp/gewu-cloud-business-{tag}-{operation_id}.override.env"
 
 
-def cloud_runtime_overrides(environ=None, *, expected_appid=None):
-    env = os.environ if environ is None else environ
-    if expected_appid is None:
-        try:
-            expected_appid = json.loads((ROOT / "miniapp" / "project.config.json").read_text(encoding="utf-8"))["appid"]
-        except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
-            raise failure("CLOUD_DOCKER_WECHAT_CONFIG_INVALID") from error
-    appid = str(env.get("WECHAT_APPID") or "").strip()
-    appsecret = str(env.get("WECHAT_APPSECRET") or "").strip()
-    env_version = str(env.get("WECHAT_MINIAPP_LOGIN_ENV_VERSION") or env.get("WECHAT_MINIAPP_ENV_VERSION") or "release").strip()
-    if (not isinstance(expected_appid, str)
-            or not re.fullmatch(r"wx[0-9a-f]{16}", expected_appid)
-            or appid != expected_appid
-            or not re.fullmatch(r"[A-Za-z0-9]{32}", appsecret)
-            or env_version not in {"develop", "trial", "release"}):
-        raise failure("CLOUD_DOCKER_WECHAT_CONFIG_INVALID")
-    return {
-        "WECHAT_APPID": appid,
-        "WECHAT_APPSECRET": appsecret,
-        "WECHAT_MINIAPP_LOGIN_ENV_VERSION": env_version,
-    }
-
-
 def finance_runtime_overrides(environ=None):
     env = os.environ if environ is None else environ
     keys = ('CLOUD_BILL_ARCHIVE_KEY', 'CLOUD_BILL_MAIL_API_KEY', 'CLOUD_BILL_MAIL_INBOX_ID', 'CLOUD_BILL_MAIL_OWNER_ACCOUNT_ID', 'CLOUD_BILL_MAIL_DOWNLOAD_HOSTS', 'CLOUD_BILL_MAIL_TRANSPORT')
@@ -182,21 +173,12 @@ def finance_runtime_overrides(environ=None):
     return values
 
 
-def upload_runtime_override_file(ssh, tag, operation_id, values=None):
+def upload_runtime_override_file(ssh, tag, operation_id):
     override_path = runtime_override_env_path(tag, operation_id)
-    runtime_values = cloud_runtime_overrides() if values is None else values
-    if set(runtime_values) != {"WECHAT_APPID", "WECHAT_APPSECRET", "WECHAT_MINIAPP_LOGIN_ENV_VERSION"}:
-        raise failure("CLOUD_DOCKER_WECHAT_CONFIG_INVALID")
-    if (not re.fullmatch(r"wx[0-9a-f]{16}", str(runtime_values["WECHAT_APPID"]))
-            or not re.fullmatch(r"[A-Za-z0-9]{32}", str(runtime_values["WECHAT_APPSECRET"]))
-            or runtime_values["WECHAT_MINIAPP_LOGIN_ENV_VERSION"] not in {"develop", "trial", "release"}):
-        raise failure("CLOUD_DOCKER_WECHAT_CONFIG_INVALID")
-    payload = "".join(f"{key}={runtime_values[key]}\n" for key in (
-        "WECHAT_APPID", "WECHAT_APPSECRET", "WECHAT_MINIAPP_LOGIN_ENV_VERSION",
-    ))
+    payload = ''
     payload += ''.join(f'{key}={value}\n' for key, value in finance_runtime_overrides().items())
     if "\r" in payload or "\x00" in payload:
-        raise failure("CLOUD_DOCKER_WECHAT_CONFIG_INVALID")
+        raise failure("CLOUD_DOCKER_RUNTIME_CONFIG_INVALID")
     sftp = ssh.open_sftp()
     try:
         with sftp.open(override_path, "w") as handle:
@@ -243,12 +225,6 @@ def candidate_command(tag, operation_id):
     override_path = runtime_override_env_path(tag, operation_id)
     trusted_lease_key_fingerprints = " ".join(trusted_offline_lease_key_fingerprints())
     lease_key_script = candidate_lease_key_fingerprint_script()
-    pairing_verification_script = candidate_pairing_verification_script()
-    pairing_request = json.dumps({
-        "installationId": "deployment-pairing-preflight",
-        "installationPublicKey": "deployment-pairing-preflight-public-key",
-        "idempotencyKey": f"deployment-pairing-preflight-{operation_id}",
-    }, separators=(",", ":"))
     return (
         "set -eu; "
         f"current='{CURRENT_CONTAINER}'; candidate='{candidate}'; env_path='{env_path}'; override_path='{override_path}'; owner='{operation_id}'; "
@@ -257,7 +233,7 @@ def candidate_command(tag, operation_id):
         "test -n \"$network\"; "
         "test -f \"$override_path\" && test ! -L \"$override_path\"; "
         "docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' \"$current\" > \"$env_path\"; "
-        "sed -i '/^CLOUD_PAPER_EXPORT_WORKER_ENABLED=/d;/^CLOUD_FINANCE_MATERIALIZER_ENABLED=/d;/^WECHAT_APPID=/d;/^WECHAT_APPSECRET=/d;/^WECHAT_MINIAPP_LOGIN_ENV_VERSION=/d' \"$env_path\"; "
+        "sed -i '/^CLOUD_PAPER_EXPORT_WORKER_ENABLED=/d;/^CLOUD_FINANCE_MATERIALIZER_ENABLED=/d;/^WECHAT_APPID=/d;/^WECHAT_APPSECRET=/d;/^WECHAT_MINIAPP_LOGIN_ENV_VERSION=/d;/^WECHAT_MINIAPP_ENV_VERSION=/d;/^CLOUD_MINIAPP_TICKET_SECRET=/d' \"$env_path\"; "
         "printf '%s\\n' 'CLOUD_PAPER_EXPORT_WORKER_ENABLED=0' 'CLOUD_FINANCE_MATERIALIZER_ENABLED=0' >> \"$env_path\"; cat \"$override_path\" >> \"$env_path\"; "
         "chmod 600 \"$env_path\"; "
         "if docker container inspect \"$candidate\" >/dev/null 2>&1; then exit 2; fi; "
@@ -268,8 +244,7 @@ def candidate_command(tag, operation_id):
         "health_ready=0; for attempt in 1 2 3 4 5 6 7 8 9 10; do "
         "if curl --fail --silent --show-error --max-time 5 http://127.0.0.1:3003/api/health >/dev/null; then health_ready=1; break; fi; sleep 1; done; "
         "test \"$health_ready\" = 1; "
-        f"pairing_response=$(curl --fail --silent --show-error --max-time 30 -H 'content-type: application/json' --data '{pairing_request}' http://127.0.0.1:3003/api/desktop/pairing/start); "
-        f"printf '%s' \"$pairing_response\" | docker exec -i \"$candidate\" node -e \"eval(Buffer.from('{pairing_verification_script}','base64').toString('utf8'))\""
+        + retirement_probe_command("http://127.0.0.1:3003")
     )
 
 
@@ -479,7 +454,7 @@ def upload_source(ssh, tag, source_root):
         font_target = posixpath.join(build_dir, "backend", "assets", "fonts", font.name)
         ensure_directory(posixpath.dirname(font_target))
         sftp.put(str(font), font_target)
-        for relative in ("src/pages/calendar-mountains.png", "miniapp/src/utils/questionDisplay.js"):
+        for relative in ("src/pages/calendar-mountains.png",):
             target = posixpath.join(build_dir, relative)
             ensure_directory(posixpath.dirname(target))
             sftp.put(str(source_root / relative), target)
@@ -569,7 +544,8 @@ def verified_release_evidence(version, backup, health, permission_contract):
             or not isinstance(health, dict)
             or health.get("ok") is not True
             or health.get("businessAuthority") != "cloud"
-            or health.get("version") != version):
+            or health.get("version") != version
+            or health.get("retirementProbes") != RETIRED_PROBES):
         raise RuntimeError("CLOUD_RELEASE_EVIDENCE_INVALID")
     try:
         verified_permission_contract = verify_cloud_business_release.validate(dict(permission_contract))
@@ -578,6 +554,7 @@ def verified_release_evidence(version, backup, health, permission_contract):
     return (
         f"public cloud business health verified at version {version}; "
         f"public retirement gateway health, four authority tombstones, and websocket rejection verified at version {version}; "
+        f"miniappRetired=true; miniappRetirementSha256={contract_sha256(health['retirementProbes'])}; "
         f"healthContractSha256={contract_sha256(health)}; "
         f"authorityContractSha256={contract_sha256(verified_permission_contract)}; "
         f"pre-migration PostgreSQL backup restore-verified=true at {backup['root']} "
@@ -650,12 +627,13 @@ def verify_public_health(expected_version):
     ssh = deploy.connect()
     try:
         output, _ = deploy.run(ssh, f"curl --fail --silent --show-error --max-time 30 '{health_url()}'", timeout=45)
+        payload = json.loads(output)
+        if (payload.get("ok") is not True or payload.get("businessAuthority") != "cloud"
+                or payload.get("version") != expected_version):
+            raise RuntimeError("CLOUD_DOCKER_DEPLOY_HEALTH_INVALID")
+        payload["retirementProbes"] = probe_retirement(ssh)
     finally:
         ssh.close()
-    payload = json.loads(output)
-    if (payload.get("ok") is not True or payload.get("businessAuthority") != "cloud"
-            or payload.get("version") != expected_version):
-        raise RuntimeError("CLOUD_DOCKER_DEPLOY_HEALTH_INVALID")
     verify_public_gateway_retirement(expected_version)
     return payload
 

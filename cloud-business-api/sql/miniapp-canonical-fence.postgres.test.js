@@ -41,8 +41,12 @@ const APPLY = { appliedAt: '2026-10-07T00:00:00.000Z', appliedBy: 'canonical-fen
     await new Promise(resolve => server.once('listening', resolve));
     const http = async (token, expected) => {
       const response = await fetch(`http://127.0.0.1:${server.address().port}/api/miniapp/cloud-context`, { headers: { authorization: `Bearer ${token}` } });
-      assert.equal(response.status, expected); const body = await response.json();
-      if (expected === 403) assert.equal(body.code, 'CLOUD_MINIAPP_IDENTITY_REJECTED');
+      assert.equal(response.status, 410);
+      assert.equal((await response.json()).code, 'MINIAPP_RETIRED');
+      // The shared account repository still has to enforce the canonical fence
+      // even though no network request may reach the legacy service.
+      if (expected === 403) await assert.rejects(() => service.context({ token }), { code: 'CLOUD_MINIAPP_IDENTITY_REJECTED' });
+      else assert.equal((await service.context({ token })).accountId, 'account');
     };
     let issued = await login(); await http(issued.token, 200);
     assert.equal((await repository.readCanonicalFence({ authorityId: 'auth', accountId: 'account' })).authVersion, '9007199254740993');

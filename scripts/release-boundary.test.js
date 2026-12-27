@@ -2,7 +2,6 @@ const assert = require('assert');
 const fs = require('fs');
 
 const packageJson = require('../package.json');
-const uploadMiniapp = fs.readFileSync('scripts/upload-miniapp.js', 'utf8');
 const publishDesktop = fs.readFileSync('scripts/publish-oss-feed.js', 'utf8');
 const deployBackend = fs.readFileSync('scripts/deploy.py', 'utf8');
 const deployGateway = fs.readFileSync('scripts/deploy_gateway.py', 'utf8');
@@ -14,8 +13,9 @@ assert.ok(packageJson.scripts['release:complete'], 'operators must have an exact
 assert.match(packageJson.scripts['dist:win'], /release-matrix\.js assert --target desktop/, 'desktop packaging must require the unified release manifest');
 assert.doesNotMatch(packageJson.scripts['dist:win'], /update-version\.js --bump/, 'desktop packaging must never create a second version');
 assert.ok(!packageJson.scripts['dist:win:host'], 'the unified desktop release must not produce a separate primary-host installer');
-assert.ok(uploadMiniapp.includes('assertReleaseTarget({') && uploadMiniapp.includes("target: 'miniapp'"), 'miniapp upload must require the unified release manifest');
-assert.ok(uploadMiniapp.includes("recordReceipt"), 'a successful miniapp upload must write a version receipt');
+assert.throws(() => require('./release-matrix').assertReleaseTarget({ target: 'miniapp' }), /Unknown release target/);
+assert.ok(!Object.values(packageJson.scripts).some(command => /(?:node|python)\s+scripts\/(?:upload-miniapp\.js|miniapp_fixed_egress\.py)\b/.test(command)),
+  'the retired miniapp must not be published by project scripts');
 assert.ok(
   publishDesktop.includes('assertReleaseTarget({') && publishDesktop.includes('target: releaseTarget'),
   'OSS publication must require the unified release manifest for its declared artifact target'
@@ -26,7 +26,7 @@ assert.ok(!deployBackend.includes("require_release_manifest('backend'"), 'the re
 assert.ok(!deployBackend.includes("record_release_receipt('backend'"), 'the retired backend must not create a false release receipt');
 assert.ok(deployGateway.includes('require_release_manifest("cloud_business")'), 'the retirement gateway must use the cloud-business release gate');
 assert.ok(deployGateway.includes('verify_retired_gateway'), 'gateway deployment must verify its health and every authority tombstone');
-assert.ok(!deployGateway.includes("record_release_receipt('gateway'") && !deployGateway.includes('record_release_receipt("gateway"'), 'the gateway is a cloud subcomponent and must not create a fifth receipt');
+assert.ok(!deployGateway.includes("record_release_receipt('gateway'") && !deployGateway.includes('record_release_receipt("gateway"'), 'the gateway is a cloud subcomponent and must not create a separate receipt');
 assert.ok(deployCloudBusiness.includes('require_release_manifest("cloud_business")'), 'cloud business deployment must require the unified release manifest');
 assert.ok(deployCloudBusiness.includes('record_release_receipt("cloud_business"'), 'cloud business health success must write an exact-version receipt');
 assert.ok(deployCloudBusiness.includes('payload.get("version") != expected_version'), 'cloud business public health must match the exact release version');

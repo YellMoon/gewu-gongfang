@@ -25,8 +25,8 @@ class FrozenCloudSourceTests(unittest.TestCase):
         for name in ('cloud-business-api/src/app.js', 'cloud-business-api/sql/20260913-lease.sql',
                      'shared/value.js', 'scripts/apply_cloud_postgres_migrations.py',
                      'backend/assets/fonts/NotoSansCJKsc-Regular.otf', 'package.json',
-                     'src/pages/calendar-mountains.png', 'miniapp/src/utils/questionDisplay.js',
-                     'miniapp/package.json', 'storage-agent/package.json', 'config/release-compatibility.json'):
+                     'src/pages/calendar-mountains.png', 'shared/studyQuestionDisplay.js',
+                     'storage-agent/package.json', 'config/release-compatibility.json'):
             path = self.repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('committed\n', encoding='utf-8', newline='\n')

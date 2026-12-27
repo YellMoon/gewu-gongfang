@@ -192,7 +192,7 @@ export function StudyVideoStatus({ value }: { value: StudyVideoProgress }) {
 
 export async function uploadStudyVideo(
   id: string, replace: boolean, signal: AbortSignal, progress: (value: StudyVideoProgress) => void,
-  batch?: { batchId: string; id: string },
+  batch?: { batchId: string; id: string; revision?: string },
 ) {
   const lan = window.studyLan;
   if (!lan?.onProgress || !lan.cancel) throw new Error('STUDY_LAN_UNAVAILABLE');

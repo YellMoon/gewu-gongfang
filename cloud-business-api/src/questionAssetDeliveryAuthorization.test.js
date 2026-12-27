@@ -50,21 +50,13 @@ const { createCloudBusinessApp } = require('./app');
     assert.notEqual(await request(desktopPath, 'teacher', { includeDrafts: true }), 200);
     assert.equal(calls.length, beforeInjection, 'draft scope must not come from a request body');
     const miniappPath = `/api/business/miniapp-question-assets/${'a'.repeat(64)}/delivery`;
-    for (const role of ['teacher', 'student', 'visitor']) {
-      assert.equal(await request(miniappPath, role, { questionId: 'question-1' }), 200);
-      assert.equal(calls.at(-1).scope, undefined, 'even miniapp teachers request published assets only');
-      for (const suffix of ['', '/download']) {
-        assert.equal(await request(`/api/business/miniapp-question-asset-deliveries/${delivery.deliveryId}${suffix}`, role), 200);
-        assert.deepEqual(calls.at(-1).scope, { publishedLimit: role === 'visitor' ? 20 : null });
-      }
-    }
-    for (const role of ['missing', 'suspended']) {
+    for (const role of ['teacher', 'student', 'visitor', 'missing', 'suspended']) {
       const before = calls.length;
-      assert.equal(await request(miniappPath, role, { questionId: 'question-1' }), 403);
+      assert.equal(await request(miniappPath, role, { questionId: 'question-1' }), 410);
       for (const suffix of ['', '/download']) {
-        assert.equal(await request(`/api/business/miniapp-question-asset-deliveries/${delivery.deliveryId}${suffix}`, role), 403);
+        assert.equal(await request(`/api/business/miniapp-question-asset-deliveries/${delivery.deliveryId}${suffix}`, role), 410);
       }
-      assert.equal(calls.length, before, 'invalid sessions cannot reach delivery operations');
+      assert.equal(calls.length, before, 'no retired client can use an existing asset or delivery ID');
     }
   } finally {
     await new Promise(resolve => server.close(resolve));

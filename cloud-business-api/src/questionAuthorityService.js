@@ -448,7 +448,16 @@ function createQuestionAuthorityService({ query, transaction } = {}) {
       const questions = result.rows.slice(0, request.limit).map(questionListRow);
       return { questions, nextCursor: result.rows.length > request.limit ? questions.at(-1).id : null };
     },
-    async create(input, currentQuery) {
+    async applyStudyLecture(input) {
+      const currentActor = actor(input?.actor);
+      if (!currentActor.roles.includes('super_admin')) throw failure('CLOUD_QUESTION_ACCESS_DENIED');
+      const tenantId = text(input.tenantId, { max: 128 });
+      return transaction(tx => require('./studyLectureImport').applyLecture({
+        query: tx, tenantId, actor: currentActor, taskId: input.taskId,
+        create: (question, match) => this.create({tenantId,actor:currentActor,question}, tx, match),
+      }));
+    },
+    async create(input, currentQuery, lectureMatch) {
       if (!currentQuery && input?.question?.importBinding) return transaction(transactionQuery => this.create(input, transactionQuery));
       currentQuery ||= query;
       const request = exact(input, ['tenantId', 'actor', 'question']);
@@ -494,7 +503,7 @@ function createQuestionAuthorityService({ query, transaction } = {}) {
       const metadata = json(metadataValue);
       if (binding !== null) assertChoiceQuestionStructure(questionType, JSON.parse(options), answer);
       if (binding !== null) {
-        const merged = await mergeExactImportedQuestion({ query: currentQuery, tenantId, accountId: currentActor.accountId, binding,
+        const merged = await mergeExactImportedQuestion({ query: currentQuery, tenantId, accountId: currentActor.accountId, binding, lectureMatch,
           incoming: { subject, stem, answer, explanation, options: JSON.parse(options), rich_content: richContent ? JSON.parse(richContent) : null,
             taxonomy: question.taxonomy, has_formula: hasFormula, ...metadataValue }, canonicalContentHash });
         if (merged) return { ...questionRow(merged), merged: true, filled: merged.filled, conflicts: merged.conflicts };

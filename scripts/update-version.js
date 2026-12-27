@@ -20,10 +20,6 @@ const COMPONENTS = Object.freeze({
   storage_proxy: {
     packagePath: path.join(__dirname, '..', 'storage-agent', 'package.json'),
   },
-  miniapp: {
-    packagePath: path.join(__dirname, '..', 'miniapp', 'package.json'),
-    lockPath: path.join(__dirname, '..', 'miniapp', 'package-lock.json'),
-  },
 });
 const RELEASE_ARTIFACT_PATH_PATTERNS = [
   /^(?:dist|dist-host|output)\//,
@@ -147,7 +143,6 @@ function analyzeVersionBump(context = readChangeContext()) {
   const minorPathSignals = [
     /^backend\/src\/routes\/.+\.js$/,
     /^backend\/src\/services\/.+\.js$/,
-    /^miniapp\/src\/pages\/.+\/index\.(tsx|ts|jsx|js)$/,
     /^src\/pages\/.+\.(tsx|ts|jsx|js)$/,
     /^modules\/.+/,
   ];
@@ -224,14 +219,6 @@ function syncStorageAgentPackageVersion(version) {
   return writePackageVersion(packagePath, version);
 }
 
-function syncMiniappPackageVersion(version, { packagePath } = {}) {
-  const miniappPkgPath = packagePath || path.join(__dirname, '..', 'miniapp', 'package.json');
-  if (!fs.existsSync(miniappPkgPath)) return null;
-  const result = writePackageVersion(miniappPkgPath, version);
-  syncPackageLockVersion(path.join(path.dirname(miniappPkgPath), 'package-lock.json'), version);
-  return result;
-}
-
 function resolveComponent(args = []) {
   const inline = args.find(arg => arg.startsWith('--component='));
   const named = inline ? inline.slice('--component='.length) : (() => {
@@ -240,7 +227,7 @@ function resolveComponent(args = []) {
   })();
   const component = String(named || 'desktop').trim().replace(/-/g, '_');
   if (!COMPONENTS[component]) {
-    throw new Error(`Invalid release component: ${component || '<empty>'}. Use desktop, cloud_business, storage_proxy, or miniapp.`);
+    throw new Error(`Invalid release component: ${component || '<empty>'}. Use desktop, cloud_business, or storage_proxy.`);
   }
   return component;
 }
@@ -331,7 +318,6 @@ module.exports = {
   resolveComponent,
   syncBackendPackageVersion,
   syncGatewayPackageVersion,
-  syncMiniappPackageVersion,
   syncPackageLockVersion,
   updateComponentVersion,
   writeFileUtf8WithRetry,

@@ -1,7 +1,7 @@
 'use strict';
 const { identityKey, mergeQuestion } = require('../../shared/questionDeduplication');
 
-async function mergeExactImportedQuestion({ query, tenantId, accountId, binding, incoming, canonicalContentHash }) {
+async function mergeExactImportedQuestion({ query, tenantId, accountId, binding, incoming, canonicalContentHash, lectureMatch }) {
   // Separate statement: waiting import transactions must read a fresh snapshot.
   await query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`${tenantId}:question-import`]);
   const bound = await query(`SELECT item.candidate_json AS candidate,task.source_file_name AS source
@@ -16,21 +16,32 @@ async function mergeExactImportedQuestion({ query, tenantId, accountId, binding,
                 AND asset->>'mimeType'=media.mime_type AND asset->>'sizeBytes'=media.expected_bytes::text)))
     FOR UPDATE OF item`, [tenantId, accountId, binding.taskId, binding.itemId, binding.itemIndex, binding.contentHash]);
   if (bound.rows.length !== 1) throw Object.assign(new Error('CLOUD_QUESTION_UNAVAILABLE'), { code: 'CLOUD_QUESTION_UNAVAILABLE' });
-  const candidates = await query(`SELECT q.id,c.stem,c.options_json AS options,c.rich_content_json AS rich_content,q.subject
+  // A lecture plan was built under this same tenant advisory lock. Reuse the
+  // single bank scan, but recheck the identity and the row we actually lock.
+  const candidates = lectureMatch ? null : await query(`SELECT q.id,c.stem,c.options_json AS options,c.rich_content_json AS rich_content,q.subject
     FROM business.questions q JOIN business.question_contents c ON c.question_id=q.id AND c.tenant_id=q.tenant_id
     WHERE q.tenant_id=$1 AND q.subject=$2 AND NOT q.deleted AND NOT c.deleted ORDER BY q.created_at,q.id`, [tenantId, incoming.subject]);
   const key = identityKey(incoming);
-  const candidate = candidates.rows.find(row => identityKey(row) === key);
+  if (lectureMatch && lectureMatch.key !== key) throw Object.assign(new Error('CLOUD_QUESTION_CONFLICT'), { code: 'CLOUD_QUESTION_CONFLICT' });
+  const candidate = lectureMatch ? (lectureMatch.id ? {id:lectureMatch.id} : null) : candidates.rows.find(row => identityKey(row) === key);
   if (!candidate) return null;
-  const locked = await query(`SELECT q.*,c.stem,c.answer,c.explanation,c.options_json AS options,c.rich_content_json AS rich_content,c.version,q.taxonomy_json AS taxonomy
+  const locked = await query(`SELECT q.*,c.stem,c.answer,c.explanation,c.options_json AS options,c.rich_content_json AS rich_content,c.version,q.taxonomy_json AS taxonomy,c.updated_at::text AS content_version
     FROM business.questions q JOIN business.question_contents c ON c.question_id=q.id AND c.tenant_id=q.tenant_id
     WHERE q.id=$1 AND q.tenant_id=$2 AND NOT q.deleted AND NOT c.deleted FOR UPDATE OF q,c`, [candidate.id, tenantId]);
   const prior = locked.rows[0];
   if (!prior || identityKey(prior) !== key) throw Object.assign(new Error('CLOUD_QUESTION_CONFLICT'), { code: 'CLOUD_QUESTION_CONFLICT' });
   prior.year = prior.exam_year;
-  if (prior.school_ids?.length) prior.school = null;
+  if (lectureMatch && (prior.status !== 'published' || prior.content_version !== lectureMatch.version))
+    throw Object.assign(new Error('CLOUD_QUESTION_CONFLICT'), { code: 'CLOUD_QUESTION_CONFLICT' });
+  if (!lectureMatch && prior.school_ids?.length) prior.school = null;
   const merged = mergeQuestion(prior, incoming);
   const value = merged.question;
+  if (lectureMatch) {
+    if (merged.conflicts.length || !merged.filled.length || merged.filled.some(field => !/(^|\.)answer$/.test(field)))
+      throw Object.assign(new Error('CLOUD_QUESTION_CONFLICT'), { code: 'CLOUD_QUESTION_CONFLICT' });
+    // No changes to taxonomy, labels, provenance or other teacher edits.
+    Object.assign(value, {taxonomy:prior.taxonomy,metadata_labels:prior.metadata_labels,school_ids:prior.school_ids});
+  }
   const hash = canonicalContentHash({ stem: prior.stem, answer: value.answer, explanation: value.explanation, options: prior.options, richContent: value.rich_content });
   const metadata = JSON.stringify(value);
   const result = await query(`WITH updated_content AS (
@@ -54,6 +65,9 @@ async function mergeExactImportedQuestion({ query, tenantId, accountId, binding,
       JOIN LATERAL jsonb_array_elements(COALESCE(item.candidate_json->'assets','[]'::jsonb)) asset ON asset->>'assetIndex'=media.asset_index::text
       WHERE item.item_id=$10 AND media.storage_state='verified'
         AND NOT EXISTS (SELECT 1 FROM business.question_assets existing WHERE existing.storage_object_id=media.object_id AND existing.storage_object_version=media.object_version)
+        ${lectureMatch ? `AND NOT EXISTS (SELECT 1 FROM business.question_assets existing
+          WHERE existing.tenant_id=$2 AND existing.question_id=$1 AND existing.content_hash=media.expected_sha256
+            AND existing.state='verified' AND NOT existing.deleted)` : ''}
       RETURNING id
     ), submitted_item AS (
       UPDATE business.question_import_items SET status='submitted',updated_at=transaction_timestamp(),

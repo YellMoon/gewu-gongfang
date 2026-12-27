@@ -1,13 +1,14 @@
 'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const { createQuestionImportParser } = require('../shared/questionImportParser');
+const { createQuestionImportParser, executePython } = require('../shared/questionImportParser');
 
 function createDesktopQuestionIntake({ appRoot, workRoot, pythonBin } = {}) {
   const parserPath = path.join(appRoot, 'modules', 'question-bank', 'parsers', 'parse_word.py');
   const bundledPython = pythonBin || path.join(appRoot, 'runtime', 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3');
   if (!fs.existsSync(bundledPython)) throw new Error('QUESTION_INTAKE_PYTHON_UNAVAILABLE');
   fs.mkdirSync(workRoot, { recursive: true, mode: 0o700 });
-  const parser = createQuestionImportParser({ workRoot, parserPath, pythonBin: bundledPython });
+  const parser = createQuestionImportParser({ workRoot, parserPath, pythonBin: bundledPython,
+    execute: args => executePython({ ...args, timeoutMs: args.sourceType === 'lecture' ? 300000 : 60000 }) });
   let topicParser;
   return Object.freeze({
     async parse(input) {

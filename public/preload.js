@@ -93,6 +93,7 @@ contextBridge.exposeInMainWorld('questionDraftProvenance', {
   verifyDraft: (questionId, authorization) => ipcRenderer.invoke('verify-question-draft-provenance', { questionId, authorization }),
 });
 contextBridge.exposeInMainWorld('studyLan', Object.freeze({
+  lecture: () => ipcRenderer.invoke('study-lan:lecture'),
   folder: input => ipcRenderer.invoke('study-lan:folder', input),
   selectAndHash: batch => ipcRenderer.invoke('study-lan:selectAndHash', batch),
   write: (id, input) => ipcRenderer.invoke('study-lan:write', id, input),

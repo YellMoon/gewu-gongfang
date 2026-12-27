@@ -7,7 +7,7 @@ function ledgerForReaders(ledger){
  // source decisions separately, including resets, for a complete owner audit.
  return {...ledger,annotations:ledger.annotations.filter(a=>!cleared.has(a.observationId)&&a.reset!==true),annotationHistory:ledger.annotations};
 }
-function registerPersonalFinanceRoutes({app,finance,projectionService,tenantId,desktopContext,miniappContext,tuitionReview}){
+function registerPersonalFinanceRoutes({app,finance,projectionService,tenantId,desktopContext,tuitionReview}){
  const sendProjection=require('./financeLedgerResponse').sendFinanceProjection;
  const invalid=()=>Object.assign(new Error('CLOUD_PERSONAL_FINANCE_INPUT_INVALID'),{code:'CLOUD_PERSONAL_FINANCE_INPUT_INVALID'});
  const fields=(body,allowed)=>{if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!allowed.includes(k)))throw invalid();return body;};
@@ -40,7 +40,6 @@ function registerPersonalFinanceRoutes({app,finance,projectionService,tenantId,d
   if(req.get('x-gewu-command-id')||req.get('x-gewu-command-hash'))throw invalid();
   return {receipt:await tuitionReview.submit(owner,fields(req.body,['expectedRevision','confirmed','rows']),req.get('x-idempotency-key'))};
  },{coordinate:false}));
- for(const [method,path] of [['get','ledger'],['post','imports/preview'],['post','imports'],['post','projection']])app[method]('/api/business/miniapp-personal-finance/'+path,(_req,res)=>res.status(403).json({ok:false,code:'CLOUD_PERSONAL_FINANCE_ACCESS_DENIED'}));
  app.post(prefix+'/accounts/discover',run(desktopContext,async(req,owner)=>finance.discoverAccounts({...owner,...fields(req.body||{},['expectedRevision'])})));
  app.post(prefix+'/accounts',run(desktopContext,async(req,owner)=>{const body=fields(req.body,['account','expectedRevision']);return finance.createAccount({...owner,...body});}));
  app.patch(prefix+'/accounts/:id',run(desktopContext,async(req,owner)=>{const body=fields(req.body,['patch','expectedRevision']);return finance.updateAccount({...owner,...body,id:req.params.id});}));

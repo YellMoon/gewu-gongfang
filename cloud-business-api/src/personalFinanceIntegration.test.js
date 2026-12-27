@@ -25,6 +25,6 @@ test('actual cloud app mounts ledger, mailbox, PATCH CORS and isolates miniapp w
     const cors = await fetch(base + '/api/business/personal-finance/accounts/a', { method: 'OPTIONS', headers: { Origin: 'http://localhost:3000', 'Access-Control-Request-Method': 'PATCH' } });
     assert.match(cors.headers.get('Access-Control-Allow-Methods'), /PATCH/);
     const forbidden = await fetch(base + '/api/business/miniapp-personal-finance/accounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    assert.equal(forbidden.status, 404);
+    assert.equal(forbidden.status, 410);
   } finally { await new Promise(resolve => server.close(resolve)); }
 });

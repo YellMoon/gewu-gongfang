@@ -13,7 +13,6 @@ import deploy_cloud_business_api as module
 from deploy_cloud_business_api import (
     candidate_command,
     candidate_name,
-    cloud_runtime_overrides,
     promotion_lock_acquire_command,
     promotion_lock_heartbeat_command,
     promotion_lock_recovery_claim_command,
@@ -37,7 +36,7 @@ VERIFIED_BACKUP = {
     "ownershipAndPrivilegesVerified": True,
     "securityFingerprint": "c" * 32,
 }
-VERIFIED_HEALTH = {"ok": True, "businessAuthority": "cloud", "version": "8.5.0"}
+VERIFIED_HEALTH = {"ok": True, "businessAuthority": "cloud", "version": "8.5.0", "retirementProbes": module.RETIRED_PROBES}
 VERIFIED_PERMISSION_CONTRACT = {"contract": "live-authority-result"}
 
 
@@ -125,15 +124,15 @@ class CloudBusinessDockerDeployTests(unittest.TestCase):
         self.assertIn("for attempt in 1 2 3 4 5 6 7 8 9 10", command)
         self.assertIn("sleep 1", command)
 
-    def test_candidate_must_generate_a_real_wechat_miniapp_code_before_promotion(self):
+    def test_candidate_rejects_retired_clients_and_anonymous_website_reads(self):
         command = candidate_command("8.1.0-8c425eab", "a" * 32)
-        self.assertIn("/api/desktop/pairing/start", command)
-        verification_source = base64.b64decode(
-            module.candidate_pairing_verification_script(),
-        ).decode("utf-8")
-        self.assertIn("qrImageDataUrl", verification_source)
-        self.assertIn("data:image/png;base64,", verification_source)
-        self.assertNotIn("pairingSecret'", command)
+        self.assertNotIn("pairingSecret", command)
+        for route, (_, status) in module.RETIRED_PROBES.items():
+            self.assertIn(":3003" + route, command)
+            self.assertIn(f'= {status} || exit 6', command)
+        with mock.patch.object(module.deploy, "run", return_value=("200", "")):
+            with self.assertRaisesRegex(RuntimeError, "MINIAPP_RETIREMENT_INVALID"):
+                module.probe_retirement(mock.Mock())
 
     def test_trusted_offline_lease_key_fingerprints_are_derived_from_desktop_public_keys(self):
         first = "MCowBQYDK2VwAyEAdHtPZNmNeiLxZgrr7u5TlhUQPY32IRFZm2jhRABGthY="
@@ -183,25 +182,7 @@ class CloudBusinessDockerDeployTests(unittest.TestCase):
         self.assertIn(f'--label gewu.candidate-operation="{operation_id}"', command)
         self.assertIn("trap 'rm -f -- \"$env_path\" \"$override_path\"' EXIT", command)
 
-    def test_cloud_runtime_overrides_require_the_project_appid_and_matching_secret(self):
-        appid = "wx" + "a" * 16
-        values = cloud_runtime_overrides({
-            "WECHAT_APPID": appid,
-            "WECHAT_APPSECRET": "b" * 32,
-            "WECHAT_MINIAPP_ENV_VERSION": "develop",
-        }, expected_appid=appid)
-        self.assertEqual(values, {
-            "WECHAT_APPID": appid,
-            "WECHAT_APPSECRET": "b" * 32,
-            "WECHAT_MINIAPP_LOGIN_ENV_VERSION": "develop",
-        })
-        with self.assertRaisesRegex(ValueError, "CLOUD_DOCKER_WECHAT_CONFIG_INVALID"):
-            cloud_runtime_overrides({
-                "WECHAT_APPID": "wx" + "c" * 16,
-                "WECHAT_APPSECRET": "b" * 32,
-            }, expected_appid=appid)
-
-    def test_candidate_securely_merges_wechat_overrides_and_promotion_reuses_candidate_env(self):
+    def test_candidate_strips_wechat_keys_and_promotion_reuses_candidate_env(self):
         tag = "8.1.0-8c425eab"
         operation_id = "a" * 32
         override_path = runtime_override_env_path(tag, operation_id)
@@ -216,7 +197,7 @@ class CloudBusinessDockerDeployTests(unittest.TestCase):
         self.assertIn('docker inspect -f', promoted)
         self.assertIn('"$candidate" > "$env_path"', promoted)
 
-    def test_runtime_override_upload_is_private_and_contains_only_validated_wechat_values(self):
+    def test_runtime_override_upload_is_private_and_contains_no_wechat_values(self):
         tag = "8.1.0-8c425eab"
         operation_id = "a" * 32
         ssh = mock.Mock()
@@ -226,20 +207,13 @@ class CloudBusinessDockerDeployTests(unittest.TestCase):
         sftp.open.return_value.__enter__.return_value = handle
         expected_path = runtime_override_env_path(tag, operation_id)
 
-        actual_path = module.upload_runtime_override_file(ssh, tag, operation_id, {
-            "WECHAT_APPID": "wx" + "a" * 16,
-            "WECHAT_APPSECRET": "b" * 32,
-            "WECHAT_MINIAPP_LOGIN_ENV_VERSION": "develop",
-        })
+        with mock.patch.object(module, "finance_runtime_overrides", return_value={}):
+            actual_path = module.upload_runtime_override_file(ssh, tag, operation_id)
 
         self.assertEqual(actual_path, expected_path)
         sftp.open.assert_called_once_with(expected_path, "w")
         sftp.chmod.assert_called_once_with(expected_path, 0o600)
-        handle.write.assert_called_once_with(
-            f"WECHAT_APPID={'wx' + 'a' * 16}\n"
-            f"WECHAT_APPSECRET={'b' * 32}\n"
-            "WECHAT_MINIAPP_LOGIN_ENV_VERSION=develop\n"
-        )
+        handle.write.assert_called_once_with("")
         sftp.close.assert_called_once_with()
 
     def test_worker_setting_is_replaced_for_each_deployment_phase(self):
@@ -675,7 +649,7 @@ class CloudBusinessDockerDeployTests(unittest.TestCase):
             module.deploy,
             "run",
             return_value=(' {"ok":true,"businessAuthority":"cloud","version":"8.5.0"} ', ""),
-        ), mock.patch.object(
+        ), mock.patch.object(module, "probe_retirement", return_value=module.RETIRED_PROBES), mock.patch.object(
             module,
             "verify_public_gateway_retirement",
             side_effect=RuntimeError("GATEWAY_RETIREMENT_TOMBSTONE_INVALID"),
@@ -703,7 +677,7 @@ class CloudBusinessDockerDeployTests(unittest.TestCase):
 
     def test_deploy_release_requires_manifest_and_records_verified_receipt(self):
         ssh = mock.Mock()
-        health = {"ok": True, "businessAuthority": "cloud", "version": "8.5.0"}
+        health = {"ok": True, "businessAuthority": "cloud", "version": "8.5.0", "retirementProbes": module.RETIRED_PROBES}
         with mock.patch.object(module, "source_version", return_value="8.5.0"), mock.patch.object(
             module, "source_revision", return_value="1165783d"
         ), mock.patch.object(module.deploy, "require_release_manifest") as require_manifest, mock.patch.object(

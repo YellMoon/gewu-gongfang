@@ -3,11 +3,10 @@ const path = require('path');
 const childProcess = require('child_process');
 const crypto = require('crypto');
 
-const DEFAULT_TARGETS = Object.freeze(['desktop', 'cloud_business', 'storage_proxy', 'miniapp']);
-const DESKTOP_PREREQUISITE_TARGETS = Object.freeze(['cloud_business', 'storage_proxy', 'miniapp']);
+const DEFAULT_TARGETS = Object.freeze(['desktop', 'cloud_business', 'storage_proxy']);
+const DESKTOP_PREREQUISITE_TARGETS = Object.freeze(['cloud_business', 'storage_proxy']);
 const MANIFEST_SCHEMA = 'gewu.release-compatibility.v2';
 const COMPATIBILITY_SCHEMA = 'gewu.protocol-data-compatibility.v1';
-const MINIAPP_RELEASE_LEVELS = Object.freeze(['development', 'production']);
 
 function compatibilityDeclarationPath(rootDir = path.resolve(__dirname, '..')) {
   return path.join(rootDir, 'config', 'release-compatibility.json');
@@ -65,7 +64,8 @@ function readCompatibilityDeclaration({ rootDir = path.resolve(__dirname, '..') 
     throw new Error('Release compatibility declaration is invalid');
   }
   for (const [name, contract] of Object.entries(declaration.contracts)) {
-    if (!name || !contract || !/^\d+$/.test(String(contract.version || '')) || !Array.isArray(contract.participants) || contract.participants.length === 0) {
+    if (!name || !contract || !/^\d+$/.test(String(contract.version || '')) || !Array.isArray(contract.participants) || contract.participants.length === 0
+      || contract.participants.some(target => !DEFAULT_TARGETS.includes(target))) {
       throw new Error(`Release compatibility contract is invalid: ${name || '<empty>'}`);
     }
   }
@@ -148,6 +148,7 @@ function isIsoTimestamp(value) {
 function createReleaseManifest({ version, componentVersions, compatibility, commit, createdAt = new Date().toISOString(), targets = DEFAULT_TARGETS } = {}) {
   const versions = componentVersions || Object.fromEntries(targets.map(target => [target, version]));
   for (const target of targets) {
+    if (!DEFAULT_TARGETS.includes(target)) throw new Error(`Unknown release target: ${target}`);
     if (!isVersion(versions?.[target])) throw new Error(`Invalid ${target} release version: ${versions?.[target] || '<empty>'}`);
   }
   if (!commit || typeof commit !== 'string') throw new Error('A source commit is required for a unified release manifest');
@@ -186,8 +187,9 @@ function validateReceipt({ manifest, target, receipt } = {}) {
   if (receipt.compatibility !== manifest?.compatibility?.schema) {
     issues.push(`release receipt compatibility must match the manifest compatibility schema for ${target}`);
   }
-  if (target === 'miniapp' && !MINIAPP_RELEASE_LEVELS.includes(receipt.releaseLevel)) {
-    issues.push('Miniapp release receipt must declare development or production');
+  if (target === 'cloud_business'
+      && !/(?:^|;\s*)miniappRetired=true;\s*miniappRetirementSha256=[0-9a-f]{64}(?:;|$)/u.test(receipt.evidence)) {
+    issues.push('The cloud receipt must include verified miniapp retirement evidence and its SHA-256 digest');
   }
   let runtimeReceipt = null;
   try {
@@ -212,6 +214,10 @@ function validateManifest(manifest) {
     return { issues };
   }
   if (manifest.schema !== MANIFEST_SCHEMA) issues.push(`release manifest schema must be ${MANIFEST_SCHEMA}`);
+  if ([manifest.componentVersions, manifest.targets].some(value =>
+    Object.keys(value || {}).some(target => !DEFAULT_TARGETS.includes(target)))) {
+    issues.push('release manifest contains an unsupported target');
+  }
   if (!isVersion(manifest.version)) issues.push(`release manifest desktop version is invalid: ${manifest.version || '<empty>'}`);
   if (!manifest.componentVersions || typeof manifest.componentVersions !== 'object') {
     issues.push('release manifest component versions are missing');
@@ -351,7 +357,6 @@ function readSourceVersionMatrix({ rootDir = path.resolve(__dirname, '..') } = {
     ['desktop', 'package.json'],
     ['cloud_business', path.join('cloud-business-api', 'package.json')],
     ['storage_proxy', path.join('storage-agent', 'package.json')],
-    ['miniapp', path.join('miniapp', 'package.json')],
   ];
   return Object.fromEntries(entries.map(([name, relativePath]) => {
     const absolutePath = path.join(rootDir, relativePath);
@@ -489,6 +494,8 @@ function assertDesktopReleasePrerequisites({
   requestedVersion,
 } = {}) {
   const manifest = suppliedManifest || readManifest(manifestPath);
+  const validation = validateManifest(manifest);
+  if (validation.issues.length) throw new Error(validation.issues.join('; '));
   assertReleaseSource({ rootDir, manifest });
   const version = resolveTargetVersion({ manifest, target: 'desktop', requestedVersion });
   const sourceVersions = assertSourceVersionMatrix(readSourceVersionMatrix({ rootDir }));
@@ -503,16 +510,11 @@ function assertDesktopReleasePrerequisites({
 }
 
 function recordReceipt(manifest, {
-  target, version, verifiedAt = new Date().toISOString(), evidence, releaseLevel, runtimeVersion, runtimeContracts, parserSha256, runtimeReceipt,
+  target, version, verifiedAt = new Date().toISOString(), evidence, runtimeVersion, runtimeContracts, parserSha256, runtimeReceipt,
 } = {}) {
   if (!DEFAULT_TARGETS.includes(target)) throw new Error(`Unknown release target: ${target || '<empty>'}`);
   const targetState = manifest?.targets?.[target];
-  const resolvedReleaseLevel = target === 'miniapp' && releaseLevel === undefined ? 'development' : releaseLevel;
-  const isMiniappProductionUpgrade = target === 'miniapp'
-    && targetState?.status === 'verified'
-    && targetState.receipt?.releaseLevel === 'development'
-    && resolvedReleaseLevel === 'production';
-  if (targetState?.status === 'verified' && !isMiniappProductionUpgrade) {
+  if (targetState?.status === 'verified') {
     throw new Error(`Release target ${target} already has a verified receipt for ${manifest?.componentVersions?.[target] || version || '<empty>'}`);
   }
   const expectedVersion = resolveTargetVersion({ manifest, target, requestedVersion: version });
@@ -521,9 +523,7 @@ function recordReceipt(manifest, {
   if (runtimeContracts !== undefined) baseReceipt.runtimeContracts = runtimeContracts;
   if (parserSha256 !== undefined) baseReceipt.parserSha256 = parserSha256;
   if (runtimeReceipt !== undefined) baseReceipt.runtimeReceipt = runtimeReceipt;
-  const receipt = target === 'miniapp'
-    ? { ...baseReceipt, releaseLevel: resolvedReleaseLevel }
-    : baseReceipt;
+  const receipt = baseReceipt;
   const receiptValidation = validateReceipt({ manifest, target, receipt });
   if (receiptValidation.issues.length) throw new Error(receiptValidation.issues.join('; '));
   if (receiptValidation.runtimeReceipt) Object.assign(receipt, receiptValidation.runtimeReceipt);
@@ -535,8 +535,7 @@ function recordReceipt(manifest, {
 function isReleaseComplete(manifest) {
   const validation = validateManifest(manifest);
   return validation.issues.length === 0
-    && DEFAULT_TARGETS.every(target => manifest.targets[target].status === 'verified')
-    && manifest.targets.miniapp?.receipt?.releaseLevel === 'production';
+    && DEFAULT_TARGETS.every(target => manifest.targets[target].status === 'verified');
 }
 
 function gitHead(rootDir) {
@@ -692,7 +691,6 @@ module.exports = {
   DEFAULT_TARGETS,
   DESKTOP_PREREQUISITE_TARGETS,
   MANIFEST_SCHEMA,
-  MINIAPP_RELEASE_LEVELS,
   COMPATIBILITY_SCHEMA,
   assertDesktopReleasePrerequisites,
   assertReleaseTarget,

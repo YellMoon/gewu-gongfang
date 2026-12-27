@@ -18,19 +18,8 @@ const { createBusinessStudentLifecycleMutations } = require('./src/businessStude
 const { createBusinessTeacherLifecycleMutations } = require('./src/businessTeacherLifecycleMutationService');
 const { createBusinessRoomLifecycleMutations } = require('./src/businessRoomLifecycleMutationService');
 const { createBusinessCourseLifecycleMutations } = require('./src/businessCourseLifecycleMutationService');
-const { createDesktopPairingService } = require('./src/desktopPairingService');
-const { createDesktopPairingIdentityResolver } = require('./src/desktopPairingIdentityResolver');
-const { createDesktopPairingCanonicalPhoneReader } = require('./src/desktopPairingCanonicalPhoneReader');
-const { createMiniappCloudAccountService } = require('./src/miniappCloudAccountService');
-const { createMiniappRoleApplicationService } = require('./src/miniappRoleApplicationService');
 const { selectDesktopBusinessAccount, desktopSessionRoles } = require('./src/desktopBusinessAccountResolver');
 const { createMiniappCloudAccountRepository } = require('./src/miniappCloudAccountRepository');
-const { createMiniappRoleApplicationRepository } = require('./src/miniappRoleApplicationRepository');
-const { createWechatPhoneVerifier } = require('./src/wechatPhoneVerifier');
-const { createWechatIdentityVerifier } = require('./src/wechatIdentityVerifier');
-const { createWechatMiniappCodeService } = require('./src/wechatMiniappCodeService');
-const { createCanonicalAccountProvisioningService } = require('./src/canonicalAccountProvisioningService');
-const { createCanonicalWechatIdentityService } = require('./src/canonicalWechatIdentityService');
 const { createDesktopPasswordIdentityService } = require('./src/desktopPasswordIdentityService');
 const { createDesktopPasswordAuthenticationService } = require('./src/desktopPasswordAuthenticationService');
 const { createDesktopTeacherSelfRegistrationService } = require('./src/desktopTeacherSelfRegistrationService');
@@ -51,9 +40,7 @@ const { createPaperExportMediaResolver } = require('./src/paperExportMediaResolv
 const { createPaperExportWorkerRuntime } = require('./src/paperExportWorkerRuntime');
 const { renderPaperExport } = require('./src/paperExportRenderer');
 const { createEncryptedStorageRelayRepository } = require('./src/encryptedStorageRelayRepository');
-const { createMiniappArtifactDeliveryRepository } = require('./src/miniappArtifactDeliveryRepository');
 const { createQuestionAssetDeliveryRepository } = require('./src/questionAssetDeliveryRepository');
-const { createPersonalAssetImportRepository } = require('./src/personalAssetImportRepository');
 const { createPersonalFinanceRepository } = require('./src/personalFinanceRepository');
 const { parseBillFile } = require('./src/billFileDecoder');
 const { createBillSourceArchive } = require('./src/billSourceArchive');
@@ -104,52 +91,25 @@ const databaseConfig = {
 function parseOperatorRecords(value) {
   try {
     const parsed = JSON.parse(String(value || ''));
-    return Array.isArray(parsed) ? parsed : null;
+    if (!Array.isArray(parsed) || !parsed.length) return null;
+    const phones = new Set(parsed.map(record => record.phoneHmac));
+    if (phones.size !== parsed.length || parsed.some(record => record.authorityId !== parsed[0].authorityId)) return null;
+    return parsed;
   } catch (_) {
     return null;
   }
 }
 
-function createCanonicalAccountProvisioning({ records, identityPool, randomId, phonePepper, evidenceSecret }) {
-  if (!Array.isArray(records) || records.length === 0 || typeof randomId !== 'function'
-    || typeof phonePepper !== 'string' || phonePepper.length < 24
-    || typeof evidenceSecret !== 'string' || evidenceSecret.length < 24) return null;
-  const byPhoneHash = new Map();
-  let authorityId = null;
-  for (const record of records) {
-    if (!record || typeof record !== 'object' || Array.isArray(record)
-      || Object.keys(record).length !== 3 || typeof record.phoneHmac !== 'string'
-      || !/^[0-9a-f]{64}$/u.test(record.phoneHmac)
-      || typeof record.authorityId !== 'string' || !record.authorityId.trim()
-      || typeof record.accountId !== 'string' || !record.accountId.trim()
-      || byPhoneHash.has(record.phoneHmac)) return null;
-    if (authorityId !== null && authorityId !== record.authorityId) return null;
-    authorityId = record.authorityId;
-    byPhoneHash.set(record.phoneHmac, Object.freeze({ accountId: record.accountId }));
-  }
-  return createCanonicalAccountProvisioningService({
-    phoneHash: phone => hmacPhone(phonePepper, phone),
-    randomId,
-    legacyAccountForPhoneHash: ({ phoneHash }) => byPhoneHash.get(phoneHash) || null,
-    provisionPhoneAccount: async input => {
-      const result = await identityPool.query(
-        'SELECT authority_id AS "authorityId", account_id AS "accountId" FROM vnext_control_plane.vnext_provision_canonical_phone_account($1,$2,$3,$4)',
-        [input.accountId, input.contactId, input.phoneHash, input.verificationEvidenceHash],
-      );
-      return result.rows[0] || null;
-    },
-  });
-}
-
-function verificationEvidenceHash(secret, surface, value) {
-  return require('crypto').createHmac('sha256', secret)
-    .update(`${surface}:${value}`, 'utf8').digest('hex');
+// The registration libraries also support provider credentials. Production only
+// issues verification tickets from the password verifier below.
+function retiredPhoneVerification() {
+  throw Object.assign(new Error('Phone provider retired'), { code: 'CLOUD_ONLINE_IDENTITY_REJECTED' });
 }
 
 function createDesktopRegistrationFromEnvironment() {
   const records = parseOperatorRecords(process.env.CLOUD_OPERATOR_PHONE_HMACS);
-  const secrets = [process.env.CLOUD_IDENTITY_PHONE_PEPPER, process.env.CLOUD_IDENTITY_TICKET_SECRET, process.env.CLOUD_MINIAPP_TICKET_SECRET, process.env.CLOUD_IDENTITY_LEASE_PRIVATE_KEY_B64, process.env.WECHAT_APPSECRET, process.env.IDENTITY_VERIFIER_POSTGRES_PASSWORD, process.env.COMMAND_WRITER_POSTGRES_PASSWORD];
-  if (!records || typeof process.env.WECHAT_APPID !== 'string' || !process.env.WECHAT_APPID.trim() || secrets.some(value => typeof value !== 'string' || value.length < 24)) return null;
+  const secrets = [process.env.CLOUD_IDENTITY_PHONE_PEPPER, process.env.CLOUD_IDENTITY_TICKET_SECRET, process.env.CLOUD_IDENTITY_LEASE_PRIVATE_KEY_B64, process.env.IDENTITY_VERIFIER_POSTGRES_PASSWORD, process.env.COMMAND_WRITER_POSTGRES_PASSWORD];
+  if (!records || secrets.some(value => typeof value !== 'string' || value.length < 24)) return null;
   let leasePrivateKey;
   try {
     leasePrivateKey = require('crypto').createPrivateKey({
@@ -172,16 +132,6 @@ function createDesktopRegistrationFromEnvironment() {
     tenantId: process.env.CLOUD_BUSINESS_TENANT_ID || 'default',
   });
   const randomId = prefix => `${prefix}-${require('crypto').randomUUID()}`;
-  const canonicalAccount = createCanonicalAccountProvisioning({
-    records, identityPool, randomId,
-    phonePepper: process.env.CLOUD_IDENTITY_PHONE_PEPPER,
-    evidenceSecret: process.env.CLOUD_IDENTITY_TICKET_SECRET,
-  });
-  if (!canonicalAccount) {
-    identityPool.end().catch(() => {});
-    writerPool.end().catch(() => {});
-    return null;
-  }
   let bootstrapAdminAccountId;
   try {
     bootstrapAdminAccountId = resolveBootstrapAdminAccountId({
@@ -201,14 +151,8 @@ function createDesktopRegistrationFromEnvironment() {
   const registration = createCloudDesktopRegistrationService({
     randomId,
     now: () => new Date(),
-    phoneVerifier: createWechatPhoneVerifier({ appId: process.env.WECHAT_APPID, appSecret: process.env.WECHAT_APPSECRET }),
-    lookupAccount: async phone => {
-      const canonical = await canonicalAccount.resolveOrProvision({
-        verifiedPhone: phone,
-        verificationEvidenceHash: verificationEvidenceHash(process.env.CLOUD_IDENTITY_TICKET_SECRET, 'wechat-desktop-phone', phone),
-      });
-      return { authorityId: canonical.authorityId, accountId: canonical.accountId, phoneHmac: canonical.phoneHmac };
-    },
+    phoneVerifier: retiredPhoneVerification,
+    lookupAccount: retiredPhoneVerification,
     ticketSecret: process.env.CLOUD_IDENTITY_TICKET_SECRET,
     leasePrivateKey,
     issueAssertion: input => identityPool.query(
@@ -299,9 +243,9 @@ function createDesktopRegistrationFromEnvironment() {
     },
   });
   const desktopPasswordAuthentication = createDesktopPasswordAuthenticationService({
-    phoneVerifier: createWechatPhoneVerifier({ appId: process.env.WECHAT_APPID, appSecret: process.env.WECHAT_APPSECRET }),
-    resolveCanonicalAccount: input => canonicalAccount.resolveOrProvision(input),
-    verificationEvidenceHash: phoneCode => verificationEvidenceHash(process.env.CLOUD_IDENTITY_TICKET_SECRET, 'wechat-desktop-password-enrollment', phoneCode),
+    phoneVerifier: retiredPhoneVerification,
+    resolveCanonicalAccount: retiredPhoneVerification,
+    verificationEvidenceHash: retiredPhoneVerification,
     inspectVerificationToken: token => registration.inspectVerificationToken(token),
     resolveActiveVerifiedPhone: async input => {
       const result = await writerPool.query(
@@ -332,34 +276,6 @@ function createDesktopRegistrationFromEnvironment() {
     readAccountContext: input => accountRepository.readContext(input),
     readAccountContextByPhoneHmac: input => accountRepository.readContextByPhoneHmac(input),
   });
-  const canonicalWechatIdentity = createCanonicalWechatIdentityService({
-    wechatVerifier: createWechatIdentityVerifier({ appId: process.env.WECHAT_APPID, appSecret: process.env.WECHAT_APPSECRET }),
-    contactHash: (type, value) => verificationEvidenceHash(process.env.CLOUD_IDENTITY_PHONE_PEPPER, `canonical-${type}`, value),
-    verificationEvidenceHash: loginCode => verificationEvidenceHash(process.env.CLOUD_MINIAPP_TICKET_SECRET, 'wechat-miniapp-login-code', loginCode),
-    resolveByContact: async input => {
-      const result = await identityPool.query(
-        'SELECT authority_id AS "authorityId", account_id AS "accountId", phone_hash AS "phoneHmac" FROM vnext_control_plane.vnext_read_canonical_account_by_verified_contact($1,$2)',
-        [input.contactType, input.contactHash],
-      );
-      return result.rows[0] || null;
-    },
-    resolveCanonicalPhone: async phoneCode => {
-      const phone = await createWechatPhoneVerifier({ appId: process.env.WECHAT_APPID, appSecret: process.env.WECHAT_APPSECRET })(phoneCode);
-      const canonical = await canonicalAccount.resolveOrProvision({
-        verifiedPhone: phone,
-        verificationEvidenceHash: verificationEvidenceHash(process.env.CLOUD_MINIAPP_TICKET_SECRET, 'wechat-miniapp-phone-code', phoneCode),
-      });
-      return canonical;
-    },
-    bind: async input => {
-      const result = await identityPool.query(
-        'SELECT authority_id AS "authorityId", account_id AS "accountId" FROM vnext_control_plane.vnext_bind_canonical_wechat_identity($1,$2,$3,$4,$5,$6,$7)',
-        [input.authorityId, input.accountId, input.openidContactId, input.openidHash, input.unionidContactId, input.unionidHash, input.verificationEvidenceHash],
-      );
-      return result.rows[0] || null;
-    },
-    randomId,
-  });
   const businessCommandWriter = createBusinessCommandWriter(writerPool);
   const businessScheduleUpdate = createBusinessScheduleUpdate({
     query: (text, values) => businessCommandWriter.query(text, values),
@@ -386,13 +302,6 @@ function createDesktopRegistrationFromEnvironment() {
   const businessTeacherLifecycleMutations = createBusinessTeacherLifecycleMutations({ query: (text, values) => businessCommandWriter.query(text, values) });
   const businessRoomLifecycleMutations = createBusinessRoomLifecycleMutations({ query: (text, values) => businessCommandWriter.query(text, values) });
   const businessCourseLifecycleMutations = createBusinessCourseLifecycleMutations({ query: (text, values) => businessCommandWriter.query(text, values) });
-  const readCanonicalByPhoneHmac = createDesktopPairingCanonicalPhoneReader({
-    query: (text, values) => writerPool.query(text, values),
-  });
-  const resolveVerifiedAccount = createDesktopPairingIdentityResolver({
-    accountRepository,
-    readCanonicalByPhoneHmac,
-  });
   return {
     registration,
     desktopCloudIdentity,
@@ -421,11 +330,6 @@ function createDesktopRegistrationFromEnvironment() {
       },
     },
     desktopTeacherSelfRegistration,
-    canonicalAccount,
-    canonicalWechatIdentity,
-    accountRepository,
-    resolveVerifiedAccount,
-    roleApplicationQuery: (text, values) => identityPool.query(text, values),
     operationAudits: createOperationAuditRepository({ query: (text, values) => writerPool.query(text, values) }),
     bootstrapAdminAccountId,
     businessCommandWriter,
@@ -444,37 +348,7 @@ function createDesktopRegistrationFromEnvironment() {
   };
 }
 
-function createMiniappCloudAccountFromEnvironment(desktopRuntime) {
-  const secrets = [process.env.CLOUD_IDENTITY_PHONE_PEPPER, process.env.CLOUD_MINIAPP_TICKET_SECRET, process.env.WECHAT_APPSECRET];
-  if (typeof process.env.WECHAT_APPID !== 'string' || !process.env.WECHAT_APPID.trim()
-    || !desktopRuntime || !desktopRuntime.canonicalWechatIdentity || typeof desktopRuntime.bootstrapAdminAccountId !== 'string' || !desktopRuntime.bootstrapAdminAccountId.trim()
-    || secrets.some(value => typeof value !== 'string' || value.length < 24)) return null;
-  return createMiniappCloudAccountService({
-    now: () => new Date(),
-    bootstrapAdminAccountId: desktopRuntime.bootstrapAdminAccountId,
-    canonicalWechatIdentity: desktopRuntime.canonicalWechatIdentity,
-    accountRepository: desktopRuntime.accountRepository,
-    ticketSecret: process.env.CLOUD_MINIAPP_TICKET_SECRET,
-  });
-}
-
 const desktopRuntime = createDesktopRegistrationFromEnvironment();
-const miniappCloudAccount = createMiniappCloudAccountFromEnvironment(desktopRuntime);
-const miniappRoleApplications = miniappCloudAccount
-  ? createMiniappRoleApplicationService({
-    now: () => new Date(),
-    randomId: prefix => `${prefix}-${require('crypto').randomUUID()}`,
-    phoneHash: phone => hmacPhone(process.env.CLOUD_IDENTITY_PHONE_PEPPER, phone),
-    cloudAccount: miniappCloudAccount,
-    repository: createMiniappRoleApplicationRepository({
-      query: desktopRuntime.roleApplicationQuery,
-      tenantId: process.env.CLOUD_BUSINESS_TENANT_ID || 'default',
-    }),
-  })
-  : null;
-const miniappArtifactDeliveries = createMiniappArtifactDeliveryRepository({
-  query: (text, values) => pool.query(text, values),
-});
 const questionAssetDeliveries = createQuestionAssetDeliveryRepository({
   query: (text, values) => pool.query(text, values),
 });
@@ -482,7 +356,6 @@ const paperExportMediaResolver = createPaperExportMediaResolver({ questionAssetD
 const storageAgent = createStorageAgentRuntimeFromEnvironment({
   env: process.env,
   query: (text, values) => pool.query(text, values),
-  artifactDeliveries: miniappArtifactDeliveries,
   questionAssetDeliveries,
 });
 const questionAuthority = createQuestionAuthorityRuntime({
@@ -496,7 +369,6 @@ const questionImportTasks = createQuestionImportTaskRepository({
 const paperExportTasks = createPaperExportTaskRepository({
   query: (text, values) => pool.query(text, values),
 });
-const personalAssetImports = createPersonalAssetImportRepository({ transaction: questionCommandTransaction });
 const billArchiveKey = process.env.CLOUD_BILL_ARCHIVE_KEY ? Buffer.from(process.env.CLOUD_BILL_ARCHIVE_KEY, 'base64') : null;
 const billArchiveTransfers = billArchiveKey && storageAgent ? createBillNasArchive({
   metadata: createBillNasMetadataRepository({ query: (text, values) => pool.query(text, values) }),
@@ -531,29 +403,6 @@ const paperExportWorker = process.env.CLOUD_PAPER_EXPORT_WORKER_ENABLED === '1' 
     canRun: () => !app.locals.financeProjectionService?.isBusy?.(),
   })
   : null;
-const desktopLoginCode = desktopRuntime?.registration
-  ? createWechatMiniappCodeService({
-    appId: process.env.WECHAT_APPID,
-    appSecret: process.env.WECHAT_APPSECRET,
-    envVersion: process.env.WECHAT_MINIAPP_LOGIN_ENV_VERSION || 'release',
-    fetchImpl: fetch,
-    now: () => new Date(),
-  })
-  : null;
-const desktopPairing = desktopRuntime?.registration && desktopRuntime?.canonicalWechatIdentity && desktopLoginCode
-  ? createDesktopPairingService({
-    now: () => new Date(),
-    randomId: prefix => `${prefix}-${require('crypto').randomUUID()}`,
-    resolveWechatIdentity: async input => {
-      const identity = await desktopRuntime.canonicalWechatIdentity.resolveOrBind(input);
-      return { authorityId: identity.authorityId, accountId: identity.accountId, phoneHmac: identity.phoneHmac };
-    },
-    resolveVerifiedAccount: input => desktopRuntime.resolveVerifiedAccount(input),
-    issueVerificationForVerifiedAccount: input => desktopRuntime.registration.issueVerificationForVerifiedAccount(input),
-    inspectVerificationToken: token => desktopRuntime.registration.inspectVerificationToken(token),
-    generateLoginCode: input => desktopLoginCode.generateDesktopLoginCode(input),
-  })
-  : null;
 const app = createCloudBusinessApp({
   operationAudits: desktopRuntime?.operationAudits || null,
   operationAuditsRequired: true,
@@ -578,11 +427,7 @@ const app = createCloudBusinessApp({
   desktopPasswordAuthentication: desktopRuntime?.desktopPasswordAuthentication || null,
   studyOwner: desktopRuntime?.studyOwner || null,
   desktopCloudIdentity: desktopRuntime?.desktopCloudIdentity || null,
-  miniappCloudAccount,
-  miniappRoleApplications,
-  miniappArtifactDeliveries,
   questionAssetDeliveries,
-  personalAssetImports,
   personalFinance,
   financeMaterializations: require('./src/financeMaterializationRepository').createFinanceMaterializationRepository({ query: (text, values) => pool.query(text, values), rulesVersion: require('./src/financeMaterializationService').financeRulesVersion() }),
   financeWorkAllowed: () => !paperExportWorker?.isRunning(),
@@ -595,7 +440,6 @@ const app = createCloudBusinessApp({
   encryptedStorageRelay,
   storageAgentKeyFingerprint,
   storageAgentPublicKey: storageAgentKeyFingerprint ? process.env.CLOUD_STORAGE_AGENT_PUBLIC_KEY : null,
-  desktopPairing,
   businessTenantId: process.env.CLOUD_BUSINESS_TENANT_ID || 'default',
 });
 const server = app.listen(port, '0.0.0.0', () => console.log(`cloud business API listening on ${port}`));

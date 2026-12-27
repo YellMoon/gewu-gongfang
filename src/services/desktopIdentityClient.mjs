@@ -517,43 +517,6 @@ export function createDesktopIdentityClient({
     }
   }
 
-  async function beginUnifiedOnlineRegistration({ baseUrl, deviceName, idempotencyKey } = {}) {
-    offlineLoginCredentials.clear();
-    if (typeof desktopIdentity.beginUnifiedOnlineRegistration !== 'function') {
-      throw identityError('DESKTOP_UNIFIED_ONLINE_REGISTRATION_UNAVAILABLE');
-    }
-    const normalizedUrl = normalizedBaseUrl(baseUrl);
-    const normalizedIdempotencyKey = String(idempotencyKey || '').trim();
-    if (!normalizedIdempotencyKey || normalizedIdempotencyKey.length > 256) {
-      throw identityError('DESKTOP_UNIFIED_ONLINE_REGISTRATION_CONTEXT_INVALID');
-    }
-    const publicIdentity = await desktopIdentity.beginUnifiedOnlineRegistration({ deviceName });
-    const started = await request(fetchImpl, normalizedUrl, '/api/desktop/pairing/start', {
-      method: 'POST',
-      body: {
-        installationId: publicIdentity.deviceId,
-        installationPublicKey: publicIdentity.publicKey,
-        idempotencyKey: normalizedIdempotencyKey,
-      },
-    });
-    const qrImageDataUrl = typeof started?.qrImageDataUrl === 'string' ? started.qrImageDataUrl : '';
-    if (!started?.pairingId || !started?.pairingSecret || !started?.expiresAt
-      || qrImageDataUrl.length > 8 * 1024 * 1024
-      || !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/u.test(qrImageDataUrl)) {
-      throw identityError('DESKTOP_UNIFIED_ONLINE_PAIRING_INVALID');
-    }
-    return Object.freeze({
-      baseUrl: normalizedUrl,
-      publicIdentity: Object.freeze({ ...publicIdentity }),
-      idempotencyKey: normalizedIdempotencyKey,
-      status: 'awaiting_online_verification',
-      pairingId: String(started.pairingId),
-      pairingSecret: String(started.pairingSecret),
-      expiresAt: String(started.expiresAt),
-      qrImageDataUrl,
-    });
-  }
-
   async function beginPasswordVerification({ baseUrl, deviceName, idempotencyKey, loginType, login, password } = {}) {
     offlineLoginCredentials.clear();
     if (typeof desktopIdentity.beginUnifiedOnlineRegistration !== 'function') {
@@ -590,61 +553,6 @@ export function createDesktopIdentityClient({
       deviceChallenge: String(verified.deviceChallenge),
       desktopAccess,
     });
-  }
-
-  async function beginPasswordEnrollment({ baseUrl, deviceName, idempotencyKey, phoneCode, loginName, password } = {}) {
-    if (typeof desktopIdentity.beginUnifiedOnlineRegistration !== 'function') {
-      throw identityError('DESKTOP_UNIFIED_ONLINE_REGISTRATION_UNAVAILABLE');
-    }
-    const normalizedUrl = normalizedBaseUrl(baseUrl);
-    const normalizedIdempotencyKey = String(idempotencyKey || '').trim();
-    const normalizedPhoneCode = String(phoneCode || '').trim();
-    if (!normalizedIdempotencyKey || normalizedIdempotencyKey.length > 256 || !normalizedPhoneCode || normalizedPhoneCode.length > 8192
-      || !(loginName === null || (typeof loginName === 'string' && loginName === loginName.trim() && loginName.length > 0 && loginName.length <= 64))
-      || typeof password !== 'string' || password.length === 0 || password.length > 1024) {
-      throw identityError('DESKTOP_PASSWORD_ENROLLMENT_INPUT_INVALID');
-    }
-    const enrolled = await request(fetchImpl, normalizedUrl, '/api/desktop/password-enrollment', {
-      method: 'POST',
-      body: { phoneCode: normalizedPhoneCode, loginName, password },
-    });
-    if (!enrolled?.verificationToken || !enrolled?.deviceChallenge) {
-      throw identityError('DESKTOP_PASSWORD_ENROLLMENT_INVALID');
-    }
-    const desktopAccess = await readVerifiedDesktopAccess(normalizedUrl, enrolled.verificationToken);
-    const publicIdentity = await desktopIdentity.beginUnifiedOnlineRegistration({ deviceName });
-    if (!publicIdentity?.deviceId || !publicIdentity?.publicKey || !publicIdentity?.keyFingerprint) {
-      throw identityError('DESKTOP_UNIFIED_ONLINE_REGISTRATION_CONTEXT_INVALID');
-    }
-    return Object.freeze({
-      baseUrl: normalizedUrl,
-      publicIdentity: Object.freeze({ ...publicIdentity }),
-      idempotencyKey: normalizedIdempotencyKey,
-      status: 'verified',
-      verificationToken: String(enrolled.verificationToken),
-      deviceChallenge: String(enrolled.deviceChallenge),
-      desktopAccess,
-    });
-  }
-
-  async function enrollPasswordForVerifiedRegistration({ pending, loginName, password } = {}) {
-    if (!pending?.baseUrl || !pending?.verificationToken || !pending?.deviceChallenge
-      || pending?.status !== 'verified' || pending?.recovery === true) {
-      throw identityError('DESKTOP_PASSWORD_ENROLLMENT_CONTEXT_INVALID');
-    }
-    if (!(loginName === null || (typeof loginName === 'string' && loginName === loginName.trim() && loginName.length > 0 && loginName.length <= 64))
-      || typeof password !== 'string' || password.length === 0 || password.length > 1024) {
-      throw identityError('DESKTOP_PASSWORD_ENROLLMENT_INPUT_INVALID');
-    }
-    const enrolled = await request(fetchImpl, pending.baseUrl, '/api/desktop/password-enrollment-from-verification', {
-      method: 'POST',
-      body: { verificationToken: pending.verificationToken, loginName, password },
-    });
-    if (!enrolled?.verificationToken || !enrolled?.deviceChallenge
-      || enrolled.verificationToken !== pending.verificationToken || enrolled.deviceChallenge !== pending.deviceChallenge) {
-      throw identityError('DESKTOP_PASSWORD_ENROLLMENT_INVALID');
-    }
-    return Object.freeze({ ...pending, cloudPasswordEnrolled: true });
   }
 
   async function readVerifiedDesktopAccess(baseUrl, verificationToken) {
@@ -689,27 +597,6 @@ export function createDesktopIdentityClient({
       replayed: registered.replayed,
       desktopAccess: Object.freeze({ access: 'allowed', roles: Object.freeze(['teacher']), teacherId: registered.teacherId,
         ...(pending.desktopAccess?.deviceNameSupported === true ? { deviceNameSupported: true } : {}) }),
-    });
-  }
-
-  async function pollUnifiedOnlineRegistration(pending) {
-    if (!pending?.baseUrl || !pending?.pairingId || !pending?.pairingSecret || !pending?.publicIdentity
-      || !pending?.idempotencyKey) {
-      throw identityError('DESKTOP_UNIFIED_ONLINE_REGISTRATION_CONTEXT_INVALID');
-    }
-    const data = await request(fetchImpl, pending.baseUrl,
-      `/api/desktop/pairing/${encodeURIComponent(pending.pairingId)}?secret=${encodeURIComponent(pending.pairingSecret)}`);
-    if (data?.status === 'awaiting_online_verification') return Object.freeze({ ...pending, status: data.status });
-    if (data?.status !== 'verified' || !data.verificationToken || !data.deviceChallenge) {
-      throw identityError('DESKTOP_UNIFIED_ONLINE_PAIRING_INVALID');
-    }
-    const desktopAccess = await readVerifiedDesktopAccess(pending.baseUrl, data.verificationToken);
-    return Object.freeze({
-      ...pending,
-      status: 'verified',
-      verificationToken: String(data.verificationToken),
-      deviceChallenge: String(data.deviceChallenge),
-      desktopAccess,
     });
   }
 
@@ -771,7 +658,7 @@ export function createDesktopIdentityClient({
       userId: context.accountId,
       keyFingerprint: pending.publicIdentity.keyFingerprint,
       status: 'active',
-      authorizationSource: 'wechat_phone',
+      authorizationSource: 'desktop_password',
       credentialVersion: 1,
       lastPhoneVerifiedAt,
       phoneReverifyDueAt: context.expiresAt,
@@ -1250,7 +1137,8 @@ export function createDesktopIdentityClient({
     stillActive();
     onStage?.('select');
     const file = batch
-      ? await studyLan.selectAndHash({ batchId: batch.batchId, id: batch.id })
+      ? await studyLan.selectAndHash({ batchId: batch.batchId, id: batch.id,
+        ...(batch.revision ? { revision: batch.revision, questionId: id } : {}) })
       : await studyLan.selectAndHash();
     if (!file) throw identityError('STUDY_LAN_CANCELLED');
     try {
@@ -1462,9 +1350,7 @@ export function createDesktopIdentityClient({
 
   return Object.freeze({
     loginOffline,
-    beginPasswordEnrollment,
     beginPasswordVerification,
-    beginUnifiedOnlineRegistration,
     createCloudCourse,
     createCloudInstitution,
     createCloudPayment: paymentMutations.create,
@@ -1492,14 +1378,12 @@ export function createDesktopIdentityClient({
     deleteCloudSchool,
     completeUnifiedOnlineRegistration,
     ensureOnlineSession,
-    enrollPasswordForVerifiedRegistration,
     registerTeacherForVerifiedRegistration,
     listCloudBusinessProjection,
     readCloudQuestionAsset,
     listCloudQuestions,
     listCloudSchedules,
     lock,
-    pollUnifiedOnlineRegistration,
     registerUnifiedDesktopOnline,
     status: () => desktopIdentity.status(),
     switchRole,

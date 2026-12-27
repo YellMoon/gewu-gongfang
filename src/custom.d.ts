@@ -94,6 +94,7 @@ interface Window {
     unlockOffline(input: { loginType: 'phone' | 'account_name'; login: string; password: string }): Promise<any>;
   };
   studyLan?: {
+    lecture(): Promise<{batchId:string;sourceFileName:string;bytes:Uint8Array} | null>;
     folder(input: { token: string }): Promise<StudyFolder | null>;
     selectAndHash(batch?: { batchId: string; id: string }): Promise<{ id: string; bytes: number } | null>;
     write(id: string, input: { questionId: string; token: string }): Promise<{ ticket: string }>;
@@ -112,7 +113,7 @@ interface Window {
     manageStudy(input: { resource: 'questions'; action: 'folder' }): Promise<StudyFolder | null>;
     manageStudy(input: { resource: 'questions'; id: string } & (
       { action: 'get' | 'unbind' } | { action: 'share'; shared: boolean }
-      | { action: 'upload'; signal?: AbortSignal; batch?: { batchId: string; id: string }; replace: boolean;
+      | { action: 'upload'; signal?: AbortSignal; batch?: { batchId: string; id: string; revision?: string }; replace: boolean;
         onStage?: (stage: 'select' | 'write' | 'complete') => void }
     )): Promise<{ shared: boolean; hasVideo: boolean }>;
     listCloudBusinessProjection(options?: { module?: 'courses' | 'schedules' }): Promise<{

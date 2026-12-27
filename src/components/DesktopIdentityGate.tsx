@@ -18,7 +18,6 @@ import {
   LockOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
-  WechatOutlined,
 } from '@ant-design/icons';
 import { getRuntimeConfig } from '../services/runtimeConfigClient';
 import { resolveDesktopIdentityBaseUrl } from '../services/managedSyncConfig.mjs';
@@ -45,7 +44,7 @@ import './DesktopIdentityGate.css';
 import DesktopAutoSync from './DesktopAutoSync';
 
 const BusinessApp = React.lazy(() => import('../App'));
-const { Paragraph, Text, Title } = Typography;
+const { Text, Title } = Typography;
 
 type GateState = {
   kind: string;
@@ -87,21 +86,15 @@ const DesktopIdentityGate: React.FC = () => {
   const [accountLogin, setAccountLogin] = useState(() => loadRememberedLogin()?.value || '');
   const [accountLoginFocused, setAccountLoginFocused] = useState(false);
   const [accountPassword, setAccountPassword] = useState('');
-  const [cloudLoginName, setCloudLoginName] = useState('');
-  const [cloudPassword, setCloudPassword] = useState('');
-  const [cloudPasswordAgain, setCloudPasswordAgain] = useState('');
   const [teacherRegistrationName, setTeacherRegistrationName] = useState('');
   const [teacherRegistrationSubject, setTeacherRegistrationSubject] = useState('');
   const [busy, setBusy] = useState(false);
-  const [polling, setPolling] = useState(false);
   const [runtimeSuspended, setRuntimeSuspended] = useState(false);
   const [error, setError] = useState('');
   const [initializationAttempt, setInitializationAttempt] = useState(0);
   const clientRef = useRef<any>(null);
   const onlineSessionRef = useRef<any>(null);
   const currentPartitionRef = useRef<string | null>(null);
-  const pollingFlowRef = useRef<number | null>(null);
-  const registrationFlowRef = useRef(0);
   const automaticRegistrationRef = useRef<string | null>(null);
   const roleSwitchBusyRef = useRef(false);
   const runtimeEpochRef = useRef(0);
@@ -109,14 +102,8 @@ const DesktopIdentityGate: React.FC = () => {
   const [roleSwitchRecovery, setRoleSwitchRecovery] = useState<{ userId: string; activeRole: string } | null>(null);
 
   const clearPendingVerificationState = useCallback(() => {
-    registrationFlowRef.current += 1;
-    pollingFlowRef.current = null;
-    setPolling(false);
     setPending(null);
     setAccountPassword('');
-    setCloudLoginName('');
-    setCloudPassword('');
-    setCloudPasswordAgain('');
     setTeacherRegistrationName('');
     setTeacherRegistrationSubject('');
   }, []);
@@ -459,32 +446,6 @@ const DesktopIdentityGate: React.FC = () => {
     };
   }, [acceptRuntime, initializationAttempt, suspendBusinessMemory, secureRelock]);
 
-  const pollRegistration = useCallback(async () => {
-    if (!pending || pollingFlowRef.current === registrationFlowRef.current || !clientRef.current) return;
-    const flowId = registrationFlowRef.current;
-    pollingFlowRef.current = flowId;
-    setPolling(true);
-    try {
-      const next = await clientRef.current.pollUnifiedOnlineRegistration(pending);
-      if (registrationFlowRef.current === flowId) {
-        setPending(next);
-        setError('');
-      }
-    } catch (caught) {
-      if (registrationFlowRef.current === flowId) setError(messageForError(caught));
-    } finally {
-      if (pollingFlowRef.current === flowId) pollingFlowRef.current = null;
-      if (registrationFlowRef.current === flowId) setPolling(false);
-    }
-  }, [pending]);
-
-  useEffect(() => {
-    const waitingForVerification = pending?.status === 'awaiting_online_verification';
-    if (!waitingForVerification) return undefined;
-    const timer = window.setInterval(() => { void pollRegistration(); }, 3000);
-    return () => window.clearInterval(timer);
-  }, [pending?.status, pollRegistration]);
-
   const renewSessionSilently = useCallback(async () => {
     if (!browserOnline() || roleSwitchRecoveryRef.current) return false;
     const epoch = runtimeEpochRef.current;
@@ -595,30 +556,7 @@ const DesktopIdentityGate: React.FC = () => {
     return () => window.removeEventListener('online', onNetworkChange);
   }, [gateState.kind, retryInitialization]);
 
-  const beginRegistration = async () => {
-    registrationFlowRef.current += 1;
-    setBusy(true);
-    setError('');
-    try {
-      if (gateState.kind === 'registration-interrupted') await clientRef.current.lock();
-      const randomPart = window.crypto?.randomUUID?.() || (String(Date.now()) + '-' + String(Math.random()));
-      const started = await clientRef.current.beginUnifiedOnlineRegistration({
-        baseUrl,
-        idempotencyKey: 'desktop-registration-' + randomPart,
-      });
-      setPending(started);
-      setGateState({ kind: 'registration-active' });
-    } catch (caught) {
-      try { await clientRef.current?.lock(); } catch (_cleanupError) { /* best effort */ }
-      setPending(null);
-      setError(messageForError(caught));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const beginPasswordVerification = async () => {
-    registrationFlowRef.current += 1;
     setBusy(true);
     setError('');
     const credentials = { loginType: accountLoginType, login: accountLogin, password: accountPassword };
@@ -675,26 +613,10 @@ const DesktopIdentityGate: React.FC = () => {
   };
 
   const completeRegistration = useCallback(async (registrationPending = pending) => {
-    const passwordEnrollmentRequested = Boolean(cloudLoginName || cloudPassword || cloudPasswordAgain);
-    const canEnrollCloudPassword = registrationPending?.pairingId && registrationPending?.status === 'verified' && registrationPending?.recovery !== true;
-    if (passwordEnrollmentRequested && !canEnrollCloudPassword) {
-      setError('\u6682\u65f6\u65e0\u6cd5\u8bbe\u7f6e\u8d26\u53f7\u5bc6\u7801\u3002');
-      return;
-    }
-    if (passwordEnrollmentRequested && (!cloudPassword || cloudPassword !== cloudPasswordAgain)) {
-      setError('\u4e24\u6b21\u8f93\u5165\u7684\u4e91\u7aef\u8d26\u53f7\u5bc6\u7801\u4e0d\u4e00\u81f4\u3002');
-      return;
-    }
     setBusy(true);
     setError('');
     try {
-      const verifiedPending = passwordEnrollmentRequested
-        ? await clientRef.current.enrollPasswordForVerifiedRegistration({ pending: registrationPending, loginName: cloudLoginName || null, password: cloudPassword })
-        : registrationPending;
-      const result = await clientRef.current.completeUnifiedOnlineRegistration({ pending: verifiedPending });
-      setCloudLoginName('');
-      setCloudPassword('');
-      setCloudPasswordAgain('');
+      const result = await clientRef.current.completeUnifiedOnlineRegistration({ pending: registrationPending });
       const recovery = roleSwitchRecoveryRef.current;
       if (recovery) {
         if (result.session?.userId !== recovery.userId || result.gateState?.userId !== recovery.userId) {
@@ -718,11 +640,9 @@ const DesktopIdentityGate: React.FC = () => {
       }
       setError(messageForError(caught));
     } finally {
-      setCloudPassword('');
-      setCloudPasswordAgain('');
       setBusy(false);
     }
-  }, [pending, cloudLoginName, cloudPassword, cloudPasswordAgain, acceptRuntime, baseUrl, installSwitchedRuntime, clearPendingVerificationState, secureRelock]);
+  }, [pending, acceptRuntime, baseUrl, installSwitchedRuntime, clearPendingVerificationState, secureRelock]);
 
   useEffect(() => {
     if (!claimAutomaticDesktopRegistration({ pending, attemptRef: automaticRegistrationRef })) return;
@@ -767,8 +687,6 @@ const DesktopIdentityGate: React.FC = () => {
   };
 
   const returnToPasswordLogin = async () => {
-    registrationFlowRef.current += 1;
-    setPolling(false);
     setBusy(true);
     setError('');
     try {
@@ -832,7 +750,6 @@ const DesktopIdentityGate: React.FC = () => {
   const renderRegistration = () => {
     if (!pending) {
       return (
-        <>
           <form className="desktop-identity-password-form" onSubmit={event => {
             event.preventDefault();
             void beginPasswordVerification();
@@ -847,9 +764,6 @@ const DesktopIdentityGate: React.FC = () => {
               <Button type="primary" htmlType="submit" loading={busy} block>{'\u5bc6\u7801\u767b\u5f55'}</Button>
             </Space>
           </form>
-          <Divider />
-          <Button icon={<WechatOutlined />} loading={busy} disabled={!browserOnline()} onClick={beginRegistration} block>{'\u5fae\u4fe1\u626b\u7801\u767b\u5f55'}</Button>
-        </>
       );
     }
     if (pending?.status === 'verified' && pending?.verificationToken) {
@@ -862,7 +776,6 @@ const DesktopIdentityGate: React.FC = () => {
           </>
         );
       }
-      const canEnrollCloudPassword = !desktopAccessAllowed && pending?.pairingId && pending?.recovery !== true;
       const teacherRegistrationRequired = pending?.desktopAccess?.access === 'teacher_registration_required';
       return (
         <>
@@ -872,13 +785,6 @@ const DesktopIdentityGate: React.FC = () => {
             message={desktopAccessAllowed ? '\u767b\u5f55\u6210\u529f' : '\u586b\u5199\u6559\u5e08\u4fe1\u606f'}
             description={desktopAccessAllowed ? '\u6b63\u5728\u51c6\u5907\u5de5\u4f5c\u53f0\u3002' : '\u5b8c\u6210\u540e\u5373\u53ef\u8fdb\u5165\u683c\u7269\u5de5\u574a\u3002'}
           />
-          {canEnrollCloudPassword && (
-            <>
-              <Input value={cloudLoginName} onChange={event => setCloudLoginName(event.target.value)} placeholder={'\u8bbe\u7f6e\u8d26\u53f7\u540d\uff08\u53ef\u9009\uff09'} maxLength={64} />
-              <Input.Password prefix={<SafetyCertificateOutlined />} visibilityToggle value={cloudPassword} onChange={event => setCloudPassword(event.target.value)} placeholder={'\u8bbe\u7f6e\u767b\u5f55\u5bc6\u7801'} />
-              <Input.Password prefix={<SafetyCertificateOutlined />} visibilityToggle value={cloudPasswordAgain} onChange={event => setCloudPasswordAgain(event.target.value)} placeholder={'\u518d\u6b21\u8f93\u5165\u767b\u5f55\u5bc6\u7801'} />
-            </>
-          )}
           {desktopAccessAllowed && error && !busy && (
             <Button type="primary" onClick={() => { void completeRegistration(); }} block>{'\u91cd\u8bd5\u767b\u5f55'}</Button>
           )}
@@ -893,14 +799,7 @@ const DesktopIdentityGate: React.FC = () => {
         </>
       );
     }
-    return (
-      <>
-        <Paragraph className="desktop-identity-copy">{'\u8bf7\u5728\u5fae\u4fe1\u4e2d\u786e\u8ba4\u767b\u5f55\u3002'}</Paragraph>
-        {pending.qrImageDataUrl ? <div className="desktop-identity-qr"><img src={pending.qrImageDataUrl} width={196} height={196} alt={'\u5fae\u4fe1\u767b\u5f55\u4e8c\u7ef4\u7801'} /></div> : null}
-        <Button icon={<ReloadOutlined />} loading={polling} onClick={pollRegistration} block>{'\u5237\u65b0\u767b\u5f55\u72b6\u6001'}</Button>
-        <Button loading={busy} onClick={returnToPasswordLogin} block>{'\u8fd4\u56de\u5bc6\u7801\u767b\u5f55'}</Button>
-      </>
-    );
+    return <Button loading={busy} onClick={returnToPasswordLogin} block>{'\u8fd4\u56de\u5bc6\u7801\u767b\u5f55'}</Button>;
   };
   if (canStartBusinessRuntime({ gateState })) {
     const eligibleRoles = onlineSession?.session?.eligibleRoles || gateState.eligibleRoles || [];
@@ -963,7 +862,7 @@ const DesktopIdentityGate: React.FC = () => {
           {roleSwitchRecovery && (
             <>
               <Alert type="info" showIcon message={`重新验证后切换为${roleLabel(roleSwitchRecovery.activeRole)}`}
-                description="请使用切换前的同一账号，通过密码或微信登录。验证成功后将自动完成身份切换。" />
+                description="请用原账号和密码重新登录后将自动切换身份。" />
               <Button disabled={busy} onClick={cancelRoleSwitch} block>取消身份切换</Button>
             </>
           )}
@@ -980,7 +879,7 @@ const DesktopIdentityGate: React.FC = () => {
             </>
           )}
           {gateState.kind === 'upgrade-required' && (
-            <Alert type="warning" showIcon message={'\u8bf7\u91cd\u65b0\u767b\u5f55'} description={'\u6b64\u7535\u8111\u4f7f\u7528\u7684\u662f\u65e7\u7248\u767b\u5f55\u4fe1\u606f\uff0c\u8bf7\u8054\u7f51\u540e\u4f7f\u7528\u5fae\u4fe1\u6216\u5bc6\u7801\u91cd\u65b0\u767b\u5f55\u3002'} />
+            <Alert type="warning" showIcon message={'\u8bf7\u91cd\u65b0\u767b\u5f55'} description={'\u6b64\u7535\u8111\u4f7f\u7528\u7684\u662f\u65e7\u7248\u767b\u5f55\u4fe1\u606f\uff0c\u8bf7\u8054\u7f51\u540e\u4f7f\u7528\u5bc6\u7801\u91cd\u65b0\u767b\u5f55\u3002'} />
           )}
           {showLoginMethods && renderRegistration()}
           {gateState.kind === 'offline-blocked' && (

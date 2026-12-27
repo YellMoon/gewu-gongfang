@@ -43,8 +43,6 @@ const { JSDOM } = require('jsdom');
       if (failure === 'network') throw new Error('Failed to fetch');
       return { status: 'verified', verificationToken: 'fresh-' + ++verificationSequence, desktopAccess: { access: failure === 'visitor' ? 'teacher_registration_required' : 'allowed' } };
     },
-    beginUnifiedOnlineRegistration: async () => ({ status: 'awaiting_online_verification', pairingId: 'qr' }),
-    pollUnifiedOnlineRegistration: async () => ({ status: 'verified', verificationToken: 'qr-fresh-' + now, desktopAccess: { access: 'allowed' } }),
     completeUnifiedOnlineRegistration: async () => { authenticatedAt = now; current = runtime(); return current; },
   };
   window.desktopIdentity = {};
@@ -98,7 +96,7 @@ const { JSDOM } = require('jsdom');
     assert.match(document.body.textContent, /重新验证.*超级管理员/, 'after two minutes the role switch must open an actionable authentication flow');
     assert.equal(switches.length, 1, 'repeated clicks must not duplicate the expired switch');
     assert.equal(document.querySelector('#business'), null, 'business runtime must be suspended during authentication');
-    assert(buttons.has('密码登录') && buttons.has('微信扫码登录'));
+    assert(buttons.has('密码登录') && !buttons.has('微信扫码登录'));
     failure = 'password';
     await click('密码登录');
     assert.match(document.body.textContent, /账号或密码不正确/);
@@ -132,10 +130,9 @@ const { JSDOM } = require('jsdom');
     assert(document.querySelector('#business'));
     now += 120001;
     await click('切换为超级管理员');
-    await click('微信扫码登录');
-    await click('刷新登录状态');
+    await click('密码登录');
     assert.equal(switches.at(-1).userId, 'other');
-    assert.equal(current.session.activeRole, 'super_admin', 'fresh WeChat authentication must finish the same intended switch');
+    assert.equal(current.session.activeRole, 'super_admin', 'fresh password authentication must finish the same intended switch');
     failure = 'rotated';
     await click('切换为老师');
     assert.equal(document.querySelector('#business'), null, 'a rotated cloud session cannot restore its revoked predecessor');

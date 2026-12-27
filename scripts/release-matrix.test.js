@@ -4,6 +4,8 @@ const os = require('os');
 const path = require('path');
 const matrix = require('./release-matrix');
 
+// Tests own their ledger; never inherit a CI deployment's active path.
+delete process.env.GEWU_RELEASE_MANIFEST_PATH;
 const runtimeParserSha256 = 'f'.repeat(64);
 const runtimeReceiptEvidence = Object.freeze({
   receiptId: 'storage_runtime_receipt_abcdefgh',
@@ -15,11 +17,13 @@ const runtimeReceiptEvidence = Object.freeze({
 });
 
 const targets = matrix.DEFAULT_TARGETS;
+const cloudEvidence = 'test cloud; miniappRetired=true; miniappRetirementSha256=' + 'a'.repeat(64) + ';';
+assert.deepStrictEqual(targets, ['desktop', 'cloud_business', 'storage_proxy']);
+assert.deepStrictEqual(matrix.DESKTOP_PREREQUISITE_TARGETS, ['cloud_business', 'storage_proxy']);
 const versions = {
   desktop: '7.2.0',
   cloud_business: '7.1.9',
   storage_proxy: '7.0.4',
-  miniapp: '7.3.1',
 };
 const manifest = matrix.createReleaseManifest({ componentVersions: versions, commit: 'abc123' });
 const reviewedCompatibility = matrix.readCompatibilityDeclaration();
@@ -36,7 +40,7 @@ matrix.recordReceipt(currentStorageManifest, {
   evidence: 'test fixture: independently released storage keeps the reviewed protocol and parser proof',
 });
 assert.deepStrictEqual(matrix.validateManifest(currentStorageManifest).issues, [],
-  'the reviewed 8.8.3 runtime must not require an unrelated NAS upgrade for a desktop or miniapp fix');
+  'the reviewed 8.8.3 runtime must not require an unrelated NAS upgrade for a desktop fix');
 const deployedStorageManifest = matrix.createReleaseManifest({
   componentVersions: { ...versions, storage_proxy: '8.8.4' },
   commit: 'verified-nas-884-deployment',
@@ -75,7 +79,7 @@ assert.throws(() => matrix.recordReceipt(matrix.createReleaseManifest({
   evidence: 'unreviewed future runtime',
 }), /runtime version is not approved/i, 'reviewing 8.8.4 must not approve future runtime versions');
 
-assert.deepStrictEqual(reviewedCompatibility.contracts.questionRichTables.participants, ['desktop', 'cloud_business', 'miniapp', 'storage_proxy']);
+assert.deepStrictEqual(reviewedCompatibility.contracts.questionRichTables.participants, ['desktop', 'cloud_business', 'storage_proxy']);
 assert.strictEqual(reviewedCompatibility.contracts.questionRichTables.version, '1');
 assert.match(reviewedCompatibility.contracts.questionRichTables.rule, /before activating the parser revision/);
 assert.match(reviewedCompatibility.contracts.questionRichTables.rule, /old readers cannot consume/);
@@ -83,8 +87,8 @@ assert.deepStrictEqual(
   reviewedCompatibility.contracts.desktopCloudSession,
   {
     version: '2',
-    participants: ['desktop', 'cloud_business', 'miniapp'],
-    rule: 'desktop login verifies the cloud account before silently registering the device and installation; an authenticated miniapp session can confirm pairing without a second phone proof; restart challenges and role switching are cloud-authoritative',
+    participants: ['desktop', 'cloud_business'],
+    rule: 'desktop login verifies the cloud account before silently registering the device and installation; restart challenges and role switching are cloud-authoritative',
   },
   'desktop session and silent device registration compatibility must be reviewed independently of component versions',
 );
@@ -92,16 +96,16 @@ assert.deepStrictEqual(
   reviewedCompatibility.contracts.questionBankBrowse,
   {
     version: '1',
-    participants: ['desktop', 'cloud_business', 'miniapp'],
-    rule: 'desktop and miniapp render the same cloud-authoritative question structure, option semantics, filters, basket identities, answers, explanations, and source metadata',
+    participants: ['desktop', 'cloud_business'],
+    rule: 'desktop renders the cloud-authoritative question structure, option semantics, filters, basket identities, answers, explanations, and source metadata',
   },
-  'cross-end question browsing and basket semantics must be part of the reviewed compatibility declaration',
+  'desktop question browsing and basket semantics must be part of the reviewed compatibility declaration',
 );
 assert.deepStrictEqual(
   reviewedCompatibility.contracts.identityRoleModel,
   {
     version: '2',
-    participants: ['desktop', 'cloud_business', 'miniapp'],
+    participants: ['desktop', 'cloud_business'],
     rule: 'formal grants are exactly super_admin, teacher, student, and family_member; visitor has no formal grant; family_member keeps guardian-scoped linked-student data access',
   },
   'the family-member grant and visitor no-grant model must be reviewed across every identity consumer',
@@ -273,21 +277,20 @@ for (const target of targets) {
   matrix.recordReceipt(manifest, {
     target,
     version: versions[target],
-    evidence: `${target} receipt`,
+    evidence: target === 'cloud_business' ? cloudEvidence : `${target} receipt`,
     ...(target === 'storage_proxy' ? {
       runtimeVersion: '8.8.2',
       runtimeContracts: { questionPaperExport: '3', storageAgentTransport: '3', questionImportParserProof: '1' },
       parserSha256: runtimeParserSha256,
       runtimeReceipt: runtimeReceiptEvidence,
     } : {}),
-    ...(target === 'miniapp' ? { releaseLevel: 'development' } : {}),
   });
 }
-assert.strictEqual(matrix.isReleaseComplete(manifest), false, 'a development miniapp upload is not a formal completion');
-matrix.recordReceipt(manifest, {
-  target: 'miniapp', version: versions.miniapp, evidence: 'WeChat production release', releaseLevel: 'production',
-});
-assert.strictEqual(matrix.isReleaseComplete(manifest), true, 'a production receipt completes the compatible component matrix');
+assert.strictEqual(matrix.isReleaseComplete(manifest), true, 'cloud, storage and desktop receipts complete the release');
+assert.throws(() => matrix.recordReceipt(manifest, { target: 'miniapp', evidence: 'retired' }), /Unknown release target/);
+assert.strictEqual(reviewedCompatibility.contracts.studyLectureIntake.version, '1');
+assert.match(reviewedCompatibility.contracts.studyLectureIntake.rule, /cloud 10\.0\.0 before desktop 8\.45\.0/);
+assert.ok(!Object.values(reviewedCompatibility.contracts).some(c => c.participants.includes('miniapp')));
 assert.strictEqual(matrix.isCompletedHistoricalManifest(manifest), true,
   'historical archival must check every target against its own component version');
 
@@ -332,18 +335,17 @@ assertForgedReceiptRejected({
   issue: /receipt compatibility must match/i,
   message: 'a persisted verified receipt with mismatched compatibility must be rejected',
 });
-assertForgedReceiptRejected({
-  target: 'miniapp',
-  mutate: receipt => { delete receipt.releaseLevel; },
-  issue: /miniapp release receipt must declare development or production/i,
-  message: 'a persisted verified miniapp receipt without releaseLevel must be rejected',
-});
-assertForgedReceiptRejected({
-  target: 'miniapp',
-  mutate: receipt => { receipt.releaseLevel = 'staging'; },
-  issue: /miniapp release receipt must declare development or production/i,
-  message: 'a persisted verified miniapp receipt with an unknown releaseLevel must be rejected',
-});
+for (const evidence of ['health only', cloudEvidence.replace('true', 'false'), cloudEvidence.slice(0, -3)]) {
+  assertForgedReceiptRejected({
+    target: 'cloud_business',
+    mutate: receipt => { receipt.evidence = evidence; },
+    issue: /verified miniapp retirement evidence/i,
+    message: 'a cloud receipt must attest the retired endpoints',
+  });
+}
+const oldClient = copyManifest(manifest);
+oldClient.targets.miniapp = { status: 'pending' };
+assert.strictEqual(matrix.isReleaseComplete(oldClient), false);
 
 assert.throws(
   () => matrix.recordReceipt(matrix.createReleaseManifest({ componentVersions: versions, commit: 'blank-evidence' }), {
@@ -368,7 +370,6 @@ try {
       desktop: 'package.json',
       cloud_business: 'cloud-business-api/package.json',
       storage_proxy: 'storage-agent/package.json',
-      miniapp: 'miniapp/package.json',
     }[target];
     const absolutePath = path.join(fixtureRoot, relativePath);
     fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
@@ -381,7 +382,7 @@ try {
   const localMatrix = matrix.assertSourceVersionMatrix(matrix.readSourceVersionMatrix({ rootDir: fixtureRoot }));
   assert.deepStrictEqual(localMatrix, versions, 'source packages may intentionally have different component versions');
   const manifestPath = matrix.defaultManifestPath(fixtureRoot);
-  assert.match(manifestPath, /desktop-7\.2\.0__cloud-business-7\.1\.9__storage-proxy-7\.0\.4__miniapp-7\.3\.1/,
+  assert.match(manifestPath, /desktop-7\.2\.0__cloud-business-7\.1\.9__storage-proxy-7\.0\.4/,
     'the default ledger path is isolated by the entire component version matrix');
   const writePaths = [];
   const renamePairs = [];
@@ -428,11 +429,11 @@ try {
   assert.throws(() => matrix.assertReleaseTarget({ rootDir: fixtureRoot, manifestPath, target: 'desktop' }), /uncommitted source/i);
   childProcess.execFileSync('git', ['restore', 'package.json'], { cwd: fixtureRoot, stdio: 'ignore' });
   const pending = matrix.readManifest(manifestPath);
-  for (const target of ['cloud_business', 'storage_proxy', 'miniapp']) {
+  for (const target of ['cloud_business', 'storage_proxy']) {
     matrix.recordReceipt(pending, {
       target,
       version: versions[target],
-      evidence: `${target} compatible`,
+      evidence: target === 'cloud_business' ? cloudEvidence : `${target} compatible`,
       ...(target === 'storage_proxy' ? {
         runtimeVersion: '8.8.2',
         runtimeContracts: { questionPaperExport: '3', storageAgentTransport: '3', questionImportParserProof: '1' },
@@ -448,6 +449,10 @@ try {
     'OSS publication depends on verified compatible component receipts, not equal version strings',
   );
 
+  const unverified = matrix.readManifest(manifestPath);
+  unverified.targets.cloud_business.receipt.evidence = 'health only';
+  assert.throws(() => matrix.assertDesktopReleasePrerequisites({ rootDir: fixtureRoot, manifestPath, manifest: unverified }),
+    /verified miniapp retirement evidence/i);
   const incompatible = matrix.readManifest(manifestPath);
   incompatible.compatibility.contracts.cloudBusinessRest.version = '999';
   assert.match(matrix.validateManifest(incompatible).issues.join('; '), /compatibility/i,

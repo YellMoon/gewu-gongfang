@@ -23,7 +23,9 @@ assert.match(source, /identityQuery: \(text, values\) => identityPool\.query\(te
   'profile login metadata must use the existing restricted credential function grant');
 assert.match(source, /businessQuery: \(text, values\) => pool\.query\(text, values\)/);
 assert.match(source, /desktopAccountProfile: desktopRuntime\?\.desktopAccountProfile \|\| null/);
-assert.match(source, /createDesktopPairingCanonicalPhoneReader/);
+assert.doesNotMatch(source, /WECHAT_APP|CLOUD_MINIAPP_TICKET_SECRET|createDesktopPairing|createWechat|createMiniappCloudAccountService/);
+assert.match(source, /phoneVerifier: retiredPhoneVerification/);
+assert.match(source, /desktopPasswordAuthentication: desktopRuntime\?\.desktopPasswordAuthentication/);
 assert.match(source, /createDesktopAccountDisplayNameReader/);
 assert.match(source, /displayName: await readDesktopDisplayName\(account\)/,
   'the resolved business account, including phone-merged accounts, supplies the display name');

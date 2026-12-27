@@ -44,12 +44,9 @@ assert.ok(!decodedGateSource.includes('首次登录需要联网'), 'the login pa
 assert.ok(!decodedGateSource.includes('请选择微信登录'), 'the login page must not narrate controls that are already visible');
 assert.ok(decodedGateSource.includes('输入手机号') && decodedGateSource.includes('输入账号名'),
   'password login must clearly identify its phone and account-name fields');
-assert.ok(decodedGateSource.includes('微信扫码登录') && decodedGateSource.includes('密码登录'),
-  'login modes must use familiar and unambiguous user-facing labels');
-assert.ok(
-  gateSource.indexOf('desktop-identity-password-form') < gateSource.indexOf("\\u5fae\\u4fe1\\u626b\\u7801\\u767b\\u5f55"),
-  'the teacher desktop must make phone/account password login the primary entry and keep QR login secondary'
-);
+assert.match(decodedGateSource, /密码登录/);
+assert.doesNotMatch(decodedGateSource, /微信|扫码|二维码|pairingId|pollRegistration|qrImageDataUrl/);
+assert.doesNotMatch(identityClientSource, /desktop\/(pairing|password-enrollment)|pollUnifiedOnlineRegistration/);
 for (const internalLoginCopy of [
   '格物工坊身份验证', '核验账号并登记此电脑', '设备名称', '开始微信身份注册',
   '静默登记这台电脑', '云端账号已核验', '请完成微信身份验证', '此电脑将自动登记',
@@ -64,8 +61,6 @@ assert.ok(!gateSource.includes('onlineVerificationMode') && !gateSource.includes
 assert.ok(!/^\s*admin:/m.test(gateSource), 'desktop identity labels must not retain the retired ordinary-admin role');
 assert.ok(!/^\s*parent:/m.test(gateSource), 'a household relationship must not be rendered as a desktop role');
 assert.ok(!gateSource.includes('<Space.Compact'), 'login methods must not be rendered as a duplicate action switcher');
-assert.ok(gateSource.includes('onClick={beginRegistration} block'),
-  'QR login must start directly from its single visible action');
 assert.ok(
   electronSource.includes("input.deviceName || config.deviceName || require('os').hostname()"),
   'Electron main must silently derive the device name when registration starts'
@@ -86,21 +81,9 @@ assert.ok(gateSource.includes('const secureRelock = useCallback'));
 assert.ok(gateSource.includes('clearCurrentDesktopIdentityPartition(window)'));
 assert.ok(gateSource.includes("gateState.kind === 'offline-unlocked'"));
 assert.ok(gateSource.includes("{ kind: 'offline-blocked' }"));
-assert.ok(gateSource.includes('pending.qrImageDataUrl') && gateSource.includes('<img'),
-  'new-device registration must render an official mini-program code image fallback');
-assert.ok(!gateSource.includes('pending.qrValue') && !gateSource.includes('<QRCode'),
-  'the retired URL Scheme QR path must not remain as a hidden fallback');
-assert.ok(gateSource.includes('enrollPasswordForVerifiedRegistration'), 'verified QR registration must support optional cloud password enrollment without exposing a phone code');
-assert.ok(identityClientSource.includes('body: { verificationToken: pending.verificationToken, loginName, password }'), 'cloud password enrollment must use only the existing short-lived verification ticket');
-assert.ok(gateSource.includes('setCloudPassword(\'\')'), 'cloud password input must be cleared after every enrollment attempt');
 assert.ok(!gateSource.includes('phoneCode: cloudPassword'), 'desktop registration must never substitute or retain a phone verification code');
 assert.ok(!gateSource.includes('beginPasswordReset'));
-assert.ok(gateSource.includes('beginUnifiedOnlineRegistration'));
-assert.ok(gateSource.includes('pollUnifiedOnlineRegistration'));
 assert.ok(gateSource.includes('completeUnifiedOnlineRegistration'));
-assert.ok(gateSource.includes("const waitingForVerification = pending?.status === 'awaiting_online_verification'")
-  && gateSource.includes('window.setInterval(() => { void pollRegistration(); }, 3000)'),
-  'a newly started WeChat login must poll automatically instead of waiting for a manual refresh click');
 assert.ok(gateSource.includes("pending?.desktopAccess?.access === 'allowed'"),
   'the verified login state must show the enter action only after cloud confirms a teacher-desktop role');
 assert.ok(gateSource.includes("pending?.desktopAccess?.access === 'teacher_registration_required'"),
@@ -113,7 +96,7 @@ assert.ok(gateSource.includes("accountLoginType === 'phone'"));
 assert.ok(gateSource.includes("const showLoginMethods = ['registration-required', 'registration-active', 'registration-interrupted', 'upgrade-required',")
   && gateSource.includes("'online-authentication-required',")
   && gateSource.includes('showLoginMethods && renderRegistration()'),
-  'an expired online session must return directly to the normal password/WeChat login choices');
+  'an expired online session must return directly to the normal password entry');
 assert.ok(gateSource.includes("'offline-authentication-required', 'locked', 'offline-blocked',"),
   'online and offline reauthentication must use the same password form');
 const retiredApprovalText = String.fromCharCode(30001, 19968, 21478, 19968, 21488, 24050, 25480, 26435, 35774, 22791, 25209, 20934);
@@ -122,17 +105,9 @@ assert.ok(!gateSource.includes('identity_verified_pending_approval'));
 assert.ok(!decodedGateSource.includes('等待另一台已授权设备审核'));
 assert.ok(gateSource.includes('returnToPasswordLogin'));
 assert.ok(decodedGateSource.includes('\u8fd4\u56de\u5bc6\u7801\u767b\u5f55'),
-  'the WeChat QR state must offer a clear return to password login');
+  'the verified state must offer a clear return to password login');
 assert.ok(gateSource.includes('onClick={returnToPasswordLogin}'),
-  'returning from WeChat login must clear the pending local registration through the recovery handler');
-assert.ok(gateSource.includes('const pollingFlowRef = useRef<number | null>(null)'),
-  'registration polling must be owned by a specific login-flow generation');
-assert.ok(gateSource.includes('if (registrationFlowRef.current === flowId) setError(messageForError(caught))'),
-  'an obsolete WeChat poll must not write its error into a later password-login flow');
-assert.ok(gateSource.includes('if (registrationFlowRef.current === flowId) setPolling(false)'),
-  'an obsolete WeChat poll must not clear the loading state of a later login flow');
-assert.ok(gateSource.includes('setPolling(false);\n    setBusy(true);'),
-  'returning to password login must clear only the visible polling state immediately');
+  'returning from verification must clear the pending local registration through the recovery handler');
 assert.ok(gateSource.includes(String.raw`\u79bb\u7ebf\u767b\u5f55\u5df2\u8fc7\u671f`));
 assert.ok(gateSource.includes('desktop-identity-runtime--offline'));
 assert.ok(!decodedGateSource.includes(String.fromCharCode(23457, 26680, 35774, 22791)) && !decodedGateSource.includes(String.fromCharCode(20027, 26426, 20889, 25805, 20316)),
@@ -220,8 +195,7 @@ assert.ok(gateSource.includes('const clearPendingVerificationState = useCallback
 assert.ok((gateSource.match(/clearPendingVerificationState\(\);/g) || []).length >= 2,
   'both successful runtime acceptance and secure relock must clear pending verification state');
 for (const cleanupAction of [
-  'registrationFlowRef.current += 1', 'pollingFlowRef.current = null', 'setPolling(false)',
-  'setPending(null)', "setAccountPassword('')", "setCloudPassword('')", "setCloudPasswordAgain('')",
+  'setPending(null)', "setAccountPassword('')",
 ]) assert.ok(gateSource.includes(cleanupAction), `verification cleanup must include: ${cleanupAction}`);
 assert.ok(gateSource.includes('pending?.status === \'verified\'')
   && (gateSource.match(/onClick=\{returnToPasswordLogin\}/g) || []).length >= 2,

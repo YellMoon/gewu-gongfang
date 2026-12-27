@@ -11,13 +11,13 @@ const { createVNextPg17CatalogBoundary } = require('../../shared/vnext-pg17/cata
 const { createBusinessFoundationCatalogBoundary } = require('../../shared/vnext-pg17/businessFoundationCatalogAssertion');
 (async () => {
   let actualSql;
-  const empty = Object.fromEntries(['students', 'studentContacts', 'teachers', 'courses', 'schedules', 'institutions', 'schools', 'rooms', 'assetRecords', 'assetCategories', 'payments', 'grades'].map(key => [key, []]));
+  const empty = Object.fromEntries(['students', 'studentContacts', 'teachers', 'courses', 'schedules', 'institutions', 'schools', 'rooms', 'assetRecords', 'assetCategories', 'payments', 'consumptions', 'grades'].map(key => [key, []]));
   const app = createCloudBusinessApp({ businessTenantId: 'own',
     query: async sql => { actualSql = sql; return { rows: [{ projection: empty }] }; },
-    miniappCloudAccount: { login: async () => {}, context: async () => ({ status: 'active', roles: ['teacher'], profile: { type: 'teacher', id: 'teacher' }, accountId: 'account' }) } });
+    desktopRegistration: { begin: async () => {}, register: async () => {}, sessionContext: async () => ({ status: 'active', roles: ['teacher'], profile: { type: 'teacher', id: 'teacher' }, accountId: 'account' }) } });
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
-  try { assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/api/business/miniapp-projection`, { headers: { authorization: 'Bearer miniapp.ticket' } })).status, 200); }
+  try { assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/api/business/desktop-projection`, { headers: { authorization: 'Bearer desktop.ticket' } })).status, 200); }
   finally { await new Promise(resolve => server.close(resolve)); }
   const start = actualSql.indexOf('managed_teachers AS (');
   const end = actualSql.indexOf('SELECT jsonb_build_object(', start);

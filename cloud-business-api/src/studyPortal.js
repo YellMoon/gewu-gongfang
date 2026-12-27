@@ -5,6 +5,7 @@ const express = require('express');
 const { createStudyAccounts, failure } = require('./studyAccounts');
 const { createStudyMedia } = require('./studyMedia');
 const { createMatchHandler, revision } = require('./studyLectureMatch');
+const { previewLecture, lectureStatus } = require('./studyLectureImport');
 
 const visible = 'COALESCE(v.shared AND v.shared_version=c.updated_at,false)';
 const published = ` FROM business.questions q
@@ -42,13 +43,13 @@ function handle(error,req,res,next) {
   return res.status(503).json({ok:false,error:'服务暂时不可用，请稍后重试'});
 }
 
-function registerStudyPortal({app,query,tenantId,owner,desktopContext,questionAssetDeliveries,...storage}) {
+function registerStudyPortal({app,query,tenantId,owner,desktopContext,questionAssetDeliveries,questionAuthority,...storage}) {
   const accounts = createStudyAccounts({query,tenantId,owner});
   const media = createStudyMedia({query,tenantId,...storage});
   media.register(app);
   const web = express.Router(), admin = express.Router();
   const root = path.resolve(__dirname,'../..');
-  const display = fs.readFileSync(path.join(root,'miniapp/src/utils/questionDisplay.js'),'utf8');
+  const display = fs.readFileSync(path.join(root,'shared/studyQuestionDisplay.js'),'utf8');
   web.use(noCache);
   web.use((req,res,next) => {
     res.set('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
@@ -129,9 +130,23 @@ function registerStudyPortal({app,query,tenantId,owner,desktopContext,questionAs
     const actor = await desktopContext(req).catch(()=>null);
     if (!actor?.roles?.includes('super_admin') || actor.accountId !== owner.accountId) throw failure(403,'仅本人账号可管理');
     req.studyAdmin = true;
+    req.studyActor = actor;
     next();
   });
   admin.post('/match',createMatchHandler({query,tenantId,published}));
+  admin.post('/lecture/preview',async (req,res)=>{
+    const matches = await previewLecture({query,tenantId,candidates:req.body?.candidates});
+    res.json({ok:true,matches});
+  });
+  admin.post('/lecture/status',async (req,res)=>{
+    const task = await lectureStatus({query,tenantId,actor:req.studyActor,taskId:req.body?.taskId});
+    res.json({ok:true,task});
+  });
+  admin.post('/lecture/apply',async (req,res)=>{
+    if (!questionAuthority?.applyStudyLecture) throw failure(503,'云端题库暂不可用');
+    const matches = await questionAuthority.applyStudyLecture({tenantId,actor:req.studyActor,taskId:req.body?.taskId});
+    res.json({ok:true,matches});
+  });
   admin.route('/students/:id').get(accounts.student).post(accounts.student);
   admin.get('/questions/:id',question,(req,res)=>res.json({ok:true,...req.question}));
   admin.post('/questions/:id',question,async(req,res)=>{

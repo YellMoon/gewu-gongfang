@@ -36,17 +36,13 @@ async function request(app, path, { method = 'GET', headers = {}, body } = {}) {
   const app = createCloudBusinessApp({ query: async () => ({ rows: [] }), miniappCloudAccount, miniappArtifactDeliveries: deliveries, businessTenantId: 'default' });
   const headers = { authorization: 'Bearer miniapp-ticket.signature' };
   const created = await request(app, '/api/business/miniapp-paper-export-tasks/paper_task_12345678/delivery', { method: 'POST', headers, body: {} });
-  assert.strictEqual(created.status, 202);
-  assert.deepStrictEqual(JSON.parse(created.bytes.toString('utf8')), { ok: true, delivery: { deliveryId: 'delivery_12345678', status: 'queued', artifactId: 'paper_artifact_12345678', fileName: 'paper.pdf', mimeType: 'application/pdf', expiresAt: '2026-08-23T00:15:00.000Z' } });
+  assert.strictEqual(created.status, 410);
   const status = await request(app, '/api/business/miniapp-artifact-deliveries/delivery_12345678', { headers });
-  assert.strictEqual(status.status, 200);
+  assert.strictEqual(status.status, 410);
   const download = await request(app, '/api/business/miniapp-artifact-deliveries/delivery_12345678/download', { headers });
-  assert.strictEqual(download.status, 200);
+  assert.strictEqual(download.status, 410);
   assert.strictEqual(download.headers.get('cache-control'), 'no-store');
-  assert.match(download.headers.get('content-disposition') || '', /attachment/);
-  assert.deepStrictEqual(download.bytes, Buffer.from('pdf-bytes'));
-  assert.deepStrictEqual(calls.map(item => item[0]), ['request', 'status', 'download']);
-  assert.ok(calls.every(([, input]) => input.tenantId === 'default' && input.accountId === 'account-1'));
+  assert.deepStrictEqual(calls, [], 'legacy requests cannot create, read or download artifacts');
   const storageCalls = [];
   const storageApp = createCloudBusinessApp({
     query: async () => ({ rows: [] }),

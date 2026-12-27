@@ -49,6 +49,17 @@ function createStudyLan({appRoot,configFile,choose,request=cloud,share=locateSha
       if(file?.id===id) file=null;
       if(folder?.view.batchId===id) folder=null;
     },
+    lecture() {
+      return exclusive(async (_,signal)=>{
+        folder=null;
+        const dir=await choose('folder');
+        if(!dir) return null;
+        const result=await require('./studyLectureFolder').openLecture(dir,appRoot,signal);
+        check(signal);
+        folder={ids:result.ids,view:{batchId:result.view.batchId},expires:Date.now()+ttl};
+        return result.view;
+      });
+    },
     folder(input) {
       return exclusive(async (op,signal)=>{
         folder=null;
@@ -69,6 +80,11 @@ function createStudyLan({appRoot,configFile,choose,request=cloud,share=locateSha
           if(!folder || folder.expires<Date.now() || batch.batchId!==folder.view.batchId ||
               !folder.ids.has(batch.id)) throw fail('STUDY_LAN_FOLDER_INVALID');
           selected=folder.ids.get(batch.id);
+          if (selected.lecture) {
+            if (!/^[a-f0-9]{64}$/.test(batch.revision) || typeof batch.questionId!=='string' || !batch.questionId)
+              throw fail('STUDY_LAN_LECTURE_INVALID');
+            selected={...selected,revision:batch.revision,questionId:batch.questionId};
+          }
           const stat=await fs.lstat(selected.file);
           if(stat.size!==selected.bytes || stat.mtimeMs!==selected.modified) throw fail('STUDY_LAN_FILE_CHANGED');
         } else {
@@ -78,6 +94,7 @@ function createStudyLan({appRoot,configFile,choose,request=cloud,share=locateSha
         }
         check(signal);
         const manifest=await hashFile(selected.file,progress,signal);
+        if(selected.digest && selected.digest!==manifest.sha256) throw fail('STUDY_LAN_FILE_CHANGED');
         file={...selected,manifest,id:randomUUID(),expires:Date.now()+ttl};
         return {id:file.id,bytes:manifest.bytes};
       });
@@ -120,7 +137,7 @@ function registerStudyLan({ipcMain,dialog,getWindow,localData,appRoot,devURL}) {
       return !!devURL && url.origin===new URL(devURL).origin;
     } catch {return false;}
   }
-  for (const name of ['folder','selectAndHash','write','discard','cancel']) {
+  for (const name of ['lecture','folder','selectAndHash','write','discard','cancel']) {
     ipcMain.handle('study-lan:'+name,async (event,...args)=>{
       if (!trusted(event)) throw fail('STUDY_ADMIN_REQUIRED');
       const progress=value=>{

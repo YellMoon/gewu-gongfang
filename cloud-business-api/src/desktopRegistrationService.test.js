@@ -74,6 +74,11 @@ const service = createCloudDesktopRegistrationService({
   );
 
   const ticket = service.inspectVerificationToken(started.verificationToken);
+  // A fresh pre-retirement proof signed under the old shared key cannot be
+  // exchanged through a password-only server, even within its five-minute TTL.
+  const oldBody = started.verificationToken.split('.')[0];
+  const oldProof = oldBody + '.' + crypto.createHmac('sha256', ticketSecret).update(oldBody).digest('base64url');
+  assert.throws(() => service.inspectVerificationToken(oldProof), { code: 'CLOUD_ONLINE_IDENTITY_REJECTED' });
   const proof = crypto.sign(null, Buffer.from(ticket.challenge, 'utf8'), privateKey).toString('base64url');
   const registered = await service.register({
     verificationToken: started.verificationToken,

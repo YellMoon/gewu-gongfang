@@ -7,7 +7,9 @@ assert.ok(steps.some(step => step.uses === 'actions/checkout@v4' && step.with?.l
 assert.match(commands, /npm run dist:win/);
 assert.doesNotMatch(commands, /npx electron-builder|docker_deploy_gray|ci\.upload/);
 assert.ok(steps.some(step => step.run === 'npm run rebuild:node' && step.if.includes('always()')));
-assert.ok(steps.some(step => step.run === 'python scripts/miniapp_fixed_egress.py'));
+assert.doesNotMatch(JSON.stringify(workflow), /miniapp|WECHAT_PRIVATE_KEY|build:weapp/i,
+  'the retired miniapp must never be built or loaded into the release environment');
+assert.match(commands, /node scripts\/release-matrix\.test\.js/);
 assert.ok(steps.some(step => step.run === 'python scripts/deploy_cloud_business_api.py deploy'));
 assert.match(commands, /GEWU_RUBY_RUNTIME_SHA256/);
 for (const step of steps) {

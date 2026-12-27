@@ -61,9 +61,7 @@ const doc=text=>({type:'doc',content:[{type:'paragraph',content:text?[{type:'tex
     for(const role of ['student','super_admin']){
      activeRole=role;
      const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/business/miniapp-question-previews?subject=physics&examYear='+encodeURIComponent('2026—2027'),{headers:{authorization:'Bearer fixture.signature'}});
-     const payload=await response.json();assert.equal(response.status,200,JSON.stringify(payload));assert.equal(payload.questions.length,1);
-     assert(payload.questions[0].sourceLabel.includes('模拟卷'));assert(payload.questions[0].sourceLabel.includes('乙联盟'));assert(payload.questions[0].sourceLabel.includes('新甲校'));assert(payload.questions[0].sourceLabel.includes('多市联考'));assert(payload.questions[0].sourceLabel.includes('宁波市'));assert(payload.questions[0].sourceLabel.includes('市级统考'));
-     assert.deepEqual(payload.filterOptions.examYears,['2025—2026','2026—2027']);assert(payload.filterOptions.sources.includes('模拟卷'));
+     const payload=await response.json();assert.equal(response.status,410);assert.deepEqual(payload,{ok:false,code:'MINIAPP_RETIRED'});
     }
    }finally{await new Promise(resolve=>server.close(resolve));}
   });

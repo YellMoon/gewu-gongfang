@@ -59,7 +59,7 @@ assert.ok(
 );
 assert.ok(
   publishScript.includes('assertDesktopReleasePrerequisites'),
-  'OSS publishing must require exact-version cloud and miniapp readiness before updating the unified desktop feed'
+  'OSS publishing must require compatible cloud and storage receipts with retirement checks before updating the unified desktop feed'
 );
 assert.ok(
   !packageJson.scripts['publish:desktop-host-update'],

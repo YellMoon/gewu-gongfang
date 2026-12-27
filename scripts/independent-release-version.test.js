@@ -5,7 +5,6 @@ const componentVersions = {
   desktop: '8.7.21',
   cloud_business: '8.8.0',
   storage_proxy: '8.7.4',
-  miniapp: '8.7.9',
 };
 
 const manifest = matrix.createReleaseManifest({
@@ -24,7 +23,9 @@ for (const target of matrix.DEFAULT_TARGETS) {
   matrix.recordReceipt(manifest, {
     target,
     version: componentVersions[target],
-    evidence: `${target} compatible receipt`,
+    evidence: target === 'cloud_business'
+      ? 'unit health receipt; miniappRetired=true; miniappRetirementSha256=' + 'a'.repeat(64) + ';'
+      : `${target} compatible receipt`,
     ...(target === 'storage_proxy' ? {
       runtimeVersion: '8.8.2',
       runtimeContracts: { questionPaperExport: '3', storageAgentTransport: '3', questionImportParserProof: '1' },
@@ -35,7 +36,6 @@ for (const target of matrix.DEFAULT_TARGETS) {
         parserSha256: 'f'.repeat(64), observedAt: '2026-09-05T00:00:00.000Z',
       },
     } : {}),
-    ...(target === 'miniapp' ? { releaseLevel: 'production' } : {}),
   });
 }
 assert.strictEqual(matrix.isReleaseComplete(manifest), true,

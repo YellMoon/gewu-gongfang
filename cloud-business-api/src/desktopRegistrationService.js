@@ -195,7 +195,10 @@ function createCloudDesktopRegistrationService(config) {
     if (!(value instanceof Date) || !Number.isFinite(value.getTime())) throw failure();
     return value;
   };
-  const inspectVerificationToken = token => inspectTicket(settings.ticketSecret, token, currentNow());
+  // Fence off any unspent five-minute verification proof issued by a retired
+  // provider. Keep the existing desktop session and offline lease keys intact.
+  const verificationSecret = crypto.createHmac('sha256', settings.ticketSecret).update('desktop-password-proof-v1').digest('hex');
+  const inspectVerificationToken = token => inspectTicket(verificationSecret, token, currentNow());
   const inspectSessionToken = token => inspectSessionTicket(settings.ticketSecret, token, currentNow());
   const issueVerificationForVerifiedAccount = input => {
     let identity;
@@ -209,7 +212,7 @@ function createCloudDesktopRegistrationService(config) {
     const now = currentNow();
     const deviceChallenge = String(settings.randomId('desktop-proof-challenge'));
     return Object.freeze({
-      verificationToken: makeTicket(settings.ticketSecret, {
+      verificationToken: makeTicket(verificationSecret, {
         v: 1,
         authorityId: identity.authorityId,
         accountId: identity.accountId,

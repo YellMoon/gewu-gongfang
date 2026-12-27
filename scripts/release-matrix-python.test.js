@@ -25,7 +25,7 @@ try {
     'import json',
     'import scripts.deploy as deploy',
     "manifest = deploy.require_release_manifest('cloud_business')",
-    "deploy.record_release_receipt('cloud_business', 'unit health receipt')",
+    "deploy.record_release_receipt('cloud_business', 'unit health receipt; miniappRetired=true; miniappRetirementSha256=' + 'a' * 64 + ';')",
     'print(manifest["componentVersions"]["cloud_business"])',
   ].join('\n')], {
     cwd: path.resolve(__dirname, '..'),
@@ -80,6 +80,7 @@ try {
   assert.strictEqual(verifiedRecoveryProbe.status, 0, verifiedRecoveryProbe.stderr || 'verified recovery gate must pass');
   assert.strictEqual(verifiedRecoveryProbe.stdout.trim(), 'verified');
   for (const [label, mutateReceipt] of [
+    ['missing retirement evidence', receipt => { receipt.evidence = 'health only'; }],
     ['missing compatibility', receipt => { delete receipt.compatibility; }],
     ['blank evidence', receipt => { receipt.evidence = ' \t '; }],
     ['invalid verifiedAt', receipt => { receipt.verifiedAt = '2026-99-99T25:61:61Z'; }],

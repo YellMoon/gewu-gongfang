@@ -177,15 +177,7 @@ try {
   fs.writeFileSync = originalWriteFileSync;
 }
 assert.strictEqual(redundantLockWrites, 0, 'version sync must not rewrite an already-current lockfile');
-const miniappFixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gewu-miniapp-version-'));
-const miniappFixturePath = path.join(miniappFixtureDir, 'package.json');
-fs.writeFileSync(miniappFixturePath, JSON.stringify({ version: '1.0.0' }, null, 2));
-version.syncMiniappPackageVersion('2.0.0', { packagePath: miniappFixturePath });
-assert.strictEqual(
-  JSON.parse(fs.readFileSync(miniappFixturePath, 'utf8')).version,
-  '2.0.0',
-  'version sync must update the miniapp package version'
-);
+assert.throws(() => version.resolveComponent(['--component=miniapp']), /Invalid release component/);
 let generatedWriteAttempts = 0;
 const generatedVersionPath = path.join(lockFixtureDir, 'generated-version.ts');
 version.writeFileUtf8WithRetry(generatedVersionPath, 'export const APP_VERSION = "9.9.9";\n', {
@@ -204,10 +196,11 @@ version.writeFileUtf8WithRetry(generatedVersionPath, 'export const APP_VERSION =
 });
 assert.strictEqual(generatedWriteAttempts, 2, 'generated version writes should retry a transient Windows open failure once');
 assert.match(fs.readFileSync(generatedVersionPath, 'utf8'), /9\.9\.9/, 'retry should preserve the generated version content');
+fs.rmSync(lockFixtureDir, { recursive: true });
 assert.ok(packageJson.includes('version:bump:desktop:patch'), 'package scripts should expose desktop component bumps');
 assert.ok(packageJson.includes('version:bump:cloud-business:patch'), 'package scripts should expose cloud service component bumps');
 assert.ok(packageJson.includes('version:bump:storage-proxy:patch'), 'package scripts should expose storage proxy component bumps');
-assert.ok(packageJson.includes('version:bump:miniapp:patch'), 'package scripts should expose miniapp component bumps');
+assert.ok(!packageJson.includes('version:bump:miniapp:'), 'retired clients must not have component bumps');
 assert.ok(packageJson.includes('scripts/update-version.test.js'), 'version bump rule test should run in npm test');
 
 console.log('update-version checks passed');

@@ -1,7 +1,6 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const childProcess = require('child_process');
 const releaseMatrix = require('./release-matrix');
 
 const EXPECTED_MINIPROGRAM_CI_VERSION = '2.1.31';
@@ -144,33 +143,9 @@ function assertMiniprogramCiVersion(options = {}) {
   }
 }
 
-async function uploadWithMiniprogramCi(options = {}) {
-  const proxyUrl = resolveCiProxyUrl(options);
-  const threads = resolveCiUploadThreads(options);
-  const rootDir = options.rootDir || path.resolve(__dirname, '..');
-  const ciPath = path.join(rootDir, 'miniapp', 'node_modules', 'miniprogram-ci');
-  assertMiniprogramCiVersion({ rootDir, ciVersion: options.ciVersion });
-  const ci = options.ci || require(ciPath);
-  if (proxyUrl) {
-    ci.proxy(proxyUrl);
-  }
-  const project = new ci.Project(buildCiProjectOptions(options));
-  return ci.upload({
-    project,
-    version: options.version,
-    desc: options.desc,
-    setting: {
-      useProjectConfig: true,
-    },
-    robot: Number(options.robot || process.env.WECHAT_MINIAPP_ROBOT || 1),
-    threads,
-    onProgressUpdate: options.onProgressUpdate || ((event) => {
-      if (event && typeof event === 'object') {
-        const status = event.message || event.status || event.percent;
-        if (status) console.log(`[miniapp-ci] ${status}`);
-      }
-    }),
-  });
+// Keep the archive inspection utilities, but never load a CI key or client.
+async function uploadWithMiniprogramCi() {
+  throw new Error('MINIAPP_RETIRED');
 }
 
 function buildUploadArgs(options) {
@@ -437,145 +412,8 @@ function finalizeDeferredReceipt(options = {}) {
   }, null, 2));
 }
 
-async function main(options = {}) {
-  const argv = options.argv || process.argv.slice(2);
-  const rootDir = options.rootDir || path.resolve(__dirname, '..');
-  const matrix = options.releaseMatrix || releaseMatrix;
-  const log = options.log || console.log;
-  const env = options.env || process.env;
-  const manifestPath = options.manifestPath || resolveReleaseManifestPath({ rootDir, argv, env, matrix });
-  const markerPath = options.markerPath || defaultPendingMarkerPath(rootDir, manifestPath);
-  const receiptOperationRequested = (
-    argv.includes('--validate-deferred-receipt')
-    || argv.includes('--finalize-deferred-receipt')
-  );
-  if (
-    receiptOperationRequested
-    && options.internalReceiptOperation !== true
-    && env.GEWU_MINIAPP_INTERNAL_RECEIPT_OPERATION !== '1'
-  ) {
-    throw new Error(MINIAPP_RECEIPT_OPERATION_INTERNAL_ONLY);
-  }
-  if (argv.includes('--validate-deferred-receipt')) {
-    validateDeferredReceipt({ ...options, argv, rootDir, releaseMatrix: matrix, markerPath, log });
-    return;
-  }
-  if (argv.includes('--finalize-deferred-receipt')) {
-    finalizeDeferredReceipt({ ...options, argv, rootDir, releaseMatrix: matrix, markerPath, log });
-    return;
-  }
-
-  const uploadMode = parseOption(argv, 'upload-mode') || env.MINIAPP_UPLOAD_MODE || 'auto';
-  const proxyUrl = parseOption(argv, 'proxy');
-  const deferReceipt = argv.includes('--defer-receipt');
-  assertProductionUploadGuard({
-    uploadMode,
-    proxyUrl,
-    deferReceipt,
-    allowUnsafeTestUpload: options.allowUnsafeTestUpload,
-    dryRun: argv.includes('--dry-run'),
-  });
-
-  const release = matrix.assertReleaseTarget({
-    rootDir,
-    manifestPath,
-    target: 'miniapp',
-    requestedVersion: parseOption(argv, 'version'),
-  });
-  if (fs.existsSync(markerPath)) {
-    throw new Error(MINIAPP_DEFERRED_UPLOAD_RECONCILIATION_REQUIRED);
-  }
-  const version = resolveUploadVersion({ argv, releaseManifest: release.manifest });
-  const desc = parseOption(argv, 'desc') || parseOption(argv, 'description') || `格物工坊小程序发布 ${new Date().toISOString().slice(0, 10)}`;
-  const infoOutput = parseOption(argv, 'info-output') || path.join(os.tmpdir(), 'gewu-miniapp-upload-info.json');
-  const threads = parseOption(argv, 'threads');
-  const appid = readMiniappAppid({ rootDir });
-  const privateKeyPath = parseOption(argv, 'private-key') || resolveMiniappPrivateKeyPath({ rootDir, appid, env });
-  if (
-    !argv.includes('--dry-run')
-    && options.allowUnsafeTestUpload !== true
-    && (!privateKeyPath || !fs.existsSync(privateKeyPath))
-  ) {
-    throw new Error(MINIAPP_FIXED_EGRESS_REQUIRED);
-  }
-
-  if (uploadMode !== 'devtools' && privateKeyPath && fs.existsSync(privateKeyPath)) {
-    if (argv.includes('--dry-run')) {
-      log(JSON.stringify({
-        uploadMode: 'miniprogram-ci',
-        appid,
-        projectPath: path.join(rootDir, 'miniapp'),
-        privateKeyPresent: Boolean(privateKeyPath && fs.existsSync(privateKeyPath)),
-        version,
-        desc,
-      }, null, 2));
-      return;
-    }
-
-    const result = await uploadWithMiniprogramCi({
-      rootDir,
-      appid,
-      privateKeyPath,
-      version,
-      desc,
-      robot: parseOption(argv, 'robot'),
-      proxyUrl,
-      threads,
-      env,
-      ci: options.ci,
-      ciVersion: options.ciVersion,
-    });
-    recordOrDeferReceipt({
-      deferReceipt,
-      markerPath,
-      matrix,
-      release,
-      version,
-      uploadMode: 'miniprogram-ci',
-      evidence: `miniprogram-ci development upload for ${appid}`,
-      commit: release.manifest.commit,
-      appid,
-      now: options.now,
-    });
-    log(JSON.stringify({ success: true, uploadMode: 'miniprogram-ci', deferredReceipt: deferReceipt, result }, null, 2));
-    return;
-  }
-
-  const cliPath = resolveWechatCliPath();
-  const args = buildUploadArgs({ rootDir, version, desc, infoOutput });
-
-  if (argv.includes('--dry-run')) {
-    log(JSON.stringify({ cliPath, args }, null, 2));
-    return;
-  }
-
-  if (!fs.existsSync(cliPath) && path.isAbsolute(cliPath)) {
-    throw new Error(`WeChat DevTools CLI not found: ${cliPath}`);
-  }
-
-  if (fs.existsSync(infoOutput)) {
-    fs.rmSync(infoOutput, { force: true });
-  }
-
-  const command = buildUploadCommand({ cliPath, args });
-  childProcess.execFileSync(command.file, command.args, buildUploadExecOptions({ cwd: rootDir }));
-
-  recordOrDeferReceipt({
-    deferReceipt,
-    markerPath,
-    matrix,
-    release,
-    version,
-    uploadMode: 'devtools',
-    evidence: `wechat-devtools development upload for ${appid}`,
-    commit: release.manifest.commit,
-    appid,
-    now: options.now,
-  });
-
-  if (fs.existsSync(infoOutput)) {
-    log(fs.readFileSync(infoOutput, 'utf-8'));
-  }
+async function main() {
+  throw new Error('MINIAPP_RETIRED');
 }
 
 function stableCliError(error) {

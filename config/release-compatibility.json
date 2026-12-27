@@ -1,34 +1,61 @@
 {
   "schema": "gewu.protocol-data-compatibility.v1",
   "contracts": {
+    "studyLectureIntake": {
+      "version": "1",
+      "participants": [
+        "desktop",
+        "cloud_business"
+      ],
+      "rule": "Deploy cloud 10.0.0 before desktop 8.45.0. Process every question in an authorized lecture, including questions without clips. Add missing questions and fill missing answers while preserving existing metadata and answers. Keep conflicting answers, ambiguous matches and existing videos out of automatic replacement. Reuse existing NAS transports for media and LAN video uploads. Import numbers are local matching hints only."
+    },
+    "miniappRetirement": {
+      "version": "1",
+      "participants": [
+        "desktop",
+        "cloud_business"
+      ],
+      "rule": "The cloud must reject retired miniapp authentication and business access before the desktop release. Retain historical records. Require public retirement evidence with the matching cloud receipt. Desktop and private study website sessions keep independent authorization boundaries."
+    },
     "studyVideoLan": {
       "version": "1",
-      "participants": ["desktop", "cloud_business"],
+      "participants": [
+        "desktop",
+        "cloud_business"
+      ],
       "rule": "Deploy 9.6.0 with the additive video manifest migration before desktop 8.44.0. New clients write verified blocks over local SMB to a reserved video subtree and submit only checksums to the owner-authorized API. Confirm the final marker using the unchanged NAS delivery protocol. Existing cloud uploads and video bindings remain compatible."
     },
     "privateStudyPortal": {
       "version": "1",
-      "participants": ["desktop", "cloud_business"],
-      "rule": "Deploy the additive portal schema and cloud routes before the desktop controls. Website sessions grant only owner schedule reads or scoped question reads. Each shared question requires explicit approval of the current content revision. Video uses the existing authenticated storage relay and verified asset delivery protocol without modifying the NAS client or miniapp."
+      "participants": [
+        "desktop",
+        "cloud_business"
+      ],
+      "rule": "Deploy the additive portal schema and cloud routes before the desktop controls. Website sessions grant only owner schedule reads or scoped question reads. Each shared question requires explicit approval of the current content revision. Video uses the existing authenticated storage relay and verified asset delivery protocol without modifying the NAS client."
     },
     "personalFinanceMortgageAccountDiscovery": {
       "version": "1",
-      "participants": ["desktop", "cloud_business"],
-      "rule": "Cloud account discovery persists evidence-backed mortgage accounts before optional owner-supplied parameters. Mortgage evidence and the import receipt creation count are additive. Discovery runs under the owner revision lock, preserves existing loan IDs and immutable bank observations, and does not merge ambiguous contracts. Desktop shows missing mortgage parameters only after the account exists. Deploy cloud support before desktop. NAS archives and miniapp permissions are unchanged."
+      "participants": [
+        "desktop",
+        "cloud_business"
+      ],
+      "rule": "Cloud account discovery persists evidence-backed mortgage accounts before optional owner-supplied parameters. Mortgage evidence and the import receipt creation count are additive. Discovery runs under the owner revision lock, preserves existing loan IDs and immutable bank observations, and does not merge ambiguous contracts. Desktop shows missing mortgage parameters only after the account exists. Deploy cloud support before desktop. NAS archives are unchanged."
     },
     "personalFinanceAssetMonthlyProof": {
       "version": "1",
-      "participants": ["desktop", "cloud_business"],
-      "rule": "Deploy the additive financial-asset-proof-v1 reader and strict monthly PDF parsers together. WeBank no-activity Huoqijia assets use a separate investment account, never the debit-card cash balance. Futu HKD management fees are cash expenses; full portfolio net value is a neutral balance proof and price changes are not expenses. Unknown activity, mixed currencies, incomplete pages, mismatched cash, holdings or totals block the whole import. Original encrypted documents use the unchanged NAS archive API and passwords remain transient. Miniapp bills remain inaccessible; NAS byte storage is unchanged."
+      "participants": [
+        "desktop",
+        "cloud_business"
+      ],
+      "rule": "Deploy the additive financial-asset-proof-v1 reader and strict monthly PDF parsers together. WeBank no-activity Huoqijia assets use a separate investment account, never the debit-card cash balance. Futu HKD management fees are cash expenses; full portfolio net value is a neutral balance proof and price changes are not expenses. Unknown activity, mixed currencies, incomplete pages, mismatched cash, holdings or totals block the whole import. Original encrypted documents use the unchanged NAS archive API and passwords remain transient. NAS byte storage is unchanged."
     },
     "personalFinanceAcceptedReconciliation": {
       "version": "1",
       "participants": [
         "desktop",
-        "cloud_business",
-        "miniapp"
+        "cloud_business"
       ],
-      "rule": "Apply the owner-scoped multi-account-source and nullable ledger-order migration before deploying readers. Accepted administrative reconciliation is hash/revision guarded, append-only for original observations, audited, transactional and read back before commit; original source JSON and evidence precedence remain intact. Unknown annotation times and unavailable archived bytes remain explicitly unknown. Closed-activity and merchant-settlement policies validate references against the authenticated owner's original sources. Deploy the additive read-only miniapp projection endpoint before its consumer; bounded background computation uses the same integer rules, keeps global review independent of scope filters, and sends compact summaries instead of original documents or the full source ledger. Existing import APIs, teaching data and NAS byte-storage protocols remain compatible."
+      "rule": "Apply the owner-scoped multi-account-source and nullable ledger-order migration before deploying readers. Accepted administrative reconciliation is hash/revision guarded, append-only for original observations, audited, transactional and read back before commit; original source JSON and evidence precedence remain intact. Unknown annotation times and unavailable archived bytes remain explicitly unknown. Closed-activity and merchant-settlement policies validate references against the authenticated owner's original sources. Bounded background computation uses the same integer rules, keeps global review independent of scope filters, and sends compact summaries instead of original documents or the full source ledger. Existing import APIs, teaching data and NAS byte-storage protocols remain compatible."
     },
     "personalFinanceNasArchive": {
       "version": "1",
@@ -36,14 +63,13 @@
         "cloud_business",
         "storage_proxy"
       ],
-      "rule": "GWB1 encrypted bill originals live only on NAS. Preserve existing owner-bound archive references and cloud-authoritative structured financial data. Cloud transfer bytes are bounded request-scoped memory only; metadata receipts contain no file payload, and Nginx does not spool finance bodies to disk. A new import commits only after NAS write/read/hash acknowledgement. Missing NAS, expired leases and invalid receipts fail closed without a cloud-file fallback. Deploy the backward-compatible NAS client, import and verify legacy encrypted objects, apply the additive metadata-only migration, then switch cloud source archiving and verify live store/read before removing cloud originals. Existing desktop and miniapp import APIs and question storage protocols remain compatible."
+      "rule": "GWB1 encrypted bill originals live only on NAS. Preserve existing owner-bound archive references and cloud-authoritative structured financial data. Cloud transfer bytes are bounded request-scoped memory only; metadata receipts contain no file payload, and Nginx does not spool finance bodies to disk. A new import commits only after NAS write/read/hash acknowledgement. Missing NAS, expired leases and invalid receipts fail closed without a cloud-file fallback. Deploy the backward-compatible NAS client, import and verify legacy encrypted objects, apply the additive metadata-only migration, then switch cloud source archiving and verify live store/read before removing cloud originals. Existing desktop import APIs and question storage protocols remain compatible."
     },
     "personalFinanceAssetRegister": {
       "version": "1",
       "participants": [
         "desktop",
-        "cloud_business",
-        "miniapp"
+        "cloud_business"
       ],
       "rule": "Cloud owns automatic bank-account discovery and all imports. Deploy bounded MYbank, balance-flow and asset-certificate parsers before readers. Optional balanceEvidence and statementFlow preserve integer minor units, source scope, chronological sequence and balance checks; evidence-only records never create another cash movement. Available, estimated and distributor-only balances cannot calibrate total assets. MYbank payments remain unclassified pending platform reconciliation; signed negative investment income reduces income. Readers use bank plus card type plus tail, preserve ambiguity, and do not invent fund conversion units or NAV. Existing tables, immutable originals and private byte archives remain unchanged."
     },
@@ -51,8 +77,7 @@
       "version": "1",
       "participants": [
         "desktop",
-        "cloud_business",
-        "miniapp"
+        "cloud_business"
       ],
       "rule": "Expand only the observation direction constraint to allow neutral without rewriting existing sources. Deploy migration and cloud automatic source/product account resolution before clients. Preview is read-only; confirmation atomically resolves owner-scoped accounts and records source product associations without duplicate transactions. Optional expected account identities bind reviewed imports. Readers preserve neutral records and use signed net-asset liability balances; existing unsigned debt anchors normalize on read, signed manual calibrations remain explicit, unknown funding and missing balances stay unresolved. Ant fund confirmation v1 metadata is optional and preserves decimal share strings, explicit fees, unnamed conversions and source pages. Compatible readers count confirmation fees once and never duplicate purchase cash movements; CJK PDF CMaps and grid-based cross-page reconstruction run in the bounded production decoder. NAS byte storage is unchanged."
     },
@@ -62,7 +87,7 @@
         "desktop",
         "cloud_business"
       ],
-      "rule": "Deploy the cloud addition before desktop startup mailbox detection and per-file password UI. Mailbox reads remain owner-scoped and read-only; WeChat links are resolved only from the authorized message and fetched from the exact official HTTPS host/path without redirects. Optional password and expectedFileHash fields preserve legacy callers; passwords are ephemeral, excluded from audit and persistence, and each batch item binds message, attachment, account and reviewed source hash before explicit confirmation. Miniapp CSV import and NAS storage contracts remain unchanged."
+      "rule": "Deploy the cloud addition before desktop startup mailbox detection and per-file password UI. Mailbox reads remain owner-scoped and read-only; WeChat links are resolved only from the authorized message and fetched from the exact official HTTPS host/path without redirects. Optional password and expectedFileHash fields preserve legacy callers; passwords are ephemeral, excluded from audit and persistence, and each batch item binds message, attachment, account and reviewed source hash before explicit confirmation. NAS storage contracts remain unchanged."
     },
     "desktopBusinessModuleProjection": {
       "version": "1",
@@ -70,7 +95,7 @@
         "desktop",
         "cloud_business"
       ],
-      "rule": "deploy optional desktop-projection module=courses|schedules before the desktop consumer; legacy full projections remain unchanged; scoped queries retain tenant/role/tombstone fences and skip unrelated aggregates; clients merge only the requested module collections and retain unrelated caches; existing NAS and miniapp requests remain compatible"
+      "rule": "deploy optional desktop-projection module=courses|schedules before the desktop consumer; legacy full projections remain unchanged; scoped queries retain tenant/role/tombstone fences and skip unrelated aggregates; clients merge only the requested module collections and retain unrelated caches; existing NAS requests remain compatible"
     },
     "desktopOfflinePassword": {
       "version": "2",
@@ -85,14 +110,13 @@
         "desktop",
         "cloud_business"
       ],
-      "rule": "Apply control-plane M31 before desktop rollout. One-hour bearer tokens retain their lifetime. A registered device may obtain a new token through its signed installation challenge for 14 days after the last server-issued session. Start and exchange recheck source revocation, parent authorization versions and device binding. Existing challenge requests and signed v2 lease representations remain compatible. Current v2 leases allow local resume without network and only the cloud may extend them. Miniapp and NAS contracts remain compatible."
+      "rule": "Apply control-plane M31 before desktop rollout. One-hour bearer tokens retain their lifetime. A registered device may obtain a new token through its signed installation challenge for 14 days after the last server-issued session. Start and exchange recheck source revocation, parent authorization versions and device binding. Existing challenge requests and signed v2 lease representations remain compatible. Current v2 leases allow local resume without network and only the cloud may extend them. NAS contracts remain compatible."
     },
     "questionDifficultyCoefficient": {
       "version": "1",
       "participants": [
         "desktop",
-        "cloud_business",
-        "miniapp"
+        "cloud_business"
       ],
       "rule": "Apply the additive nullable numeric 0..1 coefficient column before cloud and client rollout. Omitted metadata preserves values and explicit null clears via existing content-version CAS. All UIs derive simple/medium/hard only from coefficient, never legacy stars; unmarked stays blank. Exam labels come from import form; lecture/topic source labels remain blank; all formats infer type from canonical answer/stem. Verified import submission automatically publishes. NAS byte storage and parser transport are unchanged."
     },
@@ -102,16 +126,15 @@
         "desktop",
         "cloud_business"
       ],
-      "rule": "deploy the additive authenticated GET desktop-identity/profile route before desktop rollout; derive the account exclusively from the current verified desktop session and linked teacher, never client-supplied identities; no schema migration or business write; missing WeChat handle remains null; desktop caches display fields only by userId and activeRole, never permissions or credentials; existing miniapp and storage contracts remain compatible"
+      "rule": "deploy the additive authenticated GET desktop-identity/profile route before desktop rollout; derive the account exclusively from the current verified desktop session and linked teacher, never client-supplied identities; no schema migration or business write; missing WeChat handle remains null; desktop caches display fields only by userId and activeRole, never permissions or credentials; existing storage contracts remain compatible"
     },
     "personalFinanceLedger": {
       "version": "1",
       "participants": [
         "desktop",
-        "cloud_business",
-        "miniapp"
+        "cloud_business"
       ],
-      "rule": "apply additive owner-scoped personal-finance tables before deploying cloud routes; original observations and annotation revisions remain immutable, amounts use integer minor-unit strings, duplicate evidence and account movements are separate from consumption, and missing balance anchors stay unknown; desktop edits financial accounts and associations under verified permissions, miniapp only reads statistics and confirms permitted imports; deploy cloud and private encrypted source volume before publishing readers; AgentMail credentials and configured inbox owner remain server-side; existing teaching, legacy assets and NAS byte-storage transport remain compatible; optional group_distinct links reject an entire closed reconciliation batch and preserve every original observation; cloud validates the current owner-scoped group and revision before accepting a rejection; readers keep each platform order and bank cash row separate, count the batch expense once, and disclose that individual bank sequence identity is undetermined; deploy the compatible cloud writer before readers; older readers ignore the additive link kind and keep unmatched evidence unresolved; an explicit empty annotation patch restores automatic classification by appending a reset audit revision, never deleting history; cloud ledger responses filter cleared decisions from annotations for legacy readers and retain all revisions in additive annotationHistory; optional Licaitong accounts and exact owner-confirmed counter-account evidence never synthesize receiving cash, fund units, or balance anchors"
+      "rule": "apply additive owner-scoped personal-finance tables before deploying cloud routes; original observations and annotation revisions remain immutable, amounts use integer minor-unit strings, duplicate evidence and account movements are separate from consumption, and missing balance anchors stay unknown; desktop edits financial accounts and associations under verified permissions; deploy cloud and private encrypted source volume before publishing readers; AgentMail credentials and configured inbox owner remain server-side; existing teaching, legacy assets and NAS byte-storage transport remain compatible; optional group_distinct links reject an entire closed reconciliation batch and preserve every original observation; cloud validates the current owner-scoped group and revision before accepting a rejection; readers keep each platform order and bank cash row separate, count the batch expense once, and disclose that individual bank sequence identity is undetermined; deploy the compatible cloud writer before readers; older readers ignore the additive link kind and keep unmatched evidence unresolved; an explicit empty annotation patch restores automatic classification by appending a reset audit revision, never deleting history; cloud ledger responses filter cleared decisions from annotations for legacy readers and retain all revisions in additive annotationHistory; optional Licaitong accounts and exact owner-confirmed counter-account evidence never synthesize receiving cash, fund units, or balance anchors"
     },
     "desktopQuestionIntake": {
       "version": "1",
@@ -119,7 +142,7 @@
         "desktop",
         "cloud_business"
       ],
-      "rule": "deploy the additive desktop-intake migration and authenticated parsed/media-relay routes before desktop rollout; desktop parses and cleans Word locally before network submission and never falls back to NAS parsing; cloud treats parser hash and candidates as untrusted input, recomputes digests and validation, allocates owner-scoped storage, and requires original plus retained media receipts before preparing drafts; NAS 8.8.4 uses unchanged relay transport and stores bytes only for these tasks; legacy parser-bound imports and existing miniapp contracts remain compatible"
+      "rule": "deploy the additive desktop-intake migration and authenticated parsed/media-relay routes before desktop rollout; desktop parses and cleans Word locally before network submission and never falls back to NAS parsing; cloud treats parser hash and candidates as untrusted input, recomputes digests and validation, allocates owner-scoped storage, and requires original plus retained media receipts before preparing drafts; NAS 8.8.4 uses unchanged relay transport and stores bytes only for these tasks; legacy parser-bound imports remain compatible"
     },
     "cloudOperationAudit": {
       "version": "1",
@@ -127,7 +150,7 @@
         "desktop",
         "cloud_business"
       ],
-      "rule": "apply additive operation audit intent/result tables and least-privilege functions before cloud rollout; cloud records verified actor and immutable request/outcome before returning business responses; missing outcomes stay unknown; desktop reads authenticated tenant/admin or self/teacher audit pages with no local-success fallback; older clients ignore additive audit response metadata; existing miniapp and NAS contracts remain compatible"
+      "rule": "apply additive operation audit intent/result tables and least-privilege functions before cloud rollout; cloud records verified actor and immutable request/outcome before returning business responses; missing outcomes stay unknown; desktop reads authenticated tenant/admin or self/teacher audit pages with no local-success fallback; older clients ignore additive audit response metadata; existing NAS contracts remain compatible"
     },
     "desktopDisplayMetadata": {
       "version": "1",
@@ -135,24 +158,22 @@
         "desktop",
         "cloud_business"
       ],
-      "rule": "apply additive control-plane M29 and deploy cloud support before publishing the desktop; verified-access deviceNameSupported boolean gates the optional registration deviceName field and its assertion digest; old clients omit names, old clouds receive unchanged requests, exact replay never overwrites newer names; displayName and deviceName are presentation metadata only, never role or trust evidence; NAS and miniapp remain unchanged"
+      "rule": "apply additive control-plane M29 and deploy cloud support before publishing the desktop; verified-access deviceNameSupported boolean gates the optional registration deviceName field and its assertion digest; old clients omit names, old clouds receive unchanged requests, exact replay never overwrites newer names; displayName and deviceName are presentation metadata only, never role or trust evidence; NAS remains unchanged"
     },
     "questionRichTables": {
       "version": "1",
       "participants": [
         "desktop",
         "cloud_business",
-        "miniapp",
         "storage_proxy"
       ],
-      "rule": "version 1 question-documents preserve table/tableRow/tableCell/tableHeader nodes, bounded integer colspan/rowspan, nested cell blocks and native Word formulas; this restores source fidelity without changing teaching workflows; deploy and verify desktop/miniapp readers and cloud exporters before activating the parser revision or repairing cloud content; old readers cannot consume the additive table nodes, so activation remains gated until reader rollout is verified; never silently flatten or clip an unsupported table"
+      "rule": "version 1 question-documents preserve table/tableRow/tableCell/tableHeader nodes, bounded integer colspan/rowspan, nested cell blocks and native Word formulas; this restores source fidelity without changing teaching workflows; deploy and verify desktop readers and cloud exporters before activating the parser revision or repairing cloud content; old readers cannot consume the additive table nodes, so activation remains gated until reader rollout is verified; never silently flatten or clip an unsupported table"
     },
     "desktopQuestionMetadata": {
       "version": "1",
       "participants": [
         "desktop",
-        "cloud_business",
-        "miniapp"
+        "cloud_business"
       ],
       "rule": "existing question source/year/grade/semester/exam_type/region/school/subject_id/chapter_id/edit_status/has_image fields persist in existing business.questions columns and round-trip through desktop reads; omitted update fields preserve prior values, explicit clears remain explicit and metadata edits use the existing content-version CAS; absent import source defaults to the verified original filename; cloud-only implementation correction, no new schema or NAS change"
     },
@@ -176,10 +197,9 @@
       "version": "1",
       "participants": [
         "desktop",
-        "cloud_business",
-        "miniapp"
+        "cloud_business"
       ],
-      "rule": "cloud_business is the only business-data writer; desktop submits confirmed drafts and miniapp has limited task writes"
+      "rule": "cloud_business is the only business-data writer; desktop submits confirmed drafts"
     },
     "desktopScheduleRestoration": {
       "version": "1",
@@ -195,15 +215,7 @@
         "desktop",
         "cloud_business"
       ],
-      "rule": "desktop teacher projection supplies existing payments/consumptions arrays for its authorized students, in the same database snapshot; preserve original student-wide balance calculation and tenant/deleted boundaries; missing arrays fail closed; cloud-only correction using existing schema and client fields, no miniapp or storage_proxy change required"
-    },
-    "miniappStudentLedger": {
-      "version": "1",
-      "participants": [
-        "cloud_business",
-        "miniapp"
-      ],
-      "rule": "miniapp projection reads scoped payments/grades and calculates student balances with the original desktop payment-minus-consumption formula in one database statement; no raw consumptions, internal ledger notes or extra write capabilities; missing arrays or balances fail closed; deploy additive cloud support before the miniapp reader; existing schema, desktop and storage_proxy unchanged"
+      "rule": "desktop teacher projection supplies existing payments/consumptions arrays for its authorized students, in the same database snapshot; preserve original student-wide balance calculation and tenant/deleted boundaries; missing arrays fail closed; cloud-only correction using existing schema and client fields, no storage_proxy change required"
     },
     "studentDeletionReferences": {
       "version": "1",
@@ -211,16 +223,15 @@
         "desktop",
         "cloud_business"
       ],
-      "rule": "20260908-student-delete-original-behavior.sql restores original desktop deletion regardless of course/schedule references; soft-delete only the authorized student, retain actor/version locks and all related records; apply forward migration before cloud deployment; existing REST/client contract is unchanged, no storage_proxy or miniapp update required"
+      "rule": "20260908-student-delete-original-behavior.sql restores original desktop deletion regardless of course/schedule references; soft-delete only the authorized student, retain actor/version locks and all related records; apply forward migration before cloud deployment; existing REST/client contract is unchanged, no storage_proxy update required"
     },
     "courseDeletionHistory": {
       "version": "1",
       "participants": [
         "desktop",
-        "cloud_business",
-        "miniapp"
+        "cloud_business"
       ],
-      "rule": "apply 20260909-course-delete-original-behavior.sql before cloud deployment; original course deletion retains lessons, rates, attendance and finances; scoped projections retain authorized lessons and original display labels but never resurrect courses in selectors; miniapp retains supplied course_name/course_type; no storage_proxy change required"
+      "rule": "apply 20260909-course-delete-original-behavior.sql before cloud deployment; original course deletion retains lessons, rates, attendance and finances; scoped projections retain authorized lessons and original display labels but never resurrect courses in selectors; no storage_proxy change required"
     },
     "retainedCourseScheduleWrites": {
       "version": "1",
@@ -228,7 +239,7 @@
         "desktop",
         "cloud_business"
       ],
-      "rule": "apply 20260909-retained-course-schedule-write.sql before cloud deployment; original move/copy/resize/delete and confirmed restoration retain tenant/teacher ownership, original lesson snapshots and version checks even after course deletion; only roster links of the checked course extend schedule permission, not student CRUD; course selectors and attendance editor are unchanged; no new REST fields, miniapp or storage_proxy update required"
+      "rule": "apply 20260909-retained-course-schedule-write.sql before cloud deployment; original move/copy/resize/delete and confirmed restoration retain tenant/teacher ownership, original lesson snapshots and version checks even after course deletion; only roster links of the checked course extend schedule permission, not student CRUD; course selectors and attendance editor are unchanged; no new REST fields, storage_proxy update required"
     },
     "retainedStudentScheduleWrites": {
       "version": "1",
@@ -236,14 +247,13 @@
         "desktop",
         "cloud_business"
       ],
-      "rule": "apply 20260909-retained-student-schedule-write.sql before cloud deployment; original move/copy/resize/delete and explicit restoration preserve deleted students already linked to the checked course by enrolment or a retained active lesson; keep original rates, tenant/teacher ownership, version checks and locked reference evidence; student CRUD and selectors remain unchanged; existing REST fields only, no miniapp or storage_proxy update required"
+      "rule": "apply 20260909-retained-student-schedule-write.sql before cloud deployment; original move/copy/resize/delete and explicit restoration preserve deleted students already linked to the checked course by enrolment or a retained active lesson; keep original rates, tenant/teacher ownership, version checks and locked reference evidence; student CRUD and selectors remain unchanged; existing REST fields only, no storage_proxy update required"
     },
     "questionPaperExport": {
       "version": "3",
       "participants": [
         "desktop",
         "cloud_business",
-        "miniapp",
         "storage_proxy"
       ],
       "rule": "structured question text is cloud-authoritative; storage_proxy keeps only media and export artifacts"
@@ -268,26 +278,23 @@
       "version": "1",
       "participants": [
         "desktop",
-        "cloud_business",
-        "miniapp"
+        "cloud_business"
       ],
-      "rule": "desktop offline changes are local drafts until confirmed; miniapp does not directly mutate core teaching data"
+      "rule": "desktop offline changes are local drafts until confirmed"
     },
     "desktopCloudSession": {
       "version": "2",
       "participants": [
         "desktop",
-        "cloud_business",
-        "miniapp"
+        "cloud_business"
       ],
-      "rule": "desktop login verifies the cloud account before silently registering the device and installation; an authenticated miniapp session can confirm pairing without a second phone proof; restart challenges and role switching are cloud-authoritative"
+      "rule": "desktop login verifies the cloud account before silently registering the device and installation; restart challenges and role switching are cloud-authoritative"
     },
     "identityRoleModel": {
       "version": "2",
       "participants": [
         "desktop",
-        "cloud_business",
-        "miniapp"
+        "cloud_business"
       ],
       "rule": "formal grants are exactly super_admin, teacher, student, and family_member; visitor has no formal grant; family_member keeps guardian-scoped linked-student data access"
     },
@@ -295,26 +302,23 @@
       "version": "1",
       "participants": [
         "desktop",
-        "cloud_business",
-        "miniapp"
+        "cloud_business"
       ],
-      "rule": "desktop and miniapp render the same cloud-authoritative question structure, option semantics, filters, basket identities, answers, explanations, and source metadata"
+      "rule": "desktop renders the cloud-authoritative question structure, option semantics, filters, basket identities, answers, explanations, and source metadata"
     },
     "questionImportDeduplication": {
       "version": "1",
       "participants": [
         "desktop",
-        "cloud_business",
-        "miniapp"
+        "cloud_business"
       ],
-      "rule": "Apply additive metadata_labels, school_ids, organization_type, school kind and member_school_ids migration before cloud and desktop rollout. Cloud import submission serializes tenant imports, compares stem/options/formulas/media/subquestions, retains the original ID and enriches missing answers/analysis while unioning taxonomy and provenance labels; conflicting existing content is preserved and recorded. School/alliance IDs remain tenant-scoped resource references and students may belong only to school resources. Alliances reference multiple school resources and a school may join multiple alliances; membership never infers a paper region. Exam organization type is separate from exam type, and coverage regions are multiple labels with empty coverage allowed. Clients display all merged labels. Default similarity warning is 90 percent and never auto-merges near matches. Existing NAS media transport and miniapp limited-write boundary are unchanged."
+      "rule": "Apply additive metadata_labels, school_ids, organization_type, school kind and member_school_ids migration before cloud and desktop rollout. Cloud import submission serializes tenant imports, compares stem/options/formulas/media/subquestions, retains the original ID and enriches missing answers/analysis while unioning taxonomy and provenance labels; conflicting existing content is preserved and recorded. School/alliance IDs remain tenant-scoped resource references and students may belong only to school resources. Alliances reference multiple school resources and a school may join multiple alliances; membership never infers a paper region. Exam organization type is separate from exam type, and coverage regions are multiple labels with empty coverage allowed. Clients display all merged labels. Default similarity warning is 90 percent and never auto-merges near matches. Existing NAS media transport is unchanged."
     },
     "personalFinanceAccountAnalytics": {
       "version": "1",
       "participants": [
         "desktop",
-        "cloud_business",
-        "miniapp"
+        "cloud_business"
       ],
       "rule": "Deploy shared actual-funding-account statistics, statement-owned cash movements, backward balance projection and integer trend series together. Unknown total balances remain unknown; billed credit balances do not calibrate total debt. New Huaxia debit statementFlow and Minsheng bankStatement/balanceEvidence schemas preserve raw originals and declared balance scope. Owner-authorized email HTML body imports and transient per-file Office passwords are parsed in bounded workers. Original encrypted bytes are archived; passwords are never persisted. Unique merchant/card/date/amount evidence links card receipts, ambiguous overlaps remain reviewable and user distinct links prevail. NAS byte storage protocol and core business tables are unchanged."
     },
@@ -322,8 +326,7 @@
       "version": "1",
       "participants": [
         "desktop",
-        "cloud_business",
-        "miniapp"
+        "cloud_business"
       ],
       "rule": "Deploy bounded HTML bank-credit and SPDB/CMB/Hangzhou PDF decoders before readers. Optional bankAccount and bankStatement metadata resolve bank, card type, tail and settlement currency within the verified owner. One source with several cards or currencies creates account-bound import memberships atomically and shares one encrypted original archive; existing owner scope, immutable observation grants, source deduplication and receipt replay remain unchanged. Validate statement totals and debit balance chains before import. Retain installment principal without counting consumption twice, keep foreign settlement currencies separate and classify currency conversion funding as a transfer. Billed debt is evidence only and never a current total debt anchor. Clients show original zero values, neutral movements, pending classification and duplicate evidence explicitly; unknown balances, fund holdings and NAV remain unknown. Existing NAS storage protocol and database schema remain compatible. SPDB detail-only Excel exports require an explicit provider declaration because they omit the bank name; bank-credit-detail-v1 preserves actual trade/posting dates without inventing statement dates, totals or balances. Cross-format PDF/Excel event IDs remain stable and immutable source versions do not count twice."
     },
@@ -331,17 +334,15 @@
       "version": "1",
       "participants": [
         "desktop",
-        "cloud_business",
-        "miniapp"
+        "cloud_business"
       ],
-      "rule": "Apply 20261103-finance-materializations.sql before deploying cloud readers. Cloud owns leased, revision/rules/valuation-day guarded financial computation and durable results. Desktop reads stored summaries and paged transactions; originals are read only on explicit expansion/search. Source-confirmed external WeChat receipts count as income after protecting owner decisions, self transfers, loans and refunds. Securities trades, realized gains, dividends, interest and fees are independent of living income/expenses; principal, cash, holdings value and unrealized gains remain distinct. Additive balanceGroups and securitiesPeriodSummary fields separate deposits, card debt, mortgage principal, brokerage assets and other funds without netting asset and debt classes or treating unknowns as zero. Compact miniapp responses retain only summary facts. Keep original observations, annotation revisions and NAS receipts immutable. Candidate containers disable materialization; production computations share a resource gate. Deploy verified cloud results before client rollout. NAS transport is unchanged."
+      "rule": "Apply 20261103-finance-materializations.sql before deploying cloud readers. Cloud owns leased, revision/rules/valuation-day guarded financial computation and durable results. Desktop reads stored summaries and paged transactions; originals are read only on explicit expansion/search. Source-confirmed external WeChat receipts count as income after protecting owner decisions, self transfers, loans and refunds. Securities trades, realized gains, dividends, interest and fees are independent of living income/expenses; principal, cash, holdings value and unrealized gains remain distinct. Additive balanceGroups and securitiesPeriodSummary fields separate deposits, card debt, mortgage principal, brokerage assets and other funds without netting asset and debt classes or treating unknowns as zero. Keep original observations, annotation revisions and NAS receipts immutable. Candidate containers disable materialization; production computations share a resource gate. Deploy verified cloud results before client rollout. NAS transport is unchanged."
     },
     "personalFinanceClosingValuation": {
       "version": "1",
       "participants": [
         "desktop",
-        "cloud_business",
-        "miniapp"
+        "cloud_business"
       ],
       "rule": "Deploy the additive public closing-price cache and cloud valuation before readers. Reuse persisted owner-scoped holdings and cash; never recompute original ledgers for quote refreshes. Fetch unadjusted completed trading-day closes on the cloud with exact security identity, quote date, source and decimal precision. Missing holdings or prices keep totals unknown; values assume no unimported trades and preserve separate holdings and quote dates. Securities valuations never enter living income or expenses. Historical scope must not claim a later valuation as an earlier balance. Existing NAS transport is unchanged."
     },
@@ -352,14 +353,6 @@
         "cloud_business"
       ],
       "rule": "Optional billCategories, sortField and sortOrder query fields filter and sort the full owner-scoped materialized transaction set before pagination. The cloud returns derived billCategory and isLargeBill fields. Relative spending thresholds use same-currency and same-category completed positive consumption over the account/date scope. Existing readers may omit the new fields. No original records or accounting classifications are rewritten. Deploy cloud support before the desktop consumer."
-    },
-    "miniappBillRetirement": {
-      "version": "1",
-      "participants": [
-        "cloud_business",
-        "miniapp"
-      ],
-      "rule": "Retire the personal bills UI and every miniapp finance read or import entry for all roles. Old miniapp-personal-finance and miniapp-personal-assets/import endpoints return 403 without loading financial data or mutating records. The miniapp general projection contains empty assetRecords and assetCategories. Desktop personal finance and desktop authority retain their existing behavior."
     },
     "tuitionBillCourseWindow": {
       "version": "1",
