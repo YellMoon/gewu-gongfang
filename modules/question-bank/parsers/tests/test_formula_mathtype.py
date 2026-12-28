@@ -30,6 +30,20 @@ class MathTypeFormulaTests(unittest.TestCase):
         self.assertEqual(fraction.canonical_latex, r"\frac{v_{0}}{2}")
         self.assertEqual(matrix.canonical_latex, r"\left[\begin{matrix}a & b \\ c & d\end{matrix}\right]")
 
+    def test_left_brace_before_wrapped_table_is_a_piecewise_fence(self):
+        xml = ('<math><mrow><mi>E</mi><mo>=</mo><mrow><mo>{</mo><mrow><mtable>'
+               '<mtr><mtd><mi>a</mi></mtd></mtr><mtr><mtd><mi>b</mi></mtd></mtr>'
+               '</mtable></mrow></mrow></mrow></math>')
+        self.assertEqual(convert_mathml_to_latex(xml).canonical_latex,
+                         r"E=\left\{\begin{matrix}a \\ b\end{matrix}\right.")
+        self.assertEqual(convert_mathml_to_latex("<math><mo>{</mo><mi>a</mi><mo>}</mo></math>").canonical_latex,
+                         r"\{a\}")
+
+    def test_empty_script_slots_preserve_the_base_and_any_other_script(self):
+        xml = ('<math><msup><mrow><mfrac><mi>F</mi><mn>4</mn></mfrac></mrow><mrow/></msup>'
+               '<msubsup><mi>v</mi><mn>1</mn><mrow/></msubsup></math>')
+        self.assertEqual(convert_mathml_to_latex(xml).canonical_latex, r"\frac{F}{4}v_{1}")
+
     def test_batch_deduplicates_ole_payloads_and_parses_sentinel_json(self):
         payload = mathtype.MATHTYPE_BATCH_SENTINEL + json.dumps([MATHML_FRACTION, None])
         completed = Mock(returncode=0, stdout=payload, stderr="")

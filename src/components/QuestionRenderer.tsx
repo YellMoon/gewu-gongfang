@@ -4,6 +4,7 @@ const { cachedQuestionFormula } = require('../utils/questionRenderCache');
 import './QuestionRenderer.css';
 import {
   createKaTeXPhysicsOptions,
+  stretchQuestionArcs,
   PHYSICS_KATEX_GLOBAL_MACROS,
   PHYSICS_KATEX_MACROS,
 } from '../utils/physicsNotation';
@@ -429,12 +430,12 @@ function renderInlineLatex(latex: string): string {
   const normalizedLatex = cleanLatexInput(latex);
   if (!normalizedLatex) return '';
   try {
-    return cachedQuestionFormula(`legacy:${normalizedLatex}`, () => katex.renderToString(normalizedLatex, {
+    return cachedQuestionFormula(`legacy:${normalizedLatex}`, () => stretchQuestionArcs(normalizedLatex, katex.renderToString(normalizedLatex, {
       ...createKaTeXPhysicsOptions(false),
       throwOnError: true,
       trust: false,
       output: 'html',
-    }));
+    })));
   } catch {
     return `<span class="latex-fallback">${escapeHtmlText(normalizedLatex)}</span>`;
   }

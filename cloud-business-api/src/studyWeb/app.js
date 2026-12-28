@@ -388,8 +388,11 @@ function rich(html, path) {
         // italicize individual symbols in math runs, never the whole formula.
         const value = child.data.replace(/(\d) +(?=(?:[kMGTmμµnpc]?(?:mol|Hz|Pa|m|g|s|A|K|N|J|W|V|Ω|F|H|C|T|L)|°C)(?![A-Za-z]))/g, '$1\u00a0');
         if (math && !/\d\s*[α-ωA-Za-z]/.test(value)) {
+          // A product can be split by an accent or exponent: BL + v-bar, BR + squared.
+          const product = child.nextSibling?.matches?.('.question-formula-overline, sup');
           for (const part of value.split(/([A-Za-zα-ω]+)/)) {
-            if (part) target.append(/^[A-Za-zα-ω]$/.test(part) ? el('var', '', part) : part);
+            const variable = /^[A-Za-zα-ω]$/.test(part) || (product && /^[A-Z]+$/.test(part) && value.endsWith(part));
+            if (part) target.append(variable ? el('var', '', part) : part);
           }
         } else target.append(value);
         continue;
@@ -416,7 +419,7 @@ function rich(html, path) {
         if (tag === 'ol') node.start = child.start;
         const formula = node.className === 'question-formula' || math;
         copy(child, node, formula && !['sup', 'sub', 'strong', 'em'].includes(tag)
-          && !['question-formula-function', 'question-formula-unsupported'].includes(node.className));
+          && !['question-formula-function', 'question-formula-unsupported', 'question-formula-upright'].includes(node.className));
         target.append(node);
       } else if (tag === 'a') copy(child, target, math);
     }

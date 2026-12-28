@@ -5,6 +5,7 @@ Only Word's main text, styles and numbering are needed. No Word automation,
 media extraction, imports from the rich parser or filesystem writes.
 """
 import json
+import os
 import re
 import sys
 import unicodedata
@@ -16,9 +17,10 @@ from xml.etree import ElementTree as ET
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 W15 = '{http://schemas.microsoft.com/office/word/2012/wordml}'
 SKIP = {W + tag for tag in ('del', 'moveFrom', 'drawing', 'object', 'pict', 'txbxContent')}
-# Same legacy Symbol mapping used by parse_word's rich-text reader.
-SYMBOL = str.maketrans('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ',
-                      'αβχδεφγηιϕκλμνοπθρστυϖωξψζΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ')
+# The desktop runtime runs this script in isolated mode.
+if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from word_symbols import explicit_symbol, run_text
 DECIMAL = {'decimal', 'decimalZero', 'decimalFullWidth', 'decimalHalfWidth'}
 OPTION = re.compile(r'(?<![a-zA-Z])([A-G])[.．、]\s*', re.I)
 SUBQUESTION = re.compile(r'^\s*(?:[(（]\s*\d+\s*[)）]|[①-⑩])')
@@ -184,16 +186,17 @@ def visible_text(node):
         return ''
     if node.tag == W + 't':
         return (node.text or '').replace('−', '-')
+    if node.tag == W + 'sym':
+        return explicit_symbol(node)
     if node.tag in (W + 'br', W + 'cr'):
         return '\n'
     if node.tag == W + 'tab':
         return '\t'
-    text = ''.join(visible_text(child) for child in node)
     if node.tag == W + 'r':
         fonts = node.find(f'{W}rPr/{W}rFonts')
-        if fonts is not None and any(name.lower() == 'symbol' for name in fonts.attrib.values()):
-            return text.translate(SYMBOL)
-    return text
+        return ''.join(run_text(visible_text(child), fonts) if child.tag == W + 't'
+                       else visible_text(child) for child in node)
+    return ''.join(visible_text(child) for child in node)
 
 
 def compact(text):

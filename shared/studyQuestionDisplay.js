@@ -244,11 +244,18 @@ function splitLatexEnvironmentCells(value) {
 }
 
 function renderLatexEnvironment(environment, body, depth) {
+  // An HTML table implicitly closes the surrounding paragraph when the site
+  // parses its rich text. Word diagrams and piecewise equations must stay inline.
+  if (environment === 'array') body = body.replace(/^\s*\{[lcr|]+\}/, '');
   const rows = splitLatexEnvironmentRows(body).map(row => splitLatexEnvironmentCells(row));
-  const rowHtml = rows.map(cells => `<tr>${cells.map(cell => `<td>${renderLatex(cell, depth + 1)}</td>`).join('')}</tr>`).join('');
-  if (environment === 'cases') {
-    return `<span class="question-formula-cases"><span class="question-formula-cases-brace">&#123;</span><table><tbody>${rowHtml}</tbody></table></span>`;
+  if (environment === 'cases' || environment === 'array') {
+    const grid = rows.map(cells => '<span class="question-formula-row">' + cells.map(cell =>
+      '<span class="question-formula-cell">' + renderLatex(cell, depth + 1) + '</span>').join('') + '</span>').join('');
+    const contents = '<span class="question-formula-grid">' + grid + '</span>';
+    if (environment === 'array') return contents;
+    return '<span class="question-formula-cases"><span class="question-formula-cases-brace">&#123;</span>' + contents + '</span>';
   }
+  const rowHtml = rows.map(cells => `<tr>${cells.map(cell => `<td>${renderLatex(cell, depth + 1)}</td>`).join('')}</tr>`).join('');
   const delimiters = {
     aligned: ['', ''],
     gathered: ['', ''],
@@ -266,7 +273,10 @@ function renderLatexEnvironment(environment, body, depth) {
 
 function renderLatex(value, depth = 0) {
   if (depth > MAX_RENDER_DEPTH) return '';
-  const source = String(value || '').trim().replace(/^\$+|\$+$/g, '');
+  // Word sometimes puts the thin space before a unit inside its own group.
+  // Only strip the outer formula delimiters; nested text spacing is significant.
+  const raw = String(value || '');
+  const source = depth === 0 ? raw.trim().replace(/^\$+|\$+$/g, '') : raw;
   let html = '';
   let index = 0;
   while (index < source.length) {
@@ -300,6 +310,36 @@ function renderLatex(value, depth = 0) {
     }
     const command = commandMatch[1];
     index += 1 + command.length;
+    if (['_', '{', '}', '%', '&', '#', '$'].includes(command)) {
+      html += escapeHtml(command);
+      continue;
+    }
+    if (command === 'left' && source.startsWith('\\{\\begin{matrix}', index)) {
+      const start = index + '\\{\\begin{matrix}'.length;
+      const close = '\\end{matrix}\\right.';
+      const end = source.indexOf(close, start);
+      if (end !== -1) {
+        html += renderLatexEnvironment('cases', source.slice(start, end), depth + 1);
+        index = end + close.length;
+        continue;
+      }
+    }
+    if (command === 'lim' && source.startsWith('\\limits_', index)) {
+      const lower = readLatexGroup(source, index + '\\limits_'.length);
+      html += '<span class="question-formula-limit"><span class="question-formula-function">lim</span><sub>'
+        + renderLatex(lower.value, depth + 1) + '</sub></span>';
+      index = lower.next;
+      continue;
+    }
+    if (command === 'boxed' || command === 'xrightarrow') {
+      const group = readLatexGroup(source, index);
+      const inner = renderLatex(group.value, depth + 1);
+      html += command === 'boxed'
+        ? '<span class="question-formula-box">' + inner + '</span>'
+        : '<span class="question-formula-arrow">' + inner + '</span>';
+      index = group.next;
+      continue;
+    }
     if (command === 'begin') {
       const environmentGroup = readLatexGroup(source, index);
       const environment = String(environmentGroup.value || '').trim();
@@ -348,6 +388,19 @@ function renderLatex(value, depth = 0) {
       index = group.next;
       continue;
     }
+    // Only the explicit arc notation is special. Keep other overset commands
+    // on the existing unsupported-command path, including their arguments.
+    if (command === 'overset') {
+      const mark = readLatexGroup(source, index);
+      if (mark.value.trim() === '\\frown') {
+        const base = readLatexGroup(source, mark.next);
+        if (base.value.trim()) {
+          html += '<span class="question-formula-arc">' + renderLatex(base.value, depth + 1) + '</span>';
+          index = base.next;
+          continue;
+        }
+      }
+    }
     if (['overline', 'bar', 'underline'].includes(command)) {
       const group = readLatexGroup(source, index);
       const className = command === 'underline' ? 'question-formula-underline' : 'question-formula-overline';
@@ -369,11 +422,16 @@ function renderLatex(value, depth = 0) {
     if (['text', 'textrm', 'mathrm', 'operatorname', 'mathbf', 'boldsymbol', 'mathit'].includes(command)) {
       const group = readLatexGroup(source, index);
       const content = renderLatex(group.value, depth + 1);
-      html += ['mathbf', 'boldsymbol'].includes(command) ? `<strong>${content}</strong>` : (command === 'mathit' ? `<em>${content}</em>` : content);
+      if (['mathbf', 'boldsymbol'].includes(command)) html += `<strong>${content}</strong>`;
+      else if (command === 'mathit') html += `<em>${content}</em>`;
+      else html += `<span class="question-formula-upright">${content}</span>`;
       index = group.next;
       continue;
     }
-    if (['left', 'right'].includes(command)) continue;
+    if (['left', 'right'].includes(command)) {
+      if (source[index] === '.') index += 1;
+      continue;
+    }
     if ([',', ';', ':', '!', 'quad', 'qquad', 'enspace'].includes(command)) {
       html += ' ';
       continue;
@@ -570,6 +628,7 @@ function renderLegacyRichText(value) {
   });
   source = source
     .replace(/<[^>]*>/g, '')
+    .replace(/\\overset\s*\{\s*\\frown\s*\}\s*\{[^{}\r\n]+\}/g, match => protectFormula(match))
     .replace(BARE_LATEX_PATTERN, match => protectFormula(match));
   source = escapeHtml(decodeLegacyEntities(source)).replace(/\r\n?|\n/g, '<br />');
   source = source.replace(/@@QUESTION_HTML_(\d+)@@/g, (_match, index) => tagTokens[Number(index)] || '');

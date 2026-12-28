@@ -15,6 +15,17 @@ CONVERSION_STATUSES = {"complete", "approximate", "preview_only", "failed"}
 SOURCE_FORMATS = {"omml", "eq_field", "mathtype", "latex", "unknown"}
 
 
+def overmark_latex(mark: str, base: str) -> str | None:
+    """Interpret a mark above a complete math group, never a standalone operator."""
+    if not base.strip():
+        return None
+    if mark in {"\u2322", "\u23dc"}:  # frown / top parenthesis
+        return r"\overset{\frown}{%s}" % base
+    if mark in {"\u0305", "\u0304", "\u00af", "\u203e", "\u2015"}:
+        return r"\overline{%s}" % base
+    return None
+
+
 @dataclass(frozen=True)
 class FormulaTypography:
     font_size_pt: float | None = None

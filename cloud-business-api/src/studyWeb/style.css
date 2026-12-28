@@ -104,12 +104,29 @@ article h2 { font-size: 16px; margin-bottom: 8px }
 .question-formula { font-family: "Times New Roman", "Cambria Math", serif; white-space: nowrap }
 .question-formula-fraction { display: inline-flex; flex-direction: column; vertical-align: middle; line-height: 1.3; margin: .15em; text-align: center }
 .question-formula-numerator { border-bottom: 1px solid; padding: 0 .15em }
-.question-formula-radicand, .question-formula-overline { border-top: 1px solid }
+.question-formula-radicand { border-top: 1px solid }
+.question-formula-arc, .question-formula-overline { position: relative; display: inline-block; line-height: 1.15; padding-inline: .04em }
+.question-formula-arc { font-style: italic }
+.question-formula-arc::before, .question-formula-overline::before {
+  content: ""; position: absolute; inset-inline: 0; top: .04em; border-top: max(1px, .065em) solid currentColor;
+}
+.question-formula-arc::before { top: -.12em; height: .54em; border-radius: 50% }
 .question-formula-underline { text-decoration: underline }
+.question-formula-limit { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; line-height: 1.15; margin-inline: .12em }
+.rich .question-formula-limit sub { line-height: 1.2 }
+.question-formula-box { display: inline-block; vertical-align: middle; border: 1px solid; padding: .18em .35em; line-height: 1.42 }
+.question-formula-arrow { display: inline-block; position: relative; vertical-align: middle; padding: 0 .65em .55em; min-width: 2em; font-size: .86em; line-height: 1.3; text-align: center }
+.question-formula-arrow::before { content: ""; position: absolute; bottom: .17em; left: .1em; right: .12em; border-bottom: 1px solid }
+.question-formula-arrow::after { content: ""; position: absolute; top: calc(100% - .17em - 1px); right: .12em; width: .43em; height: .43em; border-top: 1px solid; border-right: 1px solid; transform-origin: top right; transform: rotate(45deg) }
+.question-formula-grid { display: inline-table; vertical-align: middle; line-height: 1.5; text-align: left }
+.question-formula-row { display: table-row }
+.question-formula-cell { display: table-cell; padding-inline: .2em }
 .question-formula-cases, .question-formula-matrix-wrap { display: inline-flex; align-items: center; vertical-align: middle }
-.question-formula-cases-brace, .question-formula-matrix-delimiter { font-size: 2em }
+.question-formula-matrix-delimiter { font-size: 2em }
+.question-formula-cases-brace { font: 3em/.95 "Times New Roman", serif; transform: scaleX(.65); margin-inline: -.08em }
+.question-formula-cases:has(.question-formula-row:nth-child(3), .question-formula-fraction) > .question-formula-cases-brace { font-size: 4.6em; transform: scaleX(.48); margin-inline: -.12em }
 .question-formula :is(td, th) { padding: 0 .35em; border: 0 }
-.question-formula-function { font-style: normal }
+.question-formula-function, .question-formula-upright { font-style: normal }
 .options { display: grid; gap: 8px 14px; margin: 10px 0; padding: 0 }
 .options > div { display: flex; align-items: center; gap: .5em; min-width: 0 }
 .options.long > div { align-items: baseline }

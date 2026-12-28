@@ -112,6 +112,10 @@ function validationFor(candidate) {
   if (!stem) return { status: 'rejected', codes: ['missing_stem'] };
   const answer = typeof candidate.answer === 'string' ? candidate.answer.trim() : '';
   const codes = answer ? [] : ['missing_answer'];
+  if (candidate.drawing_needs_review) codes.push('drawing_needs_review');
+  if (/[\uE000-\uF8FF\uFFFD]/u.test(JSON.stringify(candidate.rich_content || [candidate.stem, candidate.answer, candidate.options, candidate.sub_questions]))) {
+    codes.push('symbol_needs_review');
+  }
   if (Array.isArray(candidate.formulas) && candidate.formulas.some(formula => formula && typeof formula === 'object'
     && ['approximate', 'preview_only', 'failed'].includes(formula.conversion_status))) {
     codes.push('formula_needs_review');

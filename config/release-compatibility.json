@@ -1,6 +1,11 @@
 {
   "schema": "gewu.protocol-data-compatibility.v1",
   "contracts": {
+    "studyFormulaAccents": {
+      "version": "1",
+      "participants": ["desktop", "cloud_business"],
+      "rule": "Deploy the study renderer and native Word export before desktop imports of legacy Symbol glyphs, accent formulas and Word diagrams. Drawings use existing PNG assets and unresolved drawings require review. No change to NAS transport or stored questions."
+    },
     "studyLectureIntake": {
       "version": "1",
       "participants": [

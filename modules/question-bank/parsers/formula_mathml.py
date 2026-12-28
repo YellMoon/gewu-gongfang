@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 
-from formula_model import FormulaConversionResult
+from formula_model import FormulaConversionResult, overmark_latex
 
 
 def _local(node: ET.Element) -> str:
@@ -16,6 +16,8 @@ def _children(node: ET.Element) -> list[ET.Element]:
 
 
 OPERATOR_MAP = {
+    "{": r"\{",
+    "}": r"\}",
     "−": "-",
     "×": r"\times ",
     "·": r"\cdot ",
@@ -37,6 +39,15 @@ class _MathmlVisitor:
     def visit(self, node: ET.Element) -> str:
         tag = _local(node)
         children = _children(node)
+        # MathType may emit the left fence of a piecewise expression as a
+        # standalone operator before a table wrapped in presentation rows.
+        if (tag in {"math", "mrow"} and len(children) == 2
+                and _local(children[0]) == "mo" and (children[0].text or "").strip() == "{"):
+            table = children[1]
+            while _local(table) == "mrow" and len(_children(table)) == 1:
+                table = _children(table)[0]
+            if _local(table) == "mtable":
+                return r"\left\{" + self.visit(table) + r"\right."
         if tag in {"math", "mrow", "mstyle", "mpadded", "semantics", "mtd"}:
             return "".join(self.visit(child) for child in children)
         if tag in {"mi", "mn"}:
@@ -53,23 +64,31 @@ class _MathmlVisitor:
             return r"\sqrt{%s}" % "".join(self.visit(child) for child in children)
         if tag == "mroot" and len(children) >= 2:
             return r"\sqrt[%s]{%s}" % (self.visit(children[1]), self.visit(children[0]))
-        if tag == "msub" and len(children) >= 2:
-            return "%s_{%s}" % (self.visit(children[0]), self.visit(children[1]))
-        if tag == "msup" and len(children) >= 2:
-            return "%s^{%s}" % (self.visit(children[0]), self.visit(children[1]))
-        if tag == "msubsup" and len(children) >= 3:
-            return "%s_{%s}^{%s}" % tuple(self.visit(child) for child in children[:3])
+        if tag in {"msub", "msup", "msubsup"} and len(children) >= (3 if tag == "msubsup" else 2):
+            base = self.visit(children[0])
+            markers = {"msub": "_", "msup": "^", "msubsup": "_^"}[tag]
+            for marker, child in zip(markers, children[1:]):
+                # An empty mrow in a script slot has no visible content.
+                script = self.visit(child).strip()
+                if script:
+                    base += marker + "{" + script + "}"
+            return base
         if tag == "munder" and len(children) >= 2:
             return "%s_{%s}" % (self.visit(children[0]), self.visit(children[1]))
         if tag == "mover" and len(children) >= 2:
             base, accent = self.visit(children[0]), "".join(children[1].itertext()).strip()
-            command = {"^": r"\hat", "ˆ": r"\hat", "~": r"\tilde", "˜": r"\tilde", "¯": r"\overline", "→": r"\vec", "˙": r"\dot"}.get(accent)
+            marked = overmark_latex(accent, base)
+            if marked:
+                return marked
+            command = {"^": r"\hat", "ˆ": r"\hat", "~": r"\tilde", "˜": r"\tilde", "→": r"\vec", "˙": r"\dot"}.get(accent)
             return r"%s{%s}" % (command, base) if command else "%s^{%s}" % (base, self.visit(children[1]))
         if tag == "munderover" and len(children) >= 3:
             return "%s_{%s}^{%s}" % tuple(self.visit(child) for child in children[:3])
         if tag == "mfenced":
             left = node.attrib.get("open", "(") or "."
             right = node.attrib.get("close", ")") or "."
+            left = r"\{" if left == "{" else left
+            right = r"\}" if right == "}" else right
             separator = node.attrib.get("separators", ",")[:1] or ","
             body = separator.join(self.visit(child) for child in children)
             return r"\left%s%s\right%s" % (left, body, right)

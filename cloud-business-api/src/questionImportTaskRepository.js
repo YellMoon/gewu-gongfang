@@ -426,6 +426,10 @@ function desktopCandidateRows(value, randomId, studyLecture = false) {
     const codes = [];
     if (typeof candidate.stem !== 'string' || !candidate.stem.trim()) codes.push('missing_stem');
     if (typeof candidate.answer !== 'string' || !candidate.answer.trim()) codes.push('missing_answer');
+    if (candidate.drawing_needs_review) codes.push('drawing_needs_review');
+    if (/[\uE000-\uF8FF\uFFFD]/u.test(JSON.stringify(candidate.rich_content || [candidate.stem, candidate.answer, candidate.options, candidate.sub_questions]))) {
+      codes.push('symbol_needs_review');
+    }
     if (Array.isArray(candidate.formulas) && candidate.formulas.some(formula => plainObject(formula)
       && ['approximate', 'preview_only', 'failed'].includes(formula.conversion_status))) codes.push('formula_needs_review');
     const needsRichFormulaReview = value => plainObject(value) && (

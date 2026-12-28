@@ -92,6 +92,39 @@ class EqFormulaTests(unittest.TestCase):
         self.assertIsNone(preview.canonical_latex)
         self.assertEqual(preview.visible_text, "rendered overlay")
 
+    def test_recovers_reversed_overbars_limits_and_labeled_diagrams(self):
+        cases = {
+            r"eq \x\to(E)": r"\overline{E}",
+            r"eq \o(\s\up2(－),v)": r"\bar{v}",
+            r"eq q＝\o(\s\up6(－),I)×t": r"q＝\bar{I}×t",
+            r"eq \o\al(lim,\s\do6(Δt→0))": r"\lim\limits_{Δt→0}",
+            r"eq \x(电能)": r"\boxed{电能}",
+            r"eq \x(\a\al\vs4\col(其他形式,的能量))": r"\boxed{\begin{array}{l}其他形式 \\ 的能量\end{array}}",
+            r"eq \o(―――→,\s\up7(电流做功))": r"\xrightarrow{\text{电流做功}}",
+            r"eq v＝____": r"v＝\_\_\_\_",
+        }
+        for instruction, expected in cases.items():
+            with self.subTest(instruction=instruction):
+                result = convert_eq_to_latex(instruction)
+                self.assertEqual(result.status, "complete")
+                self.assertEqual(result.canonical_latex, expected)
+        for instruction in (r"eq \o\al(x,\s\do6(y))", r"eq \o(\s\up4(－),v)", r"eq \o(―――→,\s\up7(x))"):
+            with self.subTest(instruction=instruction):
+                self.assertEqual(convert_eq_to_latex(instruction).status, "failed")
+
+    def test_adjacent_word_runs_share_one_index_but_keep_distinct_script_levels(self):
+        fields = collect_eq_fields([
+            token("field_begin", index=0),
+            token("field_instruction", "eq v", 1),
+            token("field_instruction", "1", 2, "subscript"),
+            token("field_instruction", "i", 3, "subscript"),
+            token("field_instruction", "2", 4, "superscript"),
+            token("field_end", index=5),
+        ])
+        self.assertEqual(fields[0].instruction, "eq v1i2")
+        result = convert_eq_to_latex(fields[0].conversion_instruction)
+        self.assertEqual(result.canonical_latex, r"v_{1i}^{2}")
+
     def test_preserves_word_run_scripts_and_skips_nested_layout_overlay(self):
         tokens = [
             token("field_begin", index=0),

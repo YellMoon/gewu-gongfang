@@ -1,5 +1,18 @@
 ﻿@import '~katex/dist/katex.min.css';
 
+/* Use the width of the KaTeX base while retaining the upper row's baseline strut. */
+.katex .vlist > .question-arc-mark > .sizing { display: none; }
+.katex .question-arc-mark::after {
+  content: '';
+  display: inline-block;
+  box-sizing: border-box;
+  width: 100%;
+  height: .26em;
+  vertical-align: -.09em;
+  border-top: max(1px, .055em) solid currentColor;
+  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+}
+
 html,
 body,
 #root {

@@ -14,6 +14,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require('playwright');
 const express = require('express');
 const selfsigned = require('selfsigned');
+const { renderLatex, renderLegacyRichText } = require('../shared/studyQuestionDisplay');
 const { studyFixture } = require('../cloud-business-api/src/studyFixture.testHelper');
 const { registerStudyPortal } = require('../cloud-business-api/src/studyPortal');
 const { sha } = require('../cloud-business-api/src/studyMediaRelay');
@@ -56,12 +57,59 @@ async function recordClip(page) {
   return clip;
 }
 
+// Word lecture extracts. Exercise the structured and legacy paths together.
+async function seedFormulaQuestions(db) {
+  const formula = canonicalLatex => ({type:'formula', attrs:{canonicalLatex}});
+  const doc = (...children) => ({type:'doc',content:[{type:'paragraph',content:
+    children.map(c => typeof c === 'string' ? {type:'text',text:c} : c)}]});
+  const sections = {
+    stem: doc('如图，有一硬质导线 ', formula('Oabc'), '，其中 ', formula('\\overset{\\frown}{abc}'),
+      ' 是半径为 ', formula('R'), ' 的半圆弧，', formula('b'), ' 为圆弧的中点。'),
+    options: [{label:'A',content:doc(formula('\\varphi_{a}=BR^{2}\\omega'))}],
+  };
+  await db.exec(`RESET ROLE;
+    INSERT INTO business.questions(tenant_id,id,subject) VALUES ('t','q4','物理'),('t','q5','物理');`);
+  await db.query(`INSERT INTO business.question_contents(tenant_id,question_id,stem,rich_content_json)
+    VALUES ('t','q4','匀强磁场中的硬质导线',$1), ('t','q5',$2,NULL)`, [
+      JSON.stringify({version:1,type:'question-document',sections}),
+      '细导线旋转切割磁场产生的电动势 $E=BL\\overline{v}$，$\\overline{v}$ 表示导线旋转切割时的平均速度大小，$L$ 表示导线在磁场中的有效长度。',
+    ]);
+  await db.exec('SET ROLE gewu_cloud_schedule_reader');
+}
+
 async function run() {
+  const arc = '\\overset{\\frown}{abc}';
+  assert.equal(renderLatex(arc), '<span class="question-formula-arc">abc</span>');
+  assert.equal(renderLegacyRichText(arc), '<span class="question-formula">' + renderLatex(arc) + '</span>');
+  assert.match(renderLatex('\\overset{\\frown}{a_{1}bc}'), /arc">a<sub>1<\/sub>bc/);
+  assert.doesNotMatch(renderLatex('\\overset{\\frown}{<img src=x>}'), /<img/);
+  assert.match(renderLatex('\\overset{x}{y}'), /question-formula-unsupported/);
+  assert.match(renderLatex('\\mathrm{V}'), /question-formula-upright">V/);
+  assert.equal(renderLatex('0.5\\mathrm{\u2009m}').replace(/<[^>]+>/g, ''), '0.5\u2009m');
+  assert.equal(renderLatex('10\\mathrm{\u2009}\\mathrm{cm}^{2}').replace(/<[^>]+>/g, ''), '10\u2009cm2');
+  assert.equal(renderLatex('\\bar{v}'), renderLatex('\\overline{v}'));
+  const eqExamples = [
+    ['\\lim\\limits_{Δt→0}', /limit"><span class="question-formula-function">lim<\/span><sub>Δt→0/],
+    ['\\boxed{W}', /box">W/],
+    ['\\boxed{\\begin{array}{l}a \\\\ b\\end{array}}', /box"><span class="question-formula-grid">.*cell">a.*question-formula-row.*cell">b/],
+    ['\\xrightarrow{\\text{\u7535\u6d41\u505a\u529f}}', /arrow"><span class="question-formula-upright">\u7535\u6d41\u505a\u529f/],
+    ['v_{1}=\\_\\_\\_\\_', /<sub>1<\/sub>=____/],
+    ['E=\\left\\{\\begin{matrix}a \\\\ b\\end{matrix}\\right.', /cases-brace">&#123;.*cell">a.*cell">b.*<\/span>$/],
+    ['\\{a\\}', /^\{a\}$/],
+  ];
+  for (const [latex, pattern] of eqExamples) {
+    const html = renderLatex(latex);
+    assert.match(html, pattern);
+    assert.doesNotMatch(html, /question-formula-unsupported|<table|\\[a-z]+/);
+    assert.equal(renderLegacyRichText('$' + latex + '$'), '<span class="question-formula">' + html + '</span>');
+  }
+  assert.doesNotMatch(renderLatex('\\boxed{\\xrightarrow{<img src=x>}}'), /<img/);
   const { db, options } = await studyFixture();
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'gewu-study-web-'));
   const errors = [];
   let server, gateway, browser, pump, stopped = false;
   try {
+    await seedFormulaQuestions(db);
     const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519');
     const key = publicKey.export({ type: 'spki', format: 'der' });
     const agentId = 'test-web';
@@ -156,6 +204,8 @@ async function run() {
     assert.equal(fs.readdirSync(path.join(local, 'obj_study_video_lan', '1')).length, 3);
     await admin('questions/q1/video/complete', { ticket });
     await admin('questions/q1', { shared: true });
+    await admin('questions/q4', { shared: true });
+    await admin('questions/q5', { shared: true });
 
     const fill = (id, value) => page.locator('#' + id).fill(value);
     const click = id => page.locator('#' + id).click();
@@ -176,6 +226,26 @@ async function run() {
       await page.locator('#query').press('Enter');
       await page.locator('article').first().waitFor();
       await fits();
+    };
+    const checkAccents = async () => {
+      await search('导线 磁场');
+      await page.locator('.question-formula-arc').waitFor();
+      assert.equal(await page.locator('article').count(), 2);
+      assert.equal(await page.locator('.question-formula-unsupported').count(), 0);
+      assert.deepEqual(await page.locator('.question-formula-arc, .question-formula-overline').allTextContents(), ['abc','v','v']);
+      assert.equal(await page.locator('article .options sup').innerText(), '2');
+      assert.equal(await page.locator('.question-formula-overline var').count(), 2);
+      assert.equal(await page.locator('var').filter({hasText:/^BL$/}).count(), 1);
+      assert.equal(await page.locator('.question-formula-arc').evaluate(node => getComputedStyle(node).fontStyle), 'italic');
+      const marks = await page.locator('.question-formula-arc, .question-formula-overline').evaluateAll(nodes => nodes.map(node => {
+        const style = getComputedStyle(node, '::before');
+        return {
+          stroke: parseFloat(style.borderTopWidth) >= 1 && style.borderTopStyle === 'solid',
+          curved: parseFloat(style.borderTopLeftRadius) > 0,
+          spansBase: Math.abs(parseFloat(style.width) - node.getBoundingClientRect().width) < 1,
+        };
+      }));
+      assert.deepEqual(marks, [true, false, false].map(curved => ({stroke:true,curved,spansBase:true})));
     };
     const expectStatus = async (route, status) => {
       const response = await page.request.get(web + route);
@@ -205,6 +275,7 @@ async function run() {
     await expectStatus('api/schedule?from=2026-12-21&to=2026-12-28', 403);
     await logout();
     await login('小明', 'test-pw-103');
+    await checkAccents();
     await search('斜面 摩擦力');
     assert.equal(await page.locator('article').count(), 1);
     await page.getByText('答案与解析').click();
@@ -236,6 +307,7 @@ async function run() {
     await click('today');
     await page.waitForSelector('.lesson');
     await click('questions');
+    await checkAccents();
     await search('斜面 小球');
     assert.equal(await page.locator('article').count(), 2);
     const secondTab = await context.newPage();

@@ -41,16 +41,22 @@ def _clean_instruction(value: str) -> str:
 def _conversion_instruction(tokens: Iterable[WordToken]) -> str:
     """Keep Word run-level scripts when rebuilding an EQ instruction."""
     fragments: list[str] = []
+    previous_alignment = None
     for token in tokens:
         text = token.text or ""
         if not text:
             continue
-        if token.style.vert_align == "subscript":
-            fragments.append(r"\s\do2(" + text + ")")
-        elif token.style.vert_align == "superscript":
-            fragments.append(r"\s\up2(" + text + ")")
+        alignment = token.style.vert_align
+        if alignment in {"subscript", "superscript"}:
+            # Word splits a single index like 1i when the italic run changes.
+            if alignment == previous_alignment:
+                fragments[-1] = fragments[-1][:-1] + text + ")"
+            else:
+                command = r"\s\do2(" if alignment == "subscript" else r"\s\up2("
+                fragments.append(command + text + ")")
         else:
             fragments.append(text)
+        previous_alignment = alignment
     return _clean_instruction("".join(fragments))
 
 
@@ -188,6 +194,24 @@ def _bracket_expression(expression: str, start: int) -> tuple[str, int]:
     return r"\left%s%s\right%s" % (latex_left, body, latex_right), next_index
 
 
+def _overlay_expression(group: str, alignment: str) -> str:
+    args = _split_arguments(group)
+    if len(args) == 2:
+        if alignment == r"\al" and args[0] == "lim":
+            lower = re.fullmatch(r"\\s\\do6\(([^()]+)\)", args[1], re.I)
+            if lower:
+                return r"\lim\limits_{%s}" % _convert_expression(lower.group(1))
+        if not alignment:
+            # Word can store the raised stroke before or after the base.
+            for letter, mark in (args, args[::-1]):
+                if re.fullmatch(r"[A-Za-z]", letter) and re.fullmatch(r"\\s\\up(?:2|6)\(\s*[-－]\s*\)", mark, re.I):
+                    return r"\bar{%s}" % letter
+            label = re.fullmatch(r"\\s\\up7\(([\u3400-\u9fff]+)\)", args[1], re.I)
+            if label and re.fullmatch(r"―+→", args[0]):
+                return r"\xrightarrow{\text{%s}}" % label.group(1)
+    raise ValueError("unsupported EQ overlay")
+
+
 def _convert_expression(expression: str) -> str:
     expression = expression.strip()
     integral = _convert_integral(expression)
@@ -233,6 +257,13 @@ def _convert_expression(expression: str) -> str:
         elif command == "b":
             converted, next_index = _bracket_expression(expression, argument_start)
             output.append(converted)
+        elif command == "x":
+            top_only = expression[argument_start:argument_start + 3].lower() == r"\to"
+            group, next_index = _balanced_group(expression, argument_start + (3 if top_only else 0))
+            # Some older Word diagrams encode a one-column label as \col.
+            group = re.sub(r"\\col(?=\()", r"\\co1", group, flags=re.I)
+            body = _convert_expression(group)
+            output.append((r"\overline{%s}" if top_only else r"\boxed{%s}") % body)
         elif command in {"f", "r"}:
             group, next_index = _balanced_group(expression, argument_start)
             args = _split_arguments(group)
@@ -250,14 +281,7 @@ def _convert_expression(expression: str) -> str:
             if switch:
                 overlay_start += len(switch.group(0))
             group, next_index = _balanced_group(expression, overlay_start)
-            # Preserve only the two observed Word vertical offsets for an
-            # explicit horizontal bar.  This retains the rendered mark without
-            # asserting that it is a vector arrow or accepting arbitrary EQ
-            # overlays as mathematical syntax.
-            overline = re.fullmatch(r"\s*([A-Za-z])\s*,\s*\\s\\up(?:2|6)\(\s*[-－]\s*\)\s*", group)
-            if switch or not overline:
-                raise ValueError("unsupported EQ overlay")
-            output.append(r"\bar{%s}" % overline.group(1))
+            output.append(_overlay_expression(group, switch.group(0).lower() if switch else ""))
         else:
             raise ValueError("unsupported EQ command: \\" + command)
         index = next_index
@@ -272,6 +296,9 @@ def convert_eq_to_latex(instruction: str, visible_result: str = "") -> EqConvers
     expression = re.sub(r"(?i)\s+\\\*\s+MERGEFORMAT(?:INET)?\s*$", "", expression).strip()
     try:
         latex = _convert_expression(expression)
+        # Consecutive underscores in a Word field are a fill-in blank, not a
+        # chain of mathematical subscript operators.
+        latex = re.sub(r"(?<!\\)_{2,}", lambda m: r"\_" * len(m.group()), latex)
         if not latex:
             raise ValueError("empty EQ expression")
         return EqConversion("complete", latex)

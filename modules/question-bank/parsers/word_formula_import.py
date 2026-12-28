@@ -12,7 +12,7 @@ from formula_eq import collect_eq_fields, convert_eq_to_latex
 from formula_mathtype import convert_mathtype_ole, convert_mathtype_wmf, convert_mathtype_oles_to_mathml_batch, is_mathtype_wmf
 from formula_model import FormulaDocument, FormulaSource
 from formula_omml import convert_omml_to_latex
-from word_content import WordParagraph, read_word_part
+from word_content import WordParagraph, WordToken, read_word_part
 
 
 @dataclass(frozen=True)
@@ -69,11 +69,31 @@ def _document(
     )
 
 
-def _import_row(archive: zipfile.ZipFile, row: WordParagraph) -> ImportedFormulaRow:
+def _ole_previews(row: WordParagraph, part_names: set[str]) -> dict[int, WordToken]:
+    """Pair preview occurrences, not filenames or all images in a paragraph."""
+    paired: dict[int, WordToken] = {}
+    used: set[int] = set()
+    for index, token in enumerate(row.tokens):
+        if token.kind != "ole" or token.target not in part_names:
+            continue
+        # The Word walker emits OLE before its preview. Older files without
+        # ShapeID sometimes put the preview alone in the next drawing run.
+        for image in row.tokens[index + 1:]:
+            if image.kind not in {"image", "ole"}:
+                break
+            if not token.preview_rel_id and image.kind != "image":
+                break
+            if image.kind == "image" and (not token.preview_rel_id or image.rel_id == token.preview_rel_id):
+                if image.target and image.source.content_index not in used:
+                    paired[token.source.content_index] = image
+                    used.add(image.source.content_index)
+                break
+    return paired
+
+
+def _import_row(archive: zipfile.ZipFile, row: WordParagraph, previews: dict[int, WordToken]) -> ImportedFormulaRow:
     candidates: list[tuple[int, FormulaDocument]] = []
-    images = [token.target for token in row.tokens if token.kind == "image" and token.target]
-    preview_ref = images[0] if images else None
-    ole_preview = preview_ref if any(token.kind == 'ole' for token in row.tokens) else None
+    preview_indices = {image.source.content_index for image in previews.values()}
 
     for token in row.tokens:
         if token.kind == "omml" and token.xml:
@@ -81,6 +101,8 @@ def _import_row(archive: zipfile.ZipFile, row: WordParagraph) -> ImportedFormula
             candidates.append((token.source.content_index, _document(row, token.source.content_index, "omml", conversion, token.xml)))
         elif token.kind == "ole" and token.target and token.target in archive.namelist():
             ole_data = archive.read(token.target)
+            preview = previews.get(token.source.content_index)
+            preview_ref = preview.target if preview else None
             conversion = convert_mathtype_ole(ole_data, preview_ref=preview_ref)
             candidates.append(
                 (
@@ -99,7 +121,8 @@ def _import_row(archive: zipfile.ZipFile, row: WordParagraph) -> ImportedFormula
             )
 
     for token in row.tokens:
-        if token.kind != 'image' or not token.target or token.target == ole_preview or not token.target.lower().endswith('.wmf') or token.target not in archive.namelist():
+        if (token.kind != 'image' or not token.target or token.source.content_index in preview_indices
+                or not token.target.lower().endswith('.wmf') or token.target not in archive.namelist()):
             continue
         data = archive.read(token.target)
         if not is_mathtype_wmf(data):
@@ -132,18 +155,25 @@ def _import_row(archive: zipfile.ZipFile, row: WordParagraph) -> ImportedFormula
 def import_part_formulas(docx_path: str | Path, part_name: str) -> list[ImportedFormulaRow]:
     rows = read_word_part(docx_path, part_name)
     with zipfile.ZipFile(docx_path, "r") as archive:
+        part_names = set(archive.namelist())
+        pairs = [(row, _ole_previews(row, part_names)) for row in rows]
         ole_payloads = [
             archive.read(token.target)
             for row in rows
             for token in row.tokens
-            if token.kind == "ole" and token.target and token.target in archive.namelist()
+            if token.kind == "ole" and token.target and token.target in part_names
         ]
         if ole_payloads:
             convert_mathtype_oles_to_mathml_batch(ole_payloads)
-        wmf_payloads = [archive.read(token.target) for row in rows for token in row.tokens
-                        if token.kind == 'image' and token.target and token.target.lower().endswith('.wmf')
-                        and token.target in archive.namelist()]
-        wmf_payloads = [data for data in wmf_payloads if is_mathtype_wmf(data)]
+        # Do not send OLE previews through the standalone WMF converter too.
+        wmf_payloads = []
+        for row, previews in pairs:
+            for token in row.tokens:
+                if (token.kind == 'image' and token.target and token.target.lower().endswith('.wmf')
+                        and token.target in part_names and token not in previews.values()):
+                    data = archive.read(token.target)
+                    if is_mathtype_wmf(data):
+                        wmf_payloads.append(data)
         if wmf_payloads:
             convert_mathtype_oles_to_mathml_batch(wmf_payloads, file_suffix='.wmf')
-        return [_import_row(archive, row) for row in rows]
+        return [_import_row(archive, row, previews) for row, previews in pairs]

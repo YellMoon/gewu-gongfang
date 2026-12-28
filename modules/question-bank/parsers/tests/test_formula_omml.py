@@ -11,6 +11,7 @@ if str(PARSER_DIR) not in sys.path:
     sys.path.insert(0, str(PARSER_DIR))
 
 from formula_omml import convert_omml_to_latex  # noqa: E402
+from formula_mathml import convert_mathml_to_latex  # noqa: E402
 
 
 M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
@@ -87,6 +88,37 @@ class OmmlFormulaTests(unittest.TestCase):
         self.assertLatex(f'<m:acc><m:accPr><m:chr m:val="ˆ"/></m:accPr><m:e>{run("v")}</m:e></m:acc>', r"\hat{v}")
         self.assertLatex(f'<m:bar><m:barPr><m:pos m:val="bot"/></m:barPr><m:e>{run("x")}</m:e></m:bar>', r"\underline{x}")
         self.assertLatex(f'<m:groupChr><m:groupChrPr><m:chr m:val="⏞"/><m:pos m:val="top"/></m:groupChrPr><m:e>{run("a+b")}</m:e></m:groupChr>', r"\overbrace{a+b}")
+
+    def test_arc_and_average_velocity_are_complete_and_keep_their_scope(self):
+        def accent(mark, body):
+            return f'<m:acc><m:accPr><m:chr m:val="{mark}"/></m:accPr><m:e>{body}</m:e></m:acc>'
+
+        abc = run("a") + run("b") + run("c")
+        vbar = accent("&#x0305;", run("v"))
+        for markup, expected in [
+            (accent("&#x2322;", abc), r"\overset{\frown}{abc}"),
+            (vbar, r"\overline{v}"),
+            (run("E=BL") + vbar, r"E=BL\overline{v}"),
+            (f"<m:acc><m:e>{vbar}</m:e></m:acc>", r"\hat{\overline{v}}"),
+            (f'<m:groupChr><m:groupChrPr><m:pos m:val="top"/><m:chr m:val="⏜"/></m:groupChrPr><m:e>{abc}</m:e></m:groupChr>', r"\overset{\frown}{abc}"),
+            (f"<m:limUpp><m:e>{abc}</m:e><m:lim>{run('⌢')}</m:lim></m:limUpp>", r"\overset{\frown}{abc}"),
+            (f"<m:limUpp><m:e>{run('x')}</m:e><m:lim>{run('2')}</m:lim></m:limUpp>", "x^{2}"),
+        ]:
+            with self.subTest(markup=markup):
+                result = convert_omml_to_latex(omml(markup))
+                self.assertEqual((result.status, result.canonical_latex, result.warnings), ("complete", expected, ()))
+        unknown = convert_omml_to_latex(omml(accent("?", run("v"))))
+        self.assertEqual(unknown.status, "approximate")
+        self.assertIn("unsupported OMML accent ?", unknown.warnings)
+
+    def test_mathml_matches_the_same_word_accents(self):
+        for mark, text, expected in [
+            ("⌢", "abc", r"\overset{\frown}{abc}"),
+            ("&#x305;", "v", r"\overline{v}"),
+            ("‾", "v", r"\overline{v}"),
+        ]:
+            result = convert_mathml_to_latex(f"<math><mover><mi>{text}</mi><mo>{mark}</mo></mover></math>")
+            self.assertEqual((result.status, result.canonical_latex), ("complete", expected))
 
     def test_plain_text_and_unknown_nodes_report_approximation_without_xml_leak(self):
         node = omml(f"<m:unknown><m:e>{run('kg')}</m:e></m:unknown>")

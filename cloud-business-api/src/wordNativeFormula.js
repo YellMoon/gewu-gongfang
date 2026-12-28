@@ -76,7 +76,15 @@ function nativeFormulaComponent(latex) {
       case 'msqrt': return [element('rad', [element('radPr', [property('degHide', 1)]), element('deg'), element('e', all())])];
       case 'mroot': return [element('rad', [field('deg', children[1]), field('e', children[0])])];
       case 'mover': {
-        if (attr('accent')) return [element('acc', [element('accPr', [property('chr', accentCharacter(children[1].getText()))]), field('e', children[0])])];
+        const mark = children[1];
+        // MathJax emits a spacing horizontal bar for \overline, and treats
+        // \overset{\frown}{...} as a limit. Word needs the entire base inside
+        // the native bar/accent so the mark stretches over all its letters.
+        const arc = mark.kind === 'mo' && mark.getText() === '\u2322';
+        if (attr('accent') && mark.getText() === '\u2015') {
+          return [element('bar', [element('barPr', [property('pos', 'top')]), field('e', children[0])])];
+        }
+        if (arc || attr('accent')) return [element('acc', [element('accPr', [property('chr', accentCharacter(mark.getText()))]), field('e', children[0])])];
         return [element('limUpp', [field('e', children[0]), field('lim', children[1])])];
       }
       case 'munder': {

@@ -49,6 +49,8 @@ function planLecture(items,bank) {
     const check=problem=>review(itemIndex,problem);
     if (status==='rejected') return check(validation?.studyReview || '题目结构需核对');
     if (validation?.status!=='accepted' || validation?.codes?.length) {
+      if (validation?.codes?.includes('symbol_needs_review')) return check('有未识别的 Symbol 或特殊字体字符，请核对原讲义');
+      if (validation?.codes?.includes('drawing_needs_review')) return check('Word 组合图未转出，请用安装了 Word 的电脑重新导入或将该图另存为图片');
       return check(validation?.codes?.includes('formula_needs_review') ? '公式转换需核对' : '题干、答案或选项需核对');
     }
     if (!value.stem?.trim() || !value.answer?.trim() || value.subject.length>128) return check('题干、答案或科目需核对');

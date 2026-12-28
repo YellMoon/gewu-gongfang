@@ -11,7 +11,7 @@ function load(file) {
   const compiled = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText;
   const module = { exports: {} };
   vm.runInNewContext(compiled, { module, exports: module.exports, require: name => {
-    if (name === '../utils/physicsNotation') { const m={exports:{}}; new Function('module','exports',ts.transpileModule(fs.readFileSync(path.join(__dirname,'../utils/physicsNotation.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(m,m.exports);return m.exports;}
+    if (name === '../utils/physicsNotation') return load('../utils/physicsNotation.ts');
     if (name === './QuestionFormulaContent') return load('QuestionFormulaContent.tsx');
     if (name === './RichAssetImage') return { RichAssetImage: ({assetKey,...props}) => React.createElement('img', props), ResolvedRichHtml: ({as = 'span', html}) => React.createElement(as, {dangerouslySetInnerHTML: {__html: html}}) };
     if (name.endsWith('.css')) return {};
@@ -99,6 +99,21 @@ assert.equal(examDom.querySelectorAll('.structured-question-viewer__option-conte
   'option paragraphs share one content column beside their label');
 assert.equal(JSON.stringify(exam),originalExam,'rendering cannot rewrite the source document');
 const QuestionRenderer = load('QuestionRenderer.tsx').default;
+const arc = '\\overset{\\frown}{abc}';
+const average = 'E=BL\\overline{v}';
+const formulaXml = renderToStaticMarkup(React.createElement(QuestionFormulaContent, {latex:arc + '+' + average}));
+const legacyXml = renderToStaticMarkup(React.createElement(QuestionRenderer, {content:'$'+arc+'$，$'+average+'$'}));
+for (const xml of [formulaXml,legacyXml]) {
+  const parsed = new JSDOM(xml).window.document;
+  assert.equal(parsed.querySelectorAll('.question-arc-mark').length,1);
+  assert.equal(parsed.querySelector('.question-arc-mark').previousElementSibling.textContent,'abc');
+  assert.equal(parsed.querySelector('.overline').textContent,'v');
+  assert.doesNotMatch(xml,/latex-fallback|katex-error/);
+}
+assert.doesNotMatch(renderToStaticMarkup(React.createElement(QuestionFormulaContent, {latex:'x\\frown y+\\overset{a}{b}'})),/question-arc-mark/);
+const spacedUnit = new JSDOM(renderToStaticMarkup(React.createElement(QuestionFormulaContent, {latex:'0.5\\mathrm{\u2009m}'}))).window.document;
+assert.equal(spacedUnit.querySelector('.mspace + .mathrm').textContent, 'm');
+assert.equal(spacedUnit.querySelector('.mspace').style.marginRight, '0.1667em');
 const legacyText = String.raw`<p>Before $$\frac{1}{2}$$ after<br />Next line</p><p>Next paragraph</p>`;
 const legacyHtml = renderToStaticMarkup(React.createElement(QuestionRenderer,{content:legacyText,options:[{label:'A',content:legacyText}],answer:legacyText,analysis:legacyText,showAnalysis:true}));
 const legacyDom = new JSDOM(legacyHtml).window.document;

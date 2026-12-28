@@ -93,6 +93,15 @@ async function test(){
     const initial=await post('preview',{candidates:items});
     assert.deepEqual(initial.matches.map(row=>row.action),['fill','create','create']);
     const formula=structuredClone(diagram);
+    const missingGroup=structuredClone(diagram);
+    missingGroup.candidate.drawing_needs_review=true;
+    const reviewGroup=await post('preview',{candidates:[missingGroup]});
+    assert.equal(reviewGroup.matches[0].action,'review');
+    assert.match(JSON.stringify(reviewGroup.matches[0]),/Word/);
+    const badGlyph=candidate('q\uF071','A');
+    const glyphPreview=await post('preview',{candidates:[badGlyph]});
+    assert.equal(glyphPreview.matches[0].action,'review');
+    assert.match(glyphPreview.matches[0].problem,/Symbol/);
     const attrs={id:'formula-1',canonicalLatex:'m v',sourceFormat:'mathtype',conversionStatus:'complete',
       displayMode:'inline',previewRef:'word/media/image203.wmf'};
     formula.candidate.rich_content.sections.stem.content[0].content.push({type:'formula',attrs});

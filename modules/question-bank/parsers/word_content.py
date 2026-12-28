@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
+from word_symbols import explicit_symbol, run_text
 
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -31,11 +32,22 @@ TokenKind = Literal[
     "field_simple",
     "ole",
     "image",
+    "drawing_group",
 ]
 
 
 def _local_name(node: ET.Element) -> str:
     return node.tag.rsplit("}", 1)[-1]
+
+
+def _ole_preview_rel_id(container: ET.Element, ole: ET.Element) -> str | None:
+    """Resolve the OLE object's own VML preview, even in a multi-object run."""
+    shape_id = ole.get("ShapeID")
+    for shape in container.findall(".//v:shape", NS):
+        if shape_id and shape.get("id") == shape_id:
+            image = shape.find(".//v:imagedata", NS)
+            return image.get("{%s}id" % R) if image is not None else None
+    return None
 
 
 def _image_container_xml(container: ET.Element, image: ET.Element) -> str:
@@ -92,6 +104,7 @@ class WordToken:
     target: str | None = None
     rel_type: str | None = None
     prog_id: str | None = None
+    preview_rel_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -200,6 +213,7 @@ def _paragraph_tokens(
             return
 
         style = _run_style(child)
+        fonts = child.find("./w:rPr/w:rFonts", NS)
         for node in list(child):
             node_tag = _local_name(node)
             if node_tag == "rPr":
@@ -215,20 +229,29 @@ def _paragraph_tokens(
                     append(kind)
                 continue
             if node_tag == "instrText":
-                append("field_instruction", text=node.text or "", style=style)
+                append("field_instruction", text=run_text(node.text or "", fonts), style=style)
+                continue
+            if node_tag == "sym":
+                append("text", text=explicit_symbol(node), style=style)
                 continue
             if node_tag == "t":
-                append("text", text=node.text or "", style=style)
+                append("text", text=run_text(node.text or "", fonts), style=style)
                 continue
             if node_tag in {"br", "cr"}:
                 append("break", text="\f" if node.attrib.get("{%s}type" % W) == "page" else "\n")
                 continue
 
+            # Word groups can contain shapes and text boxes but no image file.
+            if (node.find(".//{http://schemas.microsoft.com/office/word/2010/wordprocessingGroup}wgp") is not None
+                    and node.find(".//a:blip", NS) is None and node.find(".//v:imagedata", NS) is None):
+                append("drawing_group", xml=ET.tostring(node, encoding="unicode"))
+                continue
             for math_node in node.findall(".//m:oMath", NS) + node.findall(".//m:oMathPara", NS):
                 append("omml", xml=ET.tostring(math_node, encoding="unicode"))
             for ole in node.findall(".//o:OLEObject", NS):
                 rel_id = ole.attrib.get("{%s}id" % R)
-                add_relationship_token("ole", rel_id, prog_id=ole.attrib.get("ProgID") or ole.attrib.get("Type"))
+                add_relationship_token("ole", rel_id, prog_id=ole.attrib.get("ProgID") or ole.attrib.get("Type"),
+                                       preview_rel_id=_ole_preview_rel_id(node, ole))
             for blip in node.findall(".//a:blip", NS):
                 add_relationship_token("image", blip.attrib.get("{%s}embed" % R) or blip.attrib.get("{%s}link" % R), xml=_image_container_xml(node, blip))
             for image in node.findall(".//v:imagedata", NS):

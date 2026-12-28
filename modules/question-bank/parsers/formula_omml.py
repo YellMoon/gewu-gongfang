@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 
-from formula_model import FormulaConversionResult
+from formula_model import FormulaConversionResult, overmark_latex
 
 
 M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
@@ -125,6 +125,10 @@ class _OmmlVisitor:
         if tag in {"limLow", "limUpp"}:
             base = self.visit(_child(node, "e"))
             limit = self.visit(_child(node, "lim"))
+            if tag == "limUpp" and limit in {"⌢", "⏜"}:
+                arc = overmark_latex(limit, base)
+                if arc:
+                    return arc
             marker = "_" if tag == "limLow" else "^"
             base = FUNCTIONS.get(base.strip(), base)
             return "%s%s{%s}" % (base, marker, limit)
@@ -150,9 +154,14 @@ class _OmmlVisitor:
             rows = [self.visit(child) for child in list(node) if _local(child) == "e"]
             return r"\begin{aligned}%s\end{aligned}" % r" \\ ".join(rows)
         if tag == "acc":
-            accent = _value(_descendant(node, "chr"), "ˆ")
-            command = {"ˆ": r"\hat", "^": r"\hat", "˜": r"\tilde", "~": r"\tilde", "˙": r"\dot", "¨": r"\ddot", "⃗": r"\vec", "→": r"\vec"}.get(accent)
+            # A nested accent in m:e cannot supply this accent's own properties.
+            props = _child(node, "accPr")
+            accent = _value(_child(props, "chr") if props is not None else None, "ˆ")
             body = self.visit(_child(node, "e"))
+            marked = overmark_latex(accent, body)
+            if marked:
+                return marked
+            command = {"ˆ": r"\hat", "^": r"\hat", "˜": r"\tilde", "~": r"\tilde", "˙": r"\dot", "¨": r"\ddot", "⃗": r"\vec", "→": r"\vec"}.get(accent)
             if command:
                 return r"%s{%s}" % (command, body)
             self.warnings.append("unsupported OMML accent %s" % accent)
@@ -162,9 +171,15 @@ class _OmmlVisitor:
             command = r"\underline" if position in {"bot", "bottom"} else r"\overline"
             return r"%s{%s}" % (command, self.visit(_child(node, "e")))
         if tag == "groupChr":
-            position = _value(_descendant(node, "pos"), "top")
+            props = _child(node, "groupChrPr")
+            position = _value(_child(props, "pos") if props is not None else None, "top")
+            body = self.visit(_child(node, "e"))
+            if props is not None and position == "top":
+                marked = overmark_latex(_value(_child(props, "chr")), body)
+                if marked:
+                    return marked
             command = r"\underbrace" if position in {"bot", "bottom"} else r"\overbrace"
-            return r"%s{%s}" % (command, self.visit(_child(node, "e")))
+            return r"%s{%s}" % (command, body)
         if tag in {"box", "borderBox"}:
             return r"\boxed{%s}" % self.visit(_child(node, "e"))
         if tag == "phant":

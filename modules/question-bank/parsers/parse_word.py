@@ -33,6 +33,8 @@ from metafile_image import convert_wmf_to_png
 from formula_omml import convert_omml_to_latex
 from word_formula_import import import_part_formulas
 from word_content import read_word_part
+from word_drawing import drawing_asset, resolve_drawings
+from word_symbols import SYMBOL_FONT_MAP
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8")
@@ -41,15 +43,6 @@ sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8")
 QUESTION_RE = re.compile(r"^(\d+)[\.\u3001\uff0e]\s*(.*)")
 OPTION_RE = re.compile(r"^([A-G])[\.\uff0e]\s*(.*)", re.I)
 SUB_QUESTION_RE = re.compile(r"^(?:[\(\uff08](\d+)[\)\uff09]|([\u2460\u2461\u2462\u2463\u2464\u2465\u2466\u2467\u2468\u2469]))\s*(.*)")
-SYMBOL_FONT_MAP = str.maketrans({
-    "a": "α", "b": "β", "c": "χ", "d": "δ", "e": "ε", "f": "φ", "g": "γ", "h": "η",
-    "i": "ι", "j": "ϕ", "k": "κ", "l": "λ", "m": "μ", "n": "ν", "o": "ο", "p": "π",
-    "q": "θ", "r": "ρ", "s": "σ", "t": "τ", "u": "υ", "v": "ϖ", "w": "ω", "x": "ξ",
-    "y": "ψ", "z": "ζ", "A": "Α", "B": "Β", "C": "Χ", "D": "Δ", "E": "Ε", "F": "Φ",
-    "G": "Γ", "H": "Η", "I": "Ι", "J": "ϑ", "K": "Κ", "L": "Λ", "M": "Μ", "N": "Ν",
-    "O": "Ο", "P": "Π", "Q": "Θ", "R": "Ρ", "S": "Σ", "T": "Τ", "U": "Υ", "V": "ς",
-    "W": "Ω", "X": "Ξ", "Y": "Ψ", "Z": "Ζ",
-})
 EXAM_SECTION_RE = re.compile(r"^[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341]+[\u3001\uff0e\.\s]*(\u5355\u9009\u9898|\u591a\u9009\u9898|\u9009\u62e9\u9898|\u5b9e\u9a8c\u9898|\u89e3\u7b54\u9898|\u7efc\u5408\u9898|\u586b\u7a7a\u9898)")
 ANSWER_TITLE_RE = re.compile(r"^(?:\u300a.*?\u300b\s*)?(?:\u53c2\u8003\u7b54\u6848|\u7b54\u6848\u4e0e\u89e3\u6790|\u7b54\u6848\u53ca\u89e3\u6790|\u7b54\u6848)")
 ANALYSIS_MARK_RE = re.compile(r"\u3010(?!\u7b54\u6848)[^】]+\u3011")
@@ -1031,6 +1024,10 @@ def read_docx_token_rich_blocks(file_path, part_name="word/document.xml", *, col
                     parts.append(_styled_token_text(token))
                 elif token.kind == "break":
                     parts.append("<br />")
+                elif token.kind == "drawing_group":
+                    asset = drawing_asset(token.xml)
+                    assets.append(asset)
+                    parts.append(_image_tag(asset))
                 elif token.kind == "image" and token.target:
                     asset = _asset_from_part(archive, token.target, "image", token.rel_id, token.rel_type)
                     if asset:
@@ -1226,6 +1223,16 @@ def build_question_rich_content(question):
     stem = _ensure_formula_markup(question.get("stem", ""), [item for item in body_formulas if item.get("id") not in placed_ids])
     answer = _ensure_formula_markup(question.get("answer", ""), [item for item in comment_formulas if item.get("id") not in placed_ids])
     options = []
+    # Only mark choices when the entire answer is a set of actual option
+    # labels. Never guess from an explanation or a physical quantity.
+    raw_options = question.get("options") or []
+    labels = [o.get("label") for o in raw_options if isinstance(o, dict)]
+    key = str(question.get("answer") or "").strip()
+    if (len(labels) == len(raw_options) == len(set(labels)) and len(labels) >= 2
+            and re.fullmatch(r"[A-G]+", key) and set(key).issubset(labels)
+            and len(set(key)) == len(key) and not any(o.get("is_correct") or o.get("isCorrect") for o in raw_options)):
+        for option in raw_options:
+            option["is_correct"] = option["label"] in key
     for index, option in enumerate(question.get("options", []) or []):
         if isinstance(option, dict):
             label = option.get("label") or chr(65 + index)
@@ -1417,12 +1424,16 @@ def extract_option(text):
 
 
 def extract_sub_question(text):
-    match = SUB_QUESTION_RE.match(text)
+    # A floating figure may be anchored before the first character in
+    # the paragraph. Keep it with this subquestion, not the preceding one.
+    prefix = re.match(r"^(?:<img\b[^>]*>\s*)+", text, re.I)
+    mark = prefix.group() if prefix else ""
+    match = SUB_QUESTION_RE.match(text[len(mark):])
     if match:
         if match.group(1):
-            return "(%s)" % int(match.group(1)), match.group(3).strip()
+            return "(%s)" % int(match.group(1)), mark + match.group(3).strip()
         circled = match.group(2)
-        return circled, match.group(3).strip()
+        return circled, mark + match.group(3).strip()
     return None, text
 
 
@@ -2255,6 +2266,7 @@ def main():
     if comment_assets:
         asset_rows.append({"assets": comment_assets})
     attach_referenced_assets_from_rich_rows(questions, asset_rows)
+    resolve_drawings(questions, _image_tag)
 
     for question in questions:
         question["rich_content"] = build_question_rich_content(question)

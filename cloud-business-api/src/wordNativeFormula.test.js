@@ -17,6 +17,10 @@ const { nativeFormulaComponent } = require('./wordNativeFormula');
     [String.raw`\sqrt{x}+\sqrt[3]{y}`, ['m:rad','m:deg']],
     [String.raw`\left(\frac{x}{y}\right)`, ['m:d','m:f']],
     [String.raw`\vec{v}+\hat{x}`, ['m:acc']],
+    [String.raw`\overset{\frown}{abc}`, ['m:acc']],
+    [String.raw`\overset{\frown x}{abc}`, ['m:limUpp']],
+    [String.raw`E=BL\overline{v}`, ['m:bar']],
+    [String.raw`\overline{v}`, ['m:bar']],
     [String.raw`\bar{x}+\dot{x}+\ddot{x}+\tilde{x}+\check{x}+\acute{x}+\grave{x}+\breve{x}`, ['m:acc']],
     [String.raw`\sum_{i=1}^{n}i`, ['m:limLow','m:limUpp']],
     [String.raw`\int_0^1x\,dx`, ['m:sSubSup']],
@@ -39,6 +43,17 @@ const { nativeFormulaComponent } = require('./wordNativeFormula');
       assert.ok(xml.includes('\u2032'), 'prime must be preserved as an actual prime character');
     }
     if (latex.includes('safe')) assert.ok(xml.includes('&amp;') && xml.includes('&lt;'));
+    if (latex === String.raw`\overset{\frown}{abc}`) {
+      assert.ok(xml.includes('m:val="\u2322"'), 'Word must keep the original arc mark');
+      assert.ok(!xml.includes('<m:limUpp>'), 'an arc is not a limit');
+      const base = xml.match(/<m:acc>.*?<m:e>(.*?)<\/m:e>/)?.[1];
+      assert.equal(base?.replace(/<[^>]+>/g, ''), 'abc', 'all points must lie under one arc');
+    }
+    if (latex.includes('overline')) {
+      assert.ok(xml.includes('m:pos m:val="top"'));
+      const base = xml.match(/<m:bar>.*?<m:e>(.*?)<\/m:e>/)?.[1];
+      assert.equal(base?.replace(/<[^>]+>/g, ''), 'v', 'the bar applies only to the average speed');
+    }
     if (latex.includes('vec')) {
       assert.ok(xml.includes('m:val="\u20d7"'), 'Word vector accents require a combining arrow');
       assert.ok(xml.includes('m:val="\u0302"'), 'Word hats require a combining circumflex');

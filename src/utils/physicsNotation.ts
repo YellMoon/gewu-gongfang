@@ -484,6 +484,21 @@ export function createKaTeXPhysicsOptions(displayMode: boolean) {
     // Keep ordinary fraction terms at the surrounding formula size. KaTeX's
     // native display fraction recalculates the rule and vertical clearances
     // while displayMode still controls whether the formula owns a whole row.
-    macros: { ...PHYSICS_KATEX_GLOBAL_MACROS, '\\frac': '\\dfrac' },
+    // Word also supplies narrow unit spacing as a literal THIN SPACE.
+    // KaTeX lacks glyph metrics for it, so use its native thin math space.
+    macros: { ...PHYSICS_KATEX_GLOBAL_MACROS, '\\frac': '\\dfrac', '\u2009': '\\,' },
   };
+}
+
+// KaTeX typesets \frown as a fixed-width relation, even above a long arc.
+// Only decorate the upper mark. Keep the original formula for edits and export.
+export function stretchQuestionArcs(latex: string, html: string): string {
+  if (!/\\overset\s*\{\s*\\frown\s*\}/.test(latex) || !html.includes('⌢') || typeof DOMParser === 'undefined') return html;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('.op-limits > .vlist-t > .vlist-r > .vlist > span:last-child').forEach(mark => {
+    if (mark.textContent === '⌢' && mark.querySelector(':scope > .sizing')) {
+      mark.classList.add('question-arc-mark');
+    }
+  });
+  return doc.body.innerHTML;
 }
