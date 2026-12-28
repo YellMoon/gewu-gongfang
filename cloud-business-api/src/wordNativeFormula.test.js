@@ -6,6 +6,9 @@ const { nativeFormulaComponent } = require('./wordNativeFormula');
 
 (async () => {
   const cases = [
+    ['{}_{2}^{4}He+{}_{4}^{9}Be\\to {}_{0}^{1}n+{}_{6}^{12}C', ['m:sPre', 'm:sub', 'm:sup']],
+    ['\\xrightarrow{\\text{\u8f6c\u6362}}', ['m:limUpp', 'm:lim']],
+    ['r=\\mathrm{\\_\\_\\_\\_}\\mathrm{\u03a9}\\#\\#50\\%', ['m:oMath']],
     [String.raw`\frac{kg\cdot m}{s^{2}}`, ['m:f','m:sSup']],
     [String.raw`x_i^2`, ['m:sSubSup']],
     [String.raw`{u^{\prime}}_{1}^{2}`, ['m:sSubSup', 'm:sSup']],
@@ -43,6 +46,11 @@ const { nativeFormulaComponent } = require('./wordNativeFormula');
       assert.ok(xml.includes('\u2032'), 'prime must be preserved as an actual prime character');
     }
     if (latex.includes('safe')) assert.ok(xml.includes('&amp;') && xml.includes('&lt;'));
+    if (latex.includes('Be')) {
+      assert.equal((xml.match(/<m:sPre>/g) || []).length, 4);
+      assert.ok(!xml.includes('<m:e/>'));
+    }
+    if (latex.includes('\u8f6c\u6362')) assert.ok(xml.includes('\u8f6c\u6362') && xml.includes('\u2192'));
     if (latex === String.raw`\overset{\frown}{abc}`) {
       assert.ok(xml.includes('m:val="\u2322"'), 'Word must keep the original arc mark');
       assert.ok(!xml.includes('<m:limUpp>'), 'an arc is not a limit');

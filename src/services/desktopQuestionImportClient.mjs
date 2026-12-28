@@ -6,6 +6,33 @@ function failure(code, status = 0) {
 }
 
 function trimSlash(value) { return String(value || '').replace(/\/+$/, ''); }
+const PART_BYTES = 2 * 1024 ** 2;
+const archivedSources = new WeakMap();
+function archiveEligible(input) {
+  return input.sourceType === 'lecture' && /\.docx$/iu.test(input.sourceFileName);
+}
+function sourceLimit(input) { return (archiveEligible(input) ? 128 : 64) * 1024 ** 2; }
+async function sha256(bytes) {
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+async function prepareSource(input, objectId, sourceSha256) {
+  const {bytes, metadata, parsed} = input;
+  if (!archiveEligible(input) || bytes.byteLength <= PART_BYTES) {
+    return {bytes, metadata, expected:parsed.sourceSha256};
+  }
+  if (sourceSha256 !== parsed.sourceSha256) throw failure('QUESTION_INTAKE_SOURCE_MISMATCH');
+  if (objectId.length > 124) throw failure('QUESTION_IMPORT_INVALID_SOURCE_ARCHIVE');
+  const parts = [];
+  for (let offset = 0; offset < bytes.byteLength; offset += PART_BYTES) {
+    const part = bytes.subarray(offset, offset + PART_BYTES);
+    parts.push({objectId:objectId + '_p' + parts.length, sha256:await sha256(part), bytes:part.byteLength});
+  }
+  if (await sha256(bytes) !== sourceSha256) throw failure('QUESTION_INTAKE_SOURCE_MISMATCH');
+  const manifest = new TextEncoder().encode(JSON.stringify({version:1, sourceSha256, sourceBytes:bytes.byteLength, parts}));
+  archivedSources.set(parsed, {bytes, parts});
+  return {bytes:manifest, metadata:{...metadata, sourceArchive:{version:1, parts}}, expected:await sha256(manifest)};
+}
 function safeWordFileName(value) {
   return typeof value === 'string'
     && value === value.trim()
@@ -96,30 +123,53 @@ export function createDesktopQuestionImportClient(config = {}, deps = {}) {
     }
     return value;
   }
-  async function uploadParsedMedia(task, parsed) {
-    const targets = task.mediaTargets || [];
-    if (targets.length !== parsed.mediaBytes.reduce((sum, media) => sum + media.length, 0)) throw failure('QUESTION_INTAKE_MEDIA_TARGETS_INVALID');
+  async function uploadParsedMedia(task, parsed, {awaitArchive, checkpoint} = {}) {
+    const targets = [...(task.mediaTargets || [])];
+    const archive = archivedSources.get(parsed);
+    if (archive) targets.sort((a,b) => Number(b.itemIndex === null) - Number(a.itemIndex === null));
+    if (targets.length !== parsed.mediaBytes.reduce((sum, media) => sum + media.length, archive?.parts.length || 0)) throw failure('QUESTION_INTAKE_MEDIA_TARGETS_INVALID');
     const seen = new Set();
+    let submitted = targets.filter(target => target.storageState === 'verified').length;
+    let batchBytes = 0, batchCount = 0;
     for (const target of targets) {
       const key = `${target.itemIndex}:${target.assetIndex}`;
-      const bytes = parsed.mediaBytes[target.itemIndex]?.[target.assetIndex];
-      const expected = parsed.candidates[target.itemIndex]?.mediaManifest?.[target.assetIndex];
+      let bytes, expected;
+      if (target.itemIndex === null) {
+        const part = archive?.parts[target.assetIndex];
+        if (!Number.isSafeInteger(target.assetIndex) || !part || part.bytes !== target.bytes) throw failure('QUESTION_IMPORT_INVALID_SOURCE_ARCHIVE');
+        const offset = target.assetIndex * PART_BYTES;
+        bytes = archive.bytes.subarray(offset, offset + part.bytes);
+        expected = {sha256:part.sha256, mimeType:'application/vnd.gewu.word-part'};
+      } else {
+        bytes = parsed.mediaBytes[target.itemIndex]?.[target.assetIndex];
+        expected = parsed.candidates[target.itemIndex]?.mediaManifest?.[target.assetIndex];
+      }
       if (seen.has(key) || !bytes || !expected || target.sha256 !== expected.sha256 || target.bytes !== bytes.length
         || target.mimeType !== expected.mimeType || !ids(target.storageTaskId, 'task') || !ids(target.objectId, 'obj')
         || !ids(target.mediaId, 'question_import_media') || target.objectVersion !== 1 || typeof sealAsset !== 'function') throw failure('QUESTION_INTAKE_MEDIA_TARGETS_INVALID');
       seen.add(key);
       if (target.storageState === 'verified') continue;
+      checkpoint?.();
       const relayKey = await request('/relay-key');
       if (relayKey.intakeProcessing !== 'desktop-v1' || !/^[A-Za-z0-9_-]{40,4096}$/.test(relayKey.agentPublicKey || '')
         || !/^[0-9a-f]{64}$/.test(relayKey.agentKeyFingerprint || '')) throw failure('QUESTION_IMPORT_CLIENT_RESPONSE_INVALID');
       const sealed = await sealAsset({ agentPublicKey: relayKey.agentPublicKey, storageTaskId: target.storageTaskId, objectId: target.objectId, objectVersion: target.objectVersion, bytes });
       if (sealed.sourceSha256 !== target.sha256 || sealed.sourceBytes !== target.bytes) throw failure('QUESTION_INTAKE_SOURCE_MISMATCH');
+      checkpoint?.();
       await request(`/${encodeURIComponent(task.taskId)}/media/${encodeURIComponent(target.mediaId)}/relay`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
           agentKeyFingerprint: relayKey.agentKeyFingerprint, envelope: sealed.envelope, ciphertextBase64: sealed.ciphertextBase64,
           expiresAt: new Date(now().getTime() + 15 * 60 * 1000).toISOString(),
         }),
       });
+      submitted++;
+      batchCount++;
+      batchBytes += bytes.length;
+      // Bound queued ciphertext well inside the 15-minute relay TTL, including small media files.
+      if (awaitArchive && submitted < targets.length && (batchBytes >= 16 * 1024 ** 2 || batchCount >= 48)) {
+        await awaitArchive(task.taskId, submitted);
+        batchBytes = batchCount = 0;
+      }
     }
     return task;
   }
@@ -142,7 +192,7 @@ export function createDesktopQuestionImportClient(config = {}, deps = {}) {
     async parseFromWord(input) {
       const current = exact(input, ['sourceType', 'sourceFileName', 'bytes']);
       if (!['lecture', 'exam', 'topic'].includes(current.sourceType) || !safeWordFileName(current.sourceFileName)
-        || !(current.bytes instanceof Uint8Array) || !current.bytes.length || current.bytes.length > 64 * 1024 * 1024) throw failure('QUESTION_IMPORT_CLIENT_INPUT_INVALID');
+        || !(current.bytes instanceof Uint8Array) || !current.bytes.length || current.bytes.length > sourceLimit(current)) throw failure('QUESTION_IMPORT_CLIENT_INPUT_INVALID');
       if (typeof parse !== 'function') throw failure('QUESTION_INTAKE_DESKTOP_REQUIRED');
       return parsedRow(await parse(current), current.sourceType === 'topic');
     },
@@ -153,20 +203,21 @@ export function createDesktopQuestionImportClient(config = {}, deps = {}) {
         sourceType: original.sourceType === 'topic' ? 'lecture' : original.sourceType,
         metadata: original.sourceType === 'topic' ? { ...original.metadata, importFormat: 'topic' } : original.metadata });
     },
-    async createFromParsed(input) {
+    async createFromParsed(input, controls) {
       if (typeof seal !== 'function') throw failure('QUESTION_IMPORT_CLIENT_CONFIG_INVALID');
       const requestInput = exact(input, ['sourceType', 'sourceFileName', 'sourceMimeType', 'bytes', 'metadata', 'parsed']);
       if (!['lecture', 'exam'].includes(requestInput.sourceType) || !safeWordFileName(requestInput.sourceFileName)
         || !['application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'].includes(requestInput.sourceMimeType)
-        || !(requestInput.bytes instanceof Uint8Array) || !requestInput.bytes.byteLength || requestInput.bytes.byteLength > (64 * 1024 * 1024)
-        || !requestInput.metadata || typeof requestInput.metadata !== 'object' || Array.isArray(requestInput.metadata)) throw failure('QUESTION_IMPORT_CLIENT_INPUT_INVALID');
+        || !(requestInput.bytes instanceof Uint8Array) || !requestInput.bytes.byteLength || requestInput.bytes.byteLength > sourceLimit(requestInput)
+        || !requestInput.metadata || typeof requestInput.metadata !== 'object' || Array.isArray(requestInput.metadata)
+        || Object.hasOwn(requestInput.metadata, 'sourceArchive')) throw failure('QUESTION_IMPORT_CLIENT_INPUT_INVALID');
       const parsed = parsedRow(requestInput.parsed);
-      const retryDigest = await globalThis.crypto.subtle.digest('SHA-256', new Uint8Array(requestInput.bytes));
-      const sourceIdentity = Array.from(new Uint8Array(retryDigest), byte => byte.toString(16).padStart(2, '0')).join('');
+      const sourceIdentity = await sha256(requestInput.bytes);
       const retrySignature = JSON.stringify([requestInput.sourceType, requestInput.sourceFileName, requestInput.sourceMimeType,
         sourceIdentity, requestInput.metadata, parsed.sourceSha256, parsed.parserSha256, parsed.candidates]);
       let pending = pendingCreates.get(parsed);
       if (pending && pending.signature !== retrySignature) throw failure('QUESTION_INTAKE_RETRY_CHANGED');
+      if (pending && archivedSources.has(parsed) && pending.deadline <= now().getTime()) pending = null;
       if (!pending) {
         const relayKey = await request('/relay-key');
         if (relayKey.intakeProcessing !== 'desktop-v1') throw failure('QUESTION_INTAKE_CLOUD_UPGRADE_REQUIRED');
@@ -174,17 +225,18 @@ export function createDesktopQuestionImportClient(config = {}, deps = {}) {
           || typeof relayKey.agentKeyFingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(relayKey.agentKeyFingerprint)) throw failure('QUESTION_IMPORT_CLIENT_RESPONSE_INVALID');
         const storageTaskId = nextId('task', deps);
         const objectId = nextId('obj', deps);
-        const sealed = await seal({ agentPublicKey: relayKey.agentPublicKey, storageTaskId, objectId, objectVersion: 1, bytes: requestInput.bytes });
-        if (sealed?.sourceSha256 !== parsed.sourceSha256) throw failure('QUESTION_INTAKE_SOURCE_MISMATCH');
+        const source = await prepareSource(requestInput, objectId, sourceIdentity);
+        const sealed = await seal({ agentPublicKey: relayKey.agentPublicKey, storageTaskId, objectId, objectVersion: 1, bytes: source.bytes });
+        if (sealed?.sourceSha256 !== source.expected) throw failure('QUESTION_INTAKE_SOURCE_MISMATCH');
         if (!sealed || typeof sealed !== 'object' || !/^[0-9a-f]{64}$/.test(sealed.sourceSha256 || '') || !Number.isSafeInteger(sealed.sourceBytes)
-          || sealed.sourceBytes !== requestInput.bytes.byteLength || !sealed.envelope || typeof sealed.ciphertextBase64 !== 'string') throw failure('QUESTION_IMPORT_CLIENT_RESPONSE_INVALID');
+          || sealed.sourceBytes !== source.bytes.byteLength || !sealed.envelope || typeof sealed.ciphertextBase64 !== 'string') throw failure('QUESTION_IMPORT_CLIENT_RESPONSE_INVALID');
         const current = now();
         if (!(current instanceof Date) || !Number.isFinite(current.getTime())) throw failure('QUESTION_IMPORT_CLIENT_CONFIG_INVALID');
         const expiresAt = new Date(current.getTime() + (15 * 60 * 1000)).toISOString();
         const idempotencyKey = nextId('question_import_request', deps);
-        pending = { signature: retrySignature, idempotencyKey, body: JSON.stringify({
+        pending = { signature: retrySignature, idempotencyKey, deadline:Date.parse(expiresAt), body: JSON.stringify({
             sourceType: requestInput.sourceType, sourceFileName: requestInput.sourceFileName, sourceMimeType: requestInput.sourceMimeType,
-            sourceSha256: sealed.sourceSha256, sourceBytes: sealed.sourceBytes, metadata: requestInput.metadata,
+            sourceSha256: parsed.sourceSha256, sourceBytes: requestInput.bytes.byteLength, metadata: source.metadata,
             storage: { taskId: storageTaskId, objectId, objectVersion: 1 },
             relay: { agentKeyFingerprint: relayKey.agentKeyFingerprint, envelope: sealed.envelope, ciphertextBase64: sealed.ciphertextBase64, expiresAt },
             parsed: { parserSha256: parsed.parserSha256, candidates: parsed.candidates },
@@ -192,14 +244,15 @@ export function createDesktopQuestionImportClient(config = {}, deps = {}) {
         };
         pendingCreates.set(parsed, pending);
       }
+      controls?.checkpoint?.();
       const payload = await request('/parsed', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'x-idempotency-key': pending.idempotencyKey }, body: pending.body,
       });
       const task = taskRow(payload.task);
-      try { return await uploadParsedMedia(task, parsed); }
+      try { return await uploadParsedMedia(task, parsed, controls); }
       catch (error) { error.task = task; throw error; }
     },
-    async resumeMedia(task, parsed) { return uploadParsedMedia(taskRow(task), parsedRow(parsed)); },
+    async resumeMedia(task, parsed, controls) { return uploadParsedMedia(taskRow(task), parsedRow(parsed), controls); },
     async list(limit = 50) {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw failure('QUESTION_IMPORT_CLIENT_INPUT_INVALID');
       const payload = await request(`?limit=${limit}`);

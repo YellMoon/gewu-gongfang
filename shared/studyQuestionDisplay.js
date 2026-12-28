@@ -204,62 +204,51 @@ function readLatexGroup(source, start) {
   return { value: source.slice(index + 1, cursor - 1), next: cursor };
 }
 
-function splitLatexEnvironmentRows(value) {
-  const rows = [];
-  let current = '';
-  let braceDepth = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    const character = value[index];
-    if (character === '{') braceDepth += 1;
-    if (character === '}') braceDepth = Math.max(0, braceDepth - 1);
-    if (character === '\\' && value[index + 1] === '\\' && braceDepth === 0) {
-      rows.push(current);
-      current = '';
-      index += 1;
-      continue;
-    }
-    current += character;
+function environmentEnd(value, start, name) {
+  const delimiters = /\\(begin|end)\{([A-Za-z*]+)\}/g;
+  delimiters.lastIndex = start;
+  let nesting = 1;
+  for (let token; (token = delimiters.exec(value));) {
+    if (token[2] !== name) continue;
+    nesting += token[1] === 'begin' ? 1 : -1;
+    if (nesting === 0) return token.index;
   }
-  rows.push(current);
-  return rows.map(row => row.trim()).filter(Boolean);
+  return -1;
 }
 
-function splitLatexEnvironmentCells(value) {
-  const cells = [];
-  let current = '';
-  let braceDepth = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    const character = value[index];
-    if (character === '{') braceDepth += 1;
-    if (character === '}') braceDepth = Math.max(0, braceDepth - 1);
-    if (character === '&' && braceDepth === 0 && value[index - 1] !== '\\') {
-      cells.push(current);
-      current = '';
-      continue;
+function splitLatexEnvironment(value, separator) {
+  const parts = [];
+  let depth = 0, start = 0;
+  // A nested cases/array has its own row and column separators. Escaped
+  // braces and ampersands are literal text and cannot open a group or cell.
+  for (const match of value.matchAll(/\\(?:begin|end)\{[A-Za-z*]+\}|\\.|[{}&]/g)) {
+    const token = match[0];
+    if (token === '{' || token.startsWith('\\begin{')) depth += 1;
+    if (token === '}' || token.startsWith('\\end{')) depth = Math.max(0, depth - 1);
+    if (depth === 0 && token === separator) {
+      parts.push(value.slice(start, match.index));
+      start = match.index + token.length;
     }
-    current += character;
   }
-  cells.push(current);
-  return cells;
+  parts.push(value.slice(start));
+  return parts;
 }
 
 function renderLatexEnvironment(environment, body, depth) {
   // An HTML table implicitly closes the surrounding paragraph when the site
   // parses its rich text. Word diagrams and piecewise equations must stay inline.
   if (environment === 'array') body = body.replace(/^\s*\{[lcr|]+\}/, '');
-  const rows = splitLatexEnvironmentRows(body).map(row => splitLatexEnvironmentCells(row));
-  if (environment === 'cases' || environment === 'array') {
+  const rows = splitLatexEnvironment(body, '\\\\').map(row => row.trim()).filter(Boolean)
+    .map(row => splitLatexEnvironment(row, '&'));
+  if (['cases', 'array', 'matrix', 'aligned', 'gathered'].includes(environment)) {
     const grid = rows.map(cells => '<span class="question-formula-row">' + cells.map(cell =>
       '<span class="question-formula-cell">' + renderLatex(cell, depth + 1) + '</span>').join('') + '</span>').join('');
     const contents = '<span class="question-formula-grid">' + grid + '</span>';
-    if (environment === 'array') return contents;
+    if (environment !== 'cases') return contents;
     return '<span class="question-formula-cases"><span class="question-formula-cases-brace">&#123;</span>' + contents + '</span>';
   }
   const rowHtml = rows.map(cells => `<tr>${cells.map(cell => `<td>${renderLatex(cell, depth + 1)}</td>`).join('')}</tr>`).join('');
   const delimiters = {
-    aligned: ['', ''],
-    gathered: ['', ''],
-    matrix: ['', ''],
     pmatrix: ['(', ')'],
     bmatrix: ['[', ']'],
     Bmatrix: ['&#123;', '&#125;'],
@@ -284,7 +273,17 @@ function renderLatex(value, depth = 0) {
     if (character === '^' || character === '_') {
       const group = readLatexGroup(source, index + 1);
       const tag = character === '^' ? 'sup' : 'sub';
-      html += `<${tag}>${renderLatex(group.value, depth + 1)}</${tag}>`;
+      const first = '<' + tag + '>' + renderLatex(group.value, depth + 1) + '</' + tag + '>';
+      // Stack matching indices on one axis, including left isotope indices.
+      if (source[group.next] === (character === '^' ? '_' : '^')) {
+        const other = readLatexGroup(source, group.next + 1);
+        const otherTag = character === '^' ? 'sub' : 'sup';
+        html += '<span class="question-formula-scripts">' + first + '<' + otherTag + '>' +
+          renderLatex(other.value, depth + 1) + '</' + otherTag + '></span>';
+        index = other.next;
+        continue;
+      }
+      html += first;
       index = Math.max(group.next, index + 1);
       continue;
     }
@@ -314,11 +313,12 @@ function renderLatex(value, depth = 0) {
       html += escapeHtml(command);
       continue;
     }
-    if (command === 'left' && source.startsWith('\\{\\begin{matrix}', index)) {
-      const start = index + '\\{\\begin{matrix}'.length;
-      const close = '\\end{matrix}\\right.';
-      const end = source.indexOf(close, start);
-      if (end !== -1) {
+    if (command === 'left' && source.startsWith('\\{\\begin{', index)) {
+      const group = readLatexGroup(source, index + '\\{\\begin'.length);
+      const start = group.next;
+      const close = '\\end{' + group.value + '}\\right.';
+      const end = environmentEnd(source, start, group.value);
+      if (['matrix', 'aligned'].includes(group.value) && end !== -1 && source.startsWith(close, end)) {
         html += renderLatexEnvironment('cases', source.slice(start, end), depth + 1);
         index = end + close.length;
         continue;
@@ -344,7 +344,7 @@ function renderLatex(value, depth = 0) {
       const environmentGroup = readLatexGroup(source, index);
       const environment = String(environmentGroup.value || '').trim();
       const endToken = `\\end{${environment}}`;
-      const endIndex = environment ? source.indexOf(endToken, environmentGroup.next) : -1;
+      const endIndex = environment ? environmentEnd(source, environmentGroup.next, environment) : -1;
       if (endIndex !== -1) {
         html += renderLatexEnvironment(environment, source.slice(environmentGroup.next, endIndex), depth + 1);
         index = endIndex + endToken.length;

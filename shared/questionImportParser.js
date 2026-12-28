@@ -113,6 +113,7 @@ function validationFor(candidate) {
   const answer = typeof candidate.answer === 'string' ? candidate.answer.trim() : '';
   const codes = answer ? [] : ['missing_answer'];
   if (candidate.drawing_needs_review) codes.push('drawing_needs_review');
+  if (candidate.lecture_needs_review) codes.push('lecture_needs_review');
   if (/[\uE000-\uF8FF\uFFFD]/u.test(JSON.stringify(candidate.rich_content || [candidate.stem, candidate.answer, candidate.options, candidate.sub_questions]))) {
     codes.push('symbol_needs_review');
   }
@@ -121,6 +122,36 @@ function validationFor(candidate) {
     codes.push('formula_needs_review');
   }
   return codes.length ? { status: 'warning', codes } : { status: 'accepted', codes };
+}
+
+function sourceByteLimit(sourceType, fileName) {
+  return (sourceType === 'lecture' && typeof fileName === 'string' && /\.docx$/iu.test(fileName) ? 128 : 64) * 1024 ** 2;
+}
+
+async function prepareDesktopWorkspace(directory, root, bytes) {
+  const cutoff = Date.now() - 30 * 60 * 1000;
+  for (const entry of await fs.promises.readdir(directory, {withFileTypes:true})) {
+    const match = /^parser-gewu-([1-9]\d{0,9})-[A-Za-z0-9]{6}$/.exec(entry.name);
+    if (!match || !entry.isDirectory() || entry.isSymbolicLink()) continue;
+    // Only clean up our own abandoned copies. An unknown or inaccessible owner stays protected.
+    try { process.kill(Number(match[1]), 0); continue; }
+    catch (error) { if (error.code !== 'ESRCH') continue; }
+    try {
+      const dir = assertNoReparsePoint(path.join(directory,entry.name), root);
+      if ((await fs.promises.lstat(dir)).mtimeMs >= cutoff) continue;
+      const files = await fs.promises.readdir(dir);
+      if (files.length > 1 || (files.length && !/^source\.docx?$/.test(files[0]))) continue;
+      if (files.length) {
+        const file = assertNoReparsePoint(path.join(dir,files[0]),root);
+        const stat = await fs.promises.lstat(file);
+        if (!stat.isFile() || stat.nlink !== 1 || stat.mtimeMs >= cutoff) continue;
+        await fs.promises.unlink(assertNoReparsePoint(file,root));
+      }
+      await fs.promises.rmdir(assertNoReparsePoint(dir,root));
+    } catch { /* Never force cleanup of a changed or locked path. */ }
+  }
+  const space = await fs.promises.statfs(directory);
+  if (space.bavail * space.bsize < bytes + 128 * 1024 ** 2) throw failure('QUESTION_IMPORT_PARSE_LOW_SPACE');
 }
 
 function executePython({ pythonBin, parserPath, filePath, sourceType, timeoutMs = 60000 }) {
@@ -146,7 +177,8 @@ function executePython({ pythonBin, parserPath, filePath, sourceType, timeoutMs 
     }
     child.stdout.on('data', chunk => {
       length += chunk.length;
-      if (length > (96 * 1024 * 1024)) {
+      // The parser emits JSON with base64 attachments in addition to the question text.
+      if (length > (sourceType === 'lecture' ? 192 : 96) * 1024 ** 2) {
         child.kill();
         rejectOnce();
         return;
@@ -222,13 +254,16 @@ function createQuestionImportParser({ workRoot, nasRoot = workRoot, parserPath, 
     async parse(input) {
       const request = exact(input, ['sourceType', 'sourceFileName', 'bytes']);
       if (!['lecture', 'exam'].includes(request.sourceType) || typeof request.sourceFileName !== 'string'
-        || !/\.(?:doc|docx)$/iu.test(request.sourceFileName) || !Buffer.isBuffer(request.bytes) || request.bytes.length < 1 || request.bytes.length > (64 * 1024 * 1024)) {
+        || !/\.(?:doc|docx)$/iu.test(request.sourceFileName) || !Buffer.isBuffer(request.bytes) || request.bytes.length < 1
+        || request.bytes.length > sourceByteLimit(request.sourceType, request.sourceFileName)) {
         throw failure('QUESTION_IMPORT_PARSE_INPUT_INVALID');
       }
       const temporaryRoot = assertNoReparsePoint(path.join(root, workRoot ? '.gewu-question-intake' : '.gewu-storage-agent'), root);
       await fs.promises.mkdir(temporaryRoot, { recursive: true, mode: 0o700 });
       assertNoReparsePoint(temporaryRoot, root);
-      const temporaryDirectory = await fs.promises.mkdtemp(path.join(temporaryRoot, 'parser-'));
+      if (workRoot) await prepareDesktopWorkspace(temporaryRoot,root,request.bytes.length);
+      const prefix = workRoot ? 'parser-gewu-' + process.pid + '-' : 'parser-';
+      const temporaryDirectory = await fs.promises.mkdtemp(path.join(temporaryRoot, prefix));
       assertNoReparsePoint(temporaryDirectory, root);
       const temporaryPath = assertNoReparsePoint(path.join(temporaryDirectory, `source${path.extname(request.sourceFileName).toLowerCase()}`), root);
       try {
@@ -260,6 +295,9 @@ function createQuestionImportParser({ workRoot, nasRoot = workRoot, parserPath, 
           })),
           mediaBytes: parsed.map(item => item.mediaBytes),
         };
+      } catch (error) {
+        if (workRoot && ['ENOSPC','EDQUOT'].includes(error.code)) throw failure('QUESTION_IMPORT_PARSE_LOW_SPACE');
+        throw error;
       } finally {
         assertNoReparsePoint(temporaryDirectory, root);
         await fs.promises.rm(temporaryDirectory, { recursive: true, force: true });
@@ -268,4 +306,4 @@ function createQuestionImportParser({ workRoot, nasRoot = workRoot, parserPath, 
   });
 }
 
-module.exports = Object.freeze({ createQuestionImportParser, executePython });
+module.exports = Object.freeze({ createQuestionImportParser, executePython, sourceByteLimit });

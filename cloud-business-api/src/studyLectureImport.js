@@ -42,11 +42,16 @@ function planLecture(items,bank) {
   const records=bank.map(describe);
   const pending=items.map(item=>describe(incoming(item)));
   const occurrences=new Map();
-  for (const d of pending) occurrences.set(d.key,(occurrences.get(d.key)||0)+1);
+  for (const [index,d] of pending.entries()) {
+    if (!occurrences.has(d.key)) occurrences.set(d.key,[]);
+    occurrences.get(d.key).push(index);
+  }
   return items.map((item,index)=>{
     const {itemIndex,validation,status}=item;
     const d=pending[index], value=d.row;
     const check=problem=>review(itemIndex,problem);
+    if (value.lecture_needs_review || validation?.codes?.includes('lecture_needs_review'))
+      return check('手打序号可能属于知识点，已保留批注答案，请核对题目范围。');
     if (status==='rejected') return check(validation?.studyReview || '题目结构需核对');
     if (validation?.status!=='accepted' || validation?.codes?.length) {
       if (validation?.codes?.includes('symbol_needs_review')) return check('有未识别的 Symbol 或特殊字体字符，请核对原讲义');
@@ -54,7 +59,19 @@ function planLecture(items,bank) {
       return check(validation?.codes?.includes('formula_needs_review') ? '公式转换需核对' : '题干、答案或选项需核对');
     }
     if (!value.stem?.trim() || !value.answer?.trim() || value.subject.length>128) return check('题干、答案或科目需核对');
-    if (occurrences.get(d.key)>1) return check('讲义内有重复试题，请核对');
+    const group=occurrences.get(d.key);
+    if (group.length>1) {
+      const first=group[0], original=pending[first].row;
+      const identical=group.every(i=>{
+        const row=items[i], next=pending[i].row;
+        if (row.status==='rejected' || row.validation?.status!=='accepted' || row.validation?.codes?.length ||
+            !next.answer?.trim() || next.lecture_needs_review) return false;
+        const diff=mergeQuestion(original,next);
+        return !diff.conflicts.length && !diff.filled.length && !mergeQuestion(next,original).filled.length;
+      });
+      if (!identical) return check('讲义内有重复试题，答案或解析不一致，请核对');
+      if (first!==index) return {...check('题干与答案相同，随首次出现的题目处理'),duplicateOf:items[first].itemIndex};
+    }
     const hits=records.filter(other=>other.key===d.key);
     if (hits.length>1) return check('题库内有多道相同试题');
     if (!hits.length) {

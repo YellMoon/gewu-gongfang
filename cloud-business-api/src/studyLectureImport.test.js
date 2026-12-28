@@ -133,7 +133,26 @@ async function test(){
     const conflict=await post('preview',{candidates:[candidate('斜面上的小球匀速运动','失衡'),candidate('另一道题','答案',{formulas:[{conversion_status:'failed'}]}),diagram]});
     assert.deepEqual(conflict.matches.map(row=>row.action),['review','review','keep']);
     const dup=await post('preview',{candidates:[items[0],items[0]]});
-    assert.deepEqual(dup.matches.map(row=>row.action),['review','review']);
+    assert.deepEqual(dup.matches.map(row=>row.action),['keep','review']);
+    assert.equal(dup.matches[1].duplicateOf,0);
+    const differing=await post('preview',{candidates:[items[0],candidate(items[0].candidate.stem,'另一个答案')]});
+    assert.deepEqual(differing.matches.map(row=>row.action),['review','review']);
+    assert.ok(differing.matches.every(row=>row.duplicateOf===undefined));
+    const ambiguous=await post('preview',{candidates:[candidate('手工输入的序号','甲',{lecture_needs_review:true})]});
+    assert.match(ambiguous.matches[0].problem,/知识点/);
+    const {validateChoiceQuestionStructure:validate}=require('./questionChoiceStructure');
+    const graph=doc('选择下列关系图像（　）');
+    const figure={type:'image',attrs:{assetKey:hash,src:'question-asset://'+hash}};
+    graph.content.push({type:'paragraph',content:[figure]});
+    const graphic={type:'多选题',options:[],answer:'BD',richContent:{sections:{stem:graph}}};
+    assert.ok(validate(graphic).valid);
+    assert.ok(!validate({...graphic,answer:'E'}).valid);
+    assert.ok(!validate({...graphic,options:['A']}).valid);
+    assert.ok(!validate({...graphic,richContent:{sections:{stem:doc('看图（ ）')}}}).valid);
+    graph.content[0]=doc('解答下列问题').content[0];
+    assert.ok(!validate(graphic).valid);
+    const parts={answer:'D B E',options:[],sub_questions:[{}, {}, {}]};
+    assert.equal(applyImportLabels(parts,{},'lecture').type,'解答题');
     const similar=await post('preview',{candidates:[candidate('斜面上的小球匀速运动','平衡',{options:['不同选项']})]});
     assert.equal(similar.matches[0].action,'review');
     // The same lecture was prepared twice before the other transaction committed.

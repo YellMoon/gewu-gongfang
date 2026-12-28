@@ -72,7 +72,13 @@ class StudyLectureTest(unittest.TestCase):
                 + p('（2025）小车运动', 10) + p('参考答案') + p('答案表不能当题干', 20))
         result = self.doc(body)
         self.assertFalse(result['warnings'])
-        self.assertEqual(result['questions'], [
+        records = result['questions']
+        self.assertEqual([q['lecture_source']['paragraph'] for q in records], [1, 7, 10])
+        for q in records:
+            self.assertEqual(q['lecture_source']['number'], q['number'])
+            self.assertEqual(q['lecture_source']['kind'], q['kind'])
+            self.assertRegex(q['lecture_source']['hash'], r'^[a-f0-9]{64}$')
+        self.assertEqual([{k: v for k, v in q.items() if k != 'lecture_source'} for q in records], [
             {'kind': 'example', 'number': 1, 'stem': '已知电流为 2 A. 求电压。\n电阻恒定。',
              'options': ['1 V', '2 V', '3 V', '4 V']},
             {'kind': 'exercise', 'number': 1, 'stem': '滑块沿斜面运动', 'options': []},
@@ -167,6 +173,11 @@ class StudyLectureTest(unittest.TestCase):
         invalid = json.loads(subprocess.check_output(command).decode('utf-8'))
         self.assertFalse(invalid['questions'])
         self.assertTrue(invalid['warnings'])
+        self.assertEqual(invalid['error'], 'invalid_docx')
+        self.doc(p('练习题参考答案') + p('不应导入', 20))
+        answer_key = json.loads(subprocess.check_output(command).decode('utf-8'))
+        self.assertFalse(answer_key['questions'])
+        self.assertNotIn('error', answer_key)
 
 
 if __name__ == '__main__':

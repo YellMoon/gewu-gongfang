@@ -67,6 +67,7 @@ assert.deepStrictEqual(exposedByPreload(['electron']), [
   'env',
   'questionDraftProvenance',
   'questionImportRelay',
+  'studyLan',
 ].sort(), 'normal renderer must retain the production preload bridge');
 
 console.log('Electron development login fixture boundary checks passed');

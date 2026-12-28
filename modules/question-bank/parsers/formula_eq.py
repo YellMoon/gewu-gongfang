@@ -106,6 +106,8 @@ def _split_arguments(value: str) -> list[str]:
     depth = 0
     start = 0
     for index, char in enumerate(value):
+        if index and value[index-1] == "\\" and char in "(),":
+            continue  # A delimiter in \b\bc\( is not the start of a group.
         if char == "(":
             depth += 1
         elif char == ")":
@@ -123,6 +125,8 @@ def _balanced_group(value: str, open_index: int) -> tuple[str, int]:
     depth = 0
     for index in range(open_index, len(value)):
         char = value[index]
+        if value[index-1] == "\\" and char in "()":
+            continue
         if char == "(":
             depth += 1
         elif char == ")":
@@ -149,7 +153,7 @@ def _array_expression(expression: str, start: int, force_cases: bool = False) ->
     columns = 1
     index = start
     while index < len(expression) and expression[index] == "\\":
-        switch = re.match(r"\\(al|ac|ar|co(\d+)|vs\d+|hs\d+)", expression[index:], re.I)
+        switch = re.match(r"\\(al|ac|ar|co(\d+)|vs\d*|hs\d*)", expression[index:], re.I)
         if not switch:
             break
         if switch.group(2):
@@ -157,6 +161,8 @@ def _array_expression(expression: str, start: int, force_cases: bool = False) ->
         index += len(switch.group(0))
     group, next_index = _balanced_group(expression, index)
     cells = _split_arguments(group)
+    if columns == 1 and len(cells) == 1 and not force_cases:
+        return _convert_expression(cells[0]), next_index
     rows = []
     for offset in range(0, len(cells), columns):
         row = [_convert_expression(cell) for cell in cells[offset:offset + columns]]
@@ -180,7 +186,7 @@ def _bracket_expression(expression: str, start: int) -> tuple[str, int]:
         if side in {"lc", "bc"}:
             left = character
         if side in {"rc", "bc"}:
-            right = character
+            right = {"(": ")", "[": "]", "{": "}"}.get(character, character) if side == "bc" else character
         index += len(switch.group(0))
     group, next_index = _balanced_group(expression, index)
     if left == "{" and group.startswith(r"\a"):
@@ -189,24 +195,45 @@ def _bracket_expression(expression: str, start: int) -> tuple[str, int]:
             raise ValueError("unexpected content after EQ piecewise array")
         return converted, next_index
     body = _convert_expression(group)
-    latex_left = r"\{" if left == "{" else left or "."
-    latex_right = r"\}" if right == "}" else right or "."
+    latex_left = r"\{" if left == "{" else left.strip() or "."
+    latex_right = r"\}" if right == "}" else right.strip() or "."
     return r"\left%s%s\right%s" % (latex_left, body, latex_right), next_index
 
 
-def _overlay_expression(group: str, alignment: str) -> str:
+def _script_body(value: str, direction: str) -> str | None:
+    """A raised run may repeat the field's up/do positioning, not its exponent."""
+    body = None
+    for _ in range(4):
+        control = re.match(r"\\s\\" + direction + r"\d*(?=\()", value, re.I)
+        if not control:
+            break
+        inner, end = _balanced_group(value, control.end())
+        if end != len(value):
+            break
+        body = value = inner.strip()
+    return body
+
+
+def _overlay_expression(group: str, alignment: str, attach: bool = False) -> str:
     args = _split_arguments(group)
     if len(args) == 2:
-        if alignment == r"\al" and args[0] == "lim":
-            lower = re.fullmatch(r"\\s\\do6\(([^()]+)\)", args[1], re.I)
+        if alignment == r"\ac" and args[0] == "○" and re.fullmatch("[1-9A-Z]", args[1]):
+            base = 0x2460 - ord("1") if args[1].isdigit() else 0x24B6 - ord("A")
+            return chr(base + ord(args[1]))
+        if alignment in {"", r"\al"} and args[0] == "lim":
+            lower = _script_body(args[1], "do")
             if lower:
-                return r"\lim\limits_{%s}" % _convert_expression(lower.group(1))
+                return r"\lim\limits_{%s}" % _convert_expression(lower)
+        if alignment in {"", r"\al"}:
+            upper, lower = _script_body(args[0], "up"), _script_body(args[1], "do")
+            if upper and lower:
+                return ("" if attach else "{}") + "_{%s}^{%s}" % (_convert_expression(lower), _convert_expression(upper))
         if not alignment:
             # Word can store the raised stroke before or after the base.
             for letter, mark in (args, args[::-1]):
-                if re.fullmatch(r"[A-Za-z]", letter) and re.fullmatch(r"\\s\\up(?:2|6)\(\s*[-－]\s*\)", mark, re.I):
+                if re.fullmatch(r"[A-Za-z]", letter) and re.fullmatch(r"\\s\\up[246]\(\s*[-－]\s*\)", mark, re.I):
                     return r"\bar{%s}" % letter
-            label = re.fullmatch(r"\\s\\up7\(([\u3400-\u9fff]+)\)", args[1], re.I)
+            label = re.fullmatch(r"\\s\\up7\(([\u3400-\u9fff“”]+)\)", args[1], re.I)
             if label and re.fullmatch(r"―+→", args[0]):
                 return r"\xrightarrow{\text{%s}}" % label.group(1)
     raise ValueError("unsupported EQ overlay")
@@ -217,20 +244,6 @@ def _convert_expression(expression: str) -> str:
     integral = _convert_integral(expression)
     if integral is not None:
         return integral
-
-    script_pattern = re.compile(
-        r"(?P<base>(?:\([^()]*\)|（[^（）]*）|[^\\(),\s]+))"
-        r"\\s\\(?P<direction>up|do)(?:\d+)?\((?P<script>[^()]*)\)",
-        re.I,
-    )
-    while True:
-        match = script_pattern.search(expression)
-        if not match:
-            break
-        base = _convert_expression(match.group("base"))
-        script = _convert_expression(match.group("script"))
-        marker = "^" if match.group("direction").lower() == "up" else "_"
-        expression = expression[:match.start()] + rf"{base}{marker}{{{script}}}" + expression[match.end():]
 
     output: list[str] = []
     index = 0
@@ -251,7 +264,18 @@ def _convert_expression(expression: str) -> str:
             output.append(symbol_commands[command])
             index = argument_start
             continue
-        if command == "a":
+        if command == "s":
+            control = re.match(r"\\(up|do)\d*(?=\()", expression[argument_start:], re.I)
+            if not control:
+                raise ValueError("unsupported EQ positioning")
+            direction = control.group(1).lower()
+            body, next_index = _balanced_group(expression, argument_start + control.end())
+            script = _convert_expression(_script_body(body, direction) or body)
+            if not script:
+                raise ValueError("empty EQ script")
+            marker = "^" if direction == "up" else "_"
+            output.append(("" if output else "{}") + marker + "{" + script + "}")
+        elif command == "a":
             converted, next_index = _array_expression(expression, argument_start)
             output.append(converted)
         elif command == "b":
@@ -272,7 +296,8 @@ def _convert_expression(expression: str) -> str:
             elif command == "r" and len(args) == 1:
                 output.append(r"\sqrt{%s}" % _convert_expression(args[0]))
             elif command == "r" and len(args) == 2:
-                output.append(r"\sqrt[%s]{%s}" % (_convert_expression(args[0]), _convert_expression(args[1])))
+                degree = _script_body(args[0], "do") or args[0]
+                output.append(r"\sqrt[%s]{%s}" % (_convert_expression(degree), _convert_expression(args[1])))
             else:
                 raise ValueError("invalid EQ command argument count")
         elif command == "o":
@@ -281,7 +306,7 @@ def _convert_expression(expression: str) -> str:
             if switch:
                 overlay_start += len(switch.group(0))
             group, next_index = _balanced_group(expression, overlay_start)
-            output.append(_overlay_expression(group, switch.group(0).lower() if switch else ""))
+            output.append(_overlay_expression(group, switch.group(0).lower() if switch else "", bool(output)))
         else:
             raise ValueError("unsupported EQ command: \\" + command)
         index = next_index
@@ -294,6 +319,9 @@ def convert_eq_to_latex(instruction: str, visible_result: str = "") -> EqConvers
         return EqConversion("failed", None, visible_result.strip() or None, ("not an EQ field",))
     expression = re.sub(r"(?i)^EQ\s*", "", cleaned)
     expression = re.sub(r"(?i)\s+\\\*\s+MERGEFORMAT(?:INET)?\s*$", "", expression).strip()
+    # Imported Symbol parentheses can survive in field instructions with
+    # no font annotation. Don't translate the surrounding Latin identifiers.
+    expression = expression.replace("\uf028", "(").replace("\uf029", ")")
     try:
         latex = _convert_expression(expression)
         # Consecutive underscores in a Word field are a fill-in blank, not a

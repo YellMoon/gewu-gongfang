@@ -30,7 +30,9 @@ function inferImportedQuestionType(candidate) {
   const answer = plainText(candidate?.answer).replace(/^\s*(?:\u7B54\u6848|\u53C2\u8003\u7B54\u6848)\s*[:\uFF1A]\s*/, '')
     .replace(/^[\s(\uFF08\[\u3010]+|[\s)\uFF09\]\u3011.\u3002]+$/g, '');
   if (/^(?:\u5BF9|\u6B63\u786E|\u9519|\u9519\u8BEF|\u52FE|\u53C9|[\u221A\u2713\u2714\u00D7\u2715\u2716\u2717\u2718\u2705\u274C\u274E\u2611])$/.test(answer)) return '\u5224\u65AD\u9898';
-  if (/^[A-Z](?:[\s,\uFF0C\u3001;/]*[A-Z])*$/.test(answer)) {
+  const subQuestions = candidate?.rich_content?.sections?.subQuestions || candidate?.sub_questions;
+  const composite = !candidate?.options?.length && subQuestions?.length > 1;
+  if (!composite && /^[A-Z](?:[\s,\uFF0C\u3001;/]*[A-Z])*$/.test(answer)) {
     return answer.replace(/[^A-Z]/g, '').length === 1 ? '\u5355\u9009\u9898' : '\u591A\u9009\u9898';
   }
   const stem = plainText(candidate?.content || candidate?.stem);

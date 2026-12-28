@@ -359,6 +359,11 @@
       ],
       "rule": "Optional billCategories, sortField and sortOrder query fields filter and sort the full owner-scoped materialized transaction set before pagination. The cloud returns derived billCategory and isLargeBill fields. Relative spending thresholds use same-currency and same-category completed positive consumption over the account/date scope. Existing readers may omit the new fields. No original records or accounting classifications are rewritten. Deploy cloud support before the desktop consumer."
     },
+    "studyLectureSourceArchive": {
+      "version": "1",
+      "participants": ["desktop", "cloud_business"],
+      "rule": "Deploy the additive lecture archive schema and API before the desktop. Existing single-file requests remain valid. Lecture DOCX inputs up to 128 MiB can be verified in chunks through the existing encrypted storage transport. The cloud validates question media and choices independently of local video matching."
+    },
     "tuitionBillCourseWindow": {
       "version": "1",
       "participants": [

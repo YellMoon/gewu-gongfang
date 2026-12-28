@@ -58,6 +58,28 @@ class WordFormulaImportTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in first], [item["id"] for item in second])
         self.assertNotIn("DOC-OLE", repr(first))
 
+    def test_provider_prompt_is_never_imported_and_only_its_own_visible_preview_can_replace_it(self):
+        notice = "<math><mtext>\u6821\u56ed\u53f7 \u7248\u6743\u6240\u6709</mtext></math>"
+        set_cached_mathml(mathtype_cache_key(b"COMMENT-OLE"), notice)
+        unresolved = import_part_formulas(self.path, "word/comments.xml")[0].formulas[-1]
+        self.assertEqual(unresolved["conversion_status"], "preview_only")
+        self.assertIsNone(unresolved["canonical_latex"])
+        self.assertNotIn("\u6821\u56ed\u53f7", repr(unresolved))
+        preview = b"MathTypeUU-visible"
+        self.fixture.add("word/_rels/comments.xml.rels", relationships_xml("comment").replace(".png", ".wmf"))
+        self.fixture.add("word/media/comment.wmf", preview)
+        set_cached_mathml(mathtype_cache_key(preview, ".wmf"), MATHML)
+        recovered = import_part_formulas(self.fixture.write(), "word/comments.xml")[0].formulas
+        self.assertEqual(len(recovered), 3)
+        self.assertEqual(recovered[-1]["canonical_latex"], r"\sqrt{x}")
+        self.assertEqual(recovered[-1]["source"]["preview_ref"], "word/media/comment.wmf")
+
+    def test_drawing_and_flash_objects_are_not_math_type_formulas(self):
+        for prog in ("AxGlyph.Document", "Flash.Movie"):
+            self.fixture.add("word/document.xml", paragraph_xml().replace("Equation.DSMT4", prog))
+            rows = import_part_formulas(self.fixture.write(), "word/document.xml")
+            self.assertEqual([f["source"]["source_format"] for f in rows[0].formulas], ["omml", "eq_field"])
+
     def test_each_ole_uses_its_own_preview_without_dropping_a_standalone_occurrence(self):
         # The two previews have the same relationship IDs as the images in
         # their VML shapes. The last WMF reuses a file but is not a preview.

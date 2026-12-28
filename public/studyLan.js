@@ -54,8 +54,10 @@ function createStudyLan({appRoot,configFile,choose,request=cloud,share=locateSha
         folder=null;
         const dir=await choose('folder');
         if(!dir) return null;
-        const result=await require('./studyLectureFolder').openLecture(dir,appRoot,signal);
         check(signal);
+        const result=await require('./studyLectureFolder').openLecture(dir,appRoot,signal,undefined,choose);
+        check(signal);
+        if(!result) return null;
         folder={ids:result.ids,view:{batchId:result.view.batchId},expires:Date.now()+ttl};
         return result.view;
       });
@@ -122,10 +124,13 @@ function createStudyLan({appRoot,configFile,choose,request=cloud,share=locateSha
 }
 function registerStudyLan({ipcMain,dialog,getWindow,localData,appRoot,devURL}) {
   const configFile=path.join(localData,'GewuStudyLAN','nas.json');
-  const service=createStudyLan({appRoot,configFile,choose:async kind=>{
+  const service=createStudyLan({appRoot,configFile,choose:async (kind,dir)=>{
     const {canceled,filePaths}=await dialog.showOpenDialog(getWindow(),kind==='video'
       ? {title:'选择讲解视频',properties:['openFile'],filters:[{name:'MP4 视频',extensions:['mp4']}]}
-      : {title:kind==='folder'?'选择包含一份 Word 讲义和讲解视频的文件夹':'选择家庭 NAS 共享中的 GewuStorageAgent 文件夹',properties:['openDirectory']});
+      : kind==='lectureDocument'
+        ? {title:'文件夹中有多份 Word，请选择本次导入的讲义',defaultPath:dir,
+          properties:['openFile'],filters:[{name:'Word 讲义',extensions:['docx']}]}
+        : {title:kind==='folder'?'选择 Word 讲义所在的文件夹':'选择家庭 NAS 共享中的 GewuStorageAgent 文件夹',properties:['openDirectory']});
     return canceled?null:filePaths[0];
   }});
   function trusted(event) {

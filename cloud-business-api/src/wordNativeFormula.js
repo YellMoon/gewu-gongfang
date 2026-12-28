@@ -39,7 +39,24 @@ function nativeFormulaComponent(latex) {
     const children = node.childNodes || [];
     const attr = name => node.attributes?.get(name);
     const parts = child => convert(child, depth + 1);
-    const all = () => children.flatMap(parts);
+    const all = () => {
+      const xml = [];
+      for (let i = 0; i < children.length; i += 1) {
+        const item = children[i], next = children[i + 1];
+        const [base, sub, sup] = item.childNodes || [];
+        // TeX {}_{Z}^{A}X places both indices before the atom. Give
+        // Word a real prescript instead of a visible empty base box.
+        if (item.kind === 'msubsup' && base?.kind === 'TeXAtom' && base.childNodes.length === 1 &&
+            base.childNodes[0].kind === 'inferredMrow' && !base.childNodes[0].childNodes.length &&
+            ['mi', 'mover'].includes(next?.kind)) {
+          xml.push(element('sPre', [field('sub', sub), field('sup', sup), field('e', next)]));
+          i += 1;
+        } else {
+          xml.push(...parts(item));
+        }
+      }
+      return xml;
+    };
     const field = (name, child) => element(name, child ? parts(child) : []);
     const script = (name, base, sub, sup) => element(name, [field('e', base), ...(sub ? [field('sub', sub)] : []), ...(sup ? [field('sup', sup)] : [])]);
     switch (node.kind) {
@@ -77,6 +94,11 @@ function nativeFormulaComponent(latex) {
       case 'mroot': return [element('rad', [field('deg', children[1]), field('e', children[0])])];
       case 'mover': {
         const mark = children[1];
+        // MathJax wraps the label on an extensible arrow in a padding
+        // node. Word's native upper limit provides its own spacing.
+        if (mark.kind === 'mpadded' && mark.childNodes.length === 1 && children[0].kind === 'mstyle') {
+          return [element('limUpp', [field('e', children[0]), field('lim', mark.childNodes[0])])];
+        }
         // MathJax emits a spacing horizontal bar for \overline, and treats
         // \overset{\frown}{...} as a limit. Word needs the entire base inside
         // the native bar/accent so the mark stretches over all its letters.

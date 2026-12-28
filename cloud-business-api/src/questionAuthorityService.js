@@ -197,8 +197,8 @@ function questionExpectedVersion(value) {
   return value;
 }
 
-function assertChoiceQuestionStructure(type, options, answer) {
-  if (!validateChoiceQuestionStructure({ type, options, answer }).valid) throw failure('CLOUD_QUESTION_INPUT_INVALID');
+function assertChoiceQuestionStructure(type, options, answer, richContent) {
+  if (!validateChoiceQuestionStructure({ type, options, answer, richContent }).valid) throw failure('CLOUD_QUESTION_INPUT_INVALID');
 }
 
 function deletionConfirmation(value) {
@@ -501,7 +501,7 @@ function createQuestionAuthorityService({ query, transaction } = {}) {
       }
       const contentHash = canonicalContentHash({ stem, answer, explanation, options: JSON.parse(options), richContent: richContent === null ? null : JSON.parse(richContent) });
       const metadata = json(metadataValue);
-      if (binding !== null) assertChoiceQuestionStructure(questionType, JSON.parse(options), answer);
+      if (binding !== null) assertChoiceQuestionStructure(questionType, JSON.parse(options), answer, richContent ? JSON.parse(richContent) : null);
       if (binding !== null) {
         const merged = await mergeExactImportedQuestion({ query: currentQuery, tenantId, accountId: currentActor.accountId, binding, lectureMatch,
           incoming: { subject, stem, answer, explanation, options: JSON.parse(options), rich_content: richContent ? JSON.parse(richContent) : null,
@@ -616,7 +616,7 @@ function createQuestionAuthorityService({ query, transaction } = {}) {
         result = await this.create({ tenantId, actor: currentActor, question: command.question }, transactionQuery);
       } else if (command.type === 'question.update.v1') {
         const question = command.question;
-        assertChoiceQuestionStructure(question.questionType, question.options, question.answer);
+        assertChoiceQuestionStructure(question.questionType, question.options, question.answer, question.richContent);
         const options = json(question.options, { array: true });
         const richContent = json(question.richContent, { nullable: true });
         const taxonomy = json(question.taxonomy);

@@ -14,18 +14,31 @@ function parseName(file) {
   if(!plain || plain[1].length>5 || !Number(plain[1])) return null;
   const number=Number(plain[1]);
   const label=(example ? '例' : '')+number;
-  return {kind:example?'example':'exercise',number,label};
+  const groups=[...tail.slice(0,plain.index).matchAll(/第\s*(\d+)\s*组/gu)];
+  if (groups.length>1 || (groups.length && !(Number(groups[0][1])>0 && Number(groups[0][1])<=500))) return null;
+  return {kind:example?'example':'exercise',number,label,...(groups.length?{group:Number(groups[0][1])}:{})};
 }
 async function parseDocx(file,root,signal) {
+  let lecture;
   try {
     const python=path.join(root,'runtime','python','python.exe');
     const script=path.join(root,'modules','question-bank','parsers','parse_study_lecture.py');
     const {stdout}=await execFile(python,['-I','-B','-X','utf8',script,file],
       {encoding:'utf8',windowsHide:true,timeout:60000,maxBuffer:8*1024**2,signal});
-    const lecture=JSON.parse(stdout);
-    if(!Array.isArray(lecture.questions) || !lecture.questions.length) throw Error();
-    return lecture;
+    lecture=JSON.parse(stdout);
+    if(lecture.error || !Array.isArray(lecture.questions)) throw Error();
   } catch {check(signal);throw fail('STUDY_LAN_LECTURE_INVALID');}
+  check(signal);
+  if(!lecture.questions.length) throw fail('STUDY_LECTURE_NO_QUESTIONS');
+  // Numbering can restart in a later chapter, separately for examples and
+  // exercises. A longer second chapter also has unique numbers in group 2.
+  const previous=new Map();
+  for (const q of lecture.questions) {
+    const last=previous.get(q.kind);
+    q.group=last ? last.group+Number(q.number<=last.number) : 1;
+    previous.set(q.kind,q);
+  }
+  return lecture;
 }
 function grouped(values,key) {
   const map=new Map();
@@ -47,17 +60,22 @@ async function previewFolder(dir,root,lookup,signal,parse=parseDocx) {
   const lookupKey=q=>q.kind+':'+q.number;
   const numbered=grouped(lecture.questions,lookupKey);
   const rows=videos.map(file=>({id:randomUUID(),file,label:'—',stem:'',...parseName(file)}));
-  const files=grouped(rows,lookupKey), pending=[];
+  const pending=[], assigned=new Map();
   for (const row of rows) {
     const key=lookupKey(row);
-    const qs=numbered.get(key) || [];
+    const qs=(numbered.get(key)||[]).filter(q=>!row.group || row.group===q.group);
+    if (row.group) row.label+='（第'+row.group+'组）';
     if (!row.number) row.problem='未识别文件末尾题号';
-    else if(files.get(key).length>1) row.problem='多个视频使用同一题号';
     else if(qs.length!==1) row.problem=qs.length?'讲义中同类题号重复':'讲义中没有对应题号';
     else {
       row.stem=qs[0].stem.slice(0,240);
-      pending.push({row,q:{stem:qs[0].stem,options:qs[0].options || []}});
+      const q=qs[0];
+      assigned.set(q,[...(assigned.get(q)||[]),row]);
     }
+  }
+  for (const [q,clips] of assigned) {
+    if (clips.length>1) for (const row of clips) row.problem='多个视频使用同一题号';
+    else pending.push({row:clips[0],q:{stem:q.stem,options:q.options || []}});
   }
   // Only text needed for matching leaves this computer, never paths or media.
   for(let offset=0;offset<pending.length;){
@@ -99,7 +117,7 @@ async function previewFolder(dir,root,lookup,signal,parse=parseDocx) {
     delete row.number;
   }
   const warnings=lecture.warnings || [];
-  const missing=[...numbered.keys()].filter(k=>!files.has(k)).length;
+  const missing=lecture.questions.filter(q=>!assigned.has(q)).length;
   if(missing) warnings.push('讲义中另有 '+missing+' 个题号未找到视频。');
   return {view:{batchId:randomUUID(),rows,warnings},ids};
 }

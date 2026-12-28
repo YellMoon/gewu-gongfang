@@ -5,6 +5,7 @@ const { types } = require('util');
 const { INVALID_CHOICE_STRUCTURE, validateChoiceQuestionStructure } = require('./questionChoiceStructure');
 const { normalizeQuestionRichContent, projectQuestionRichContent } = require('../../shared/questionRichContentContract');
 const { applyImportLabels, inferImportedQuestionType } = require('../../shared/questionImportMetadata');
+const { prepareSourceArchive, MANIFEST_MIME } = require('./lectureSourceArchive');
 
 function failure(code) {
   return Object.assign(new Error(code), { code });
@@ -301,6 +302,7 @@ function candidateRows(value, randomId) {
       type: item.candidate.question_types ?? item.candidate.type,
       options: item.candidate.options,
       answer: item.candidate.answer,
+      richContent: item.candidate.rich_content,
     });
     const validation = choiceStructure.valid ? item.validation : {
       ...item.validation,
@@ -427,6 +429,7 @@ function desktopCandidateRows(value, randomId, studyLecture = false) {
     if (typeof candidate.stem !== 'string' || !candidate.stem.trim()) codes.push('missing_stem');
     if (typeof candidate.answer !== 'string' || !candidate.answer.trim()) codes.push('missing_answer');
     if (candidate.drawing_needs_review) codes.push('drawing_needs_review');
+    if (candidate.lecture_needs_review) codes.push('lecture_needs_review');
     if (/[\uE000-\uF8FF\uFFFD]/u.test(JSON.stringify(candidate.rich_content || [candidate.stem, candidate.answer, candidate.options, candidate.sub_questions]))) {
       codes.push('symbol_needs_review');
     }
@@ -445,7 +448,7 @@ function desktopCandidateRows(value, randomId, studyLecture = false) {
 
 const mediaTargetsSql = `SELECT media_id AS "mediaId",item_index AS "itemIndex",asset_index AS "assetIndex",
   object_id AS "objectId",object_version AS "objectVersion",storage_task_id AS "storageTaskId",
-  expected_sha256 AS sha256,expected_bytes::float8 AS bytes,mime_type AS "mimeType"
+  expected_sha256 AS sha256,expected_bytes::float8 AS bytes,mime_type AS "mimeType",storage_state AS "storageState"
   FROM business.question_import_media_objects WHERE import_task_id=$1 ORDER BY item_index,asset_index`;
 
 const insertParsedSql = `WITH inserted_task AS (
@@ -453,15 +456,17 @@ const insertParsedSql = `WITH inserted_task AS (
     (task_id,tenant_id,account_id,idempotency_key,source_type,source_file_name,source_mime_type,source_sha256,source_size_bytes,metadata_json,request_hash,
       processing_location,local_parser_sha256,parser_contract_version,status,phase)
   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,'desktop',$20,0,'awaiting_source_storage','awaiting_source_storage')
-  ON CONFLICT (tenant_id,account_id,idempotency_key) DO NOTHING
+  ON CONFLICT DO NOTHING
   RETURNING task_id,status,phase,request_hash AS "requestHash",created_at AS "createdAt",updated_at AS "updatedAt"
 ), inserted_storage_task AS (
   INSERT INTO business.storage_object_tasks (task_id,object_id,object_version,expected_sha256,expected_bytes,media_type,state)
-  SELECT $12,$13,$14,$8,$9,$7,'queued' FROM inserted_task RETURNING task_id
+  SELECT $12,$13,$14,$16::jsonb->>'plaintextSha256',($16::jsonb->>'plaintextBytes')::bigint,$23,'queued' FROM inserted_task
+  RETURNING task_id,expected_sha256,expected_bytes,media_type
 ), inserted_source AS (
   INSERT INTO business.import_source_objects
     (import_task_id,tenant_id,object_id,object_version,storage_task_id,expected_sha256,expected_bytes,mime_type,storage_state)
-  SELECT task.task_id,$2,$13,$14,storage.task_id,$8,$9,$7,'queued' FROM inserted_task task CROSS JOIN inserted_storage_task storage RETURNING import_task_id,storage_task_id
+  SELECT task.task_id,$2,$13,$14,storage.task_id,storage.expected_sha256,storage.expected_bytes,storage.media_type,'queued'
+    FROM inserted_task task CROSS JOIN inserted_storage_task storage RETURNING import_task_id,storage_task_id
 ), inserted_relay AS (
   INSERT INTO business.encrypted_import_source_relays (storage_task_id,import_task_id,tenant_id,actor_account_id,agent_key_fingerprint,envelope_json,ciphertext,ciphertext_sha256,expires_at)
   SELECT source.storage_task_id,source.import_task_id,$2,$3,$15,$16::jsonb,$17,$18,$19::timestamptz FROM inserted_source source RETURNING storage_task_id
@@ -473,10 +478,13 @@ const insertParsedSql = `WITH inserted_task AS (
   FROM inserted_task task CROSS JOIN input_items RETURNING import_task_id,item_index
 ), input_media AS (
   SELECT (item->>'itemIndex')::integer AS item_index,media FROM input_items CROSS JOIN LATERAL jsonb_array_elements(item->'mediaManifest') media
+  UNION ALL SELECT NULL::integer, value FROM jsonb_array_elements($22::jsonb)
 ), inserted_media_storage AS (
   INSERT INTO business.storage_object_tasks (task_id,object_id,object_version,expected_sha256,expected_bytes,media_type,state)
   SELECT media->>'storageTaskId',media->>'objectId',(media->>'objectVersion')::integer,media->>'sha256',(media->>'bytes')::bigint,media->>'mimeType','queued'
-  FROM inserted_items item JOIN input_media input ON item.item_index=input.item_index RETURNING task_id
+  FROM input_media input CROSS JOIN inserted_task
+  WHERE input.item_index IS NULL OR EXISTS (SELECT 1 FROM inserted_items item WHERE item.item_index=input.item_index)
+  RETURNING task_id
 ), inserted_media AS (
   INSERT INTO business.question_import_media_objects (media_id,import_task_id,item_index,asset_index,object_id,object_version,storage_task_id,expected_sha256,expected_bytes,mime_type,storage_state)
   SELECT media->>'mediaId',$1,item_index,(media->>'assetIndex')::integer,media->>'objectId',(media->>'objectVersion')::integer,media->>'storageTaskId',media->>'sha256',(media->>'bytes')::bigint,media->>'mimeType','queued'
@@ -502,17 +510,30 @@ function createQuestionImportTaskRepository({
       const { parsed, ...sourceBody } = body;
       exact(parsed, ['parserSha256', 'candidates']);
       if (typeof parsed.parserSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(parsed.parserSha256)) throw failure('CLOUD_QUESTION_IMPORT_INPUT_INVALID');
-      const source = sourceRequest(sourceBody, now());
+      const archive = plainObject(sourceBody.metadata) && Object.hasOwn(sourceBody.metadata, 'sourceArchive')
+        ? prepareSourceArchive(sourceBody, randomId) : null;
+      const source = sourceRequest(archive ? {...sourceBody, sourceSha256:archive.manifestHash, sourceBytes:archive.manifestBytes} : sourceBody, now());
       if (!Array.isArray(parsed.candidates)) throw failure('CLOUD_QUESTION_IMPORT_INPUT_INVALID');
       const candidates = desktopCandidateRows(parsed.candidates.map(item => ({ ...item,
         candidate: applyImportLabels(item.candidate, source.metadata, source.sourceType) })), randomId,
         source.sourceType === 'lecture' && source.metadata.studyLecture === true);
-      const hash = requestHash({ ...sourceBody, relay: { agentKeyFingerprint: source.relay.agentKeyFingerprint,
-        envelope: source.relay.envelope, expiresAt: source.relay.expiresAt }, parsed: { parserSha256: parsed.parserSha256,
+      // Reopening an interrupted lecture generates a fresh encryption key and object IDs. Resume only
+      // within the same account, with an identical original, parser, ordered chunks and candidate set.
+      const identity = archive ? {
+        sourceType:sourceBody.sourceType, sourceFileName:sourceBody.sourceFileName, sourceMimeType:sourceBody.sourceMimeType,
+        sourceSha256:sourceBody.sourceSha256, sourceBytes:sourceBody.sourceBytes,
+        metadata:{...source.metadata, sourceArchive:{version:1, parts:archive.parts.map(({sha256, bytes}) => ({sha256, bytes}))}},
+      } : { ...sourceBody, relay: { agentKeyFingerprint: source.relay.agentKeyFingerprint,
+        envelope: source.relay.envelope, expiresAt: source.relay.expiresAt } };
+      const hash = requestHash({ ...identity, parsed: { parserSha256: parsed.parserSha256,
         candidates: candidates.map(item => ({ candidate: item.candidate, validation: item.validation,
           mediaManifest: item.mediaManifest.map(asset => ({ sha256: asset.sha256, bytes: asset.bytes, mimeType: asset.mimeType })) })) } });
       async function replay() {
-        const existing = await query(existingSql, [tenantId, currentActor.accountId, idempotencyKey]);
+        const existing = archive ? await query(existingSql +
+          " OR (tenant_id=$1 AND account_id=$2 AND processing_location='desktop' AND metadata_json ? 'sourceArchive' " +
+          "AND status IN ('awaiting_source_storage','candidates_ready') AND request_hash=$4) " +
+          "ORDER BY (idempotency_key=$3) DESC LIMIT 1", [tenantId, currentActor.accountId, idempotencyKey, hash])
+          : await query(existingSql, [tenantId, currentActor.accountId, idempotencyKey]);
         if (!existing || !Array.isArray(existing.rows) || existing.rows.length > 1) throw failure('CLOUD_QUESTION_IMPORT_UNAVAILABLE');
         if (!existing.rows.length) return null;
         if (existing.rows[0].requestHash !== hash) throw failure('CLOUD_QUESTION_IMPORT_CONFLICT');
@@ -523,10 +544,10 @@ function createQuestionImportTaskRepository({
       if (prior) return prior;
       const taskId = 'question_import_task_' + String(randomId()).replace(/[^A-Za-z0-9_-]/g, '');
       const result = await query(insertParsedSql, [taskId, tenantId, currentActor.accountId, idempotencyKey, source.sourceType, source.sourceFileName,
-        source.sourceMimeType, source.sourceSha256, source.sourceBytes, stableJson(source.metadata), hash,
+        source.sourceMimeType, sourceBody.sourceSha256, sourceBody.sourceBytes, stableJson(source.metadata), hash,
         source.storage.taskId, source.storage.objectId, source.storage.objectVersion, source.relay.agentKeyFingerprint,
         stableJson(source.relay.envelope), source.relay.ciphertext, source.relay.envelope.ciphertextSha256, source.relay.expiresAt,
-        parsed.parserSha256, stableJson(candidates)]);
+        parsed.parserSha256, stableJson(candidates), stableJson(archive?.parts || []), archive ? MANIFEST_MIME : source.sourceMimeType]);
       if (!result || !Array.isArray(result.rows)) throw failure('CLOUD_QUESTION_IMPORT_UNAVAILABLE');
       if (!result.rows.length) {
         const concurrent = await replay();
@@ -544,6 +565,7 @@ function createQuestionImportTaskRepository({
       const mediaId = text(request.mediaId, 160);
       if (!/^question_import_task_[A-Za-z0-9_-]{1,128}$/.test(taskId) || !/^question_import_media_[A-Za-z0-9_-]{1,128}$/.test(mediaId)) throw failure('CLOUD_QUESTION_IMPORT_INPUT_INVALID');
       const target = await query(`SELECT media.storage_task_id AS "storageTaskId",media.expected_sha256 AS sha256,media.expected_bytes::float8 AS bytes,media.storage_state AS state
+        ,task.status AS "taskStatus",task.metadata_json ? 'sourceArchive' AS archive
         FROM business.question_import_media_objects media JOIN business.question_import_tasks task ON task.task_id=media.import_task_id
         WHERE task.task_id=$1 AND task.tenant_id=$2 AND task.account_id=$3 AND task.processing_location='desktop' AND media.media_id=$4`,
       [taskId, tenantId, currentActor.accountId, mediaId]);
@@ -554,7 +576,9 @@ function createQuestionImportTaskRepository({
         sourceSha256: allocated.sha256, sourceBytes: allocated.bytes, metadata: {},
         storage: { taskId: allocated.storageTaskId, objectId: 'obj_media_validation', objectVersion: 1 }, relay: request.relay }, now()).relay;
       if (allocated.state === 'verified') return { mediaId, storageTaskId: allocated.storageTaskId, state: 'verified', replayed: true };
-      if (allocated.state !== 'queued') throw failure('CLOUD_QUESTION_IMPORT_CONFLICT');
+      if (allocated.state !== 'queued' || (allocated.archive && allocated.taskStatus !== 'awaiting_source_storage')) {
+        throw failure('CLOUD_QUESTION_IMPORT_CONFLICT');
+      }
       const result = await query(`WITH locked_storage AS (
         SELECT task_id,state FROM business.storage_object_tasks WHERE task_id=$1 FOR UPDATE
       ) INSERT INTO business.encrypted_import_media_relays
@@ -568,6 +592,20 @@ function createQuestionImportTaskRepository({
       [allocated.storageTaskId, mediaId, taskId, tenantId, currentActor.accountId, validated.agentKeyFingerprint,
         stableJson(validated.envelope), validated.ciphertext, validated.envelope.ciphertextSha256, validated.expiresAt]);
       if (result.rows.length) return { mediaId, storageTaskId: allocated.storageTaskId, state: 'queued', replayed: result.rows[0].replayed === true };
+      if (allocated.archive) {
+        // A retry can reach us after the NAS leased the previous ciphertext, or just after
+        // it acknowledged it. Never replace the leased payload. Only acknowledge the same
+        // owner, agent and allocated plaintext identity.
+        const active = await query(
+          'SELECT media.storage_state AS state FROM business.question_import_media_objects media ' +
+          'JOIN business.storage_object_tasks storage ON storage.task_id=media.storage_task_id ' +
+          'LEFT JOIN business.encrypted_import_media_relays relay ON relay.storage_task_id=storage.task_id ' +
+          "WHERE storage.task_id=$1 AND (media.storage_state='verified' OR " +
+          "(storage.state='leased' AND relay.tenant_id=$2 AND relay.actor_account_id=$3 AND relay.agent_key_fingerprint=$4 " +
+          "AND relay.expires_at>transaction_timestamp() AND relay.envelope_json->>'plaintextSha256'=media.expected_sha256))",
+          [allocated.storageTaskId, tenantId, currentActor.accountId, validated.agentKeyFingerprint]);
+        if (active.rows.length) return {mediaId, storageTaskId:allocated.storageTaskId, state:active.rows[0].state, replayed:true};
+      }
       const existing = await query(`SELECT agent_key_fingerprint AS fingerprint,envelope_json AS envelope,ciphertext_sha256 AS sha256,expires_at AS "expiresAt"
         FROM business.encrypted_import_media_relays WHERE storage_task_id=$1 AND tenant_id=$2 AND actor_account_id=$3`, [allocated.storageTaskId, tenantId, currentActor.accountId]);
       const row = existing.rows[0];

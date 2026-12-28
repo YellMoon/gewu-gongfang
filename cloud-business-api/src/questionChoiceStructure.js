@@ -33,8 +33,29 @@ function answerLabels(value) {
   return labels.length ? [...new Set(labels)] : null;
 }
 
-function validateChoiceQuestionStructure({ type, options, answer } = {}) {
+// Some Word authors put all four plots in a single picture after the answer
+// blank. Keep that original graphic together. Never invent four empty options.
+function hasGraphicalChoices(rich, answer) {
+  if (rich?.sections?.options?.length || rich?.sections?.subQuestions?.length ||
+      typeof answer !== 'string' || !/^[A-D]{1,4}$/.test(answer.replace(/[\s,，、]/gu,''))) return false;
+  const blocks = rich?.sections?.stem?.content;
+  if (!Array.isArray(blocks)) return false;
+  let tail = '';
+  for (const block of blocks) {
+    if (!Array.isArray(block?.content)) return false;
+    for (const node of block.content) {
+      if (node?.type === 'image' && /^[a-f0-9]{64}$/.test(node.attrs?.assetKey)) tail += '\uFFFC';
+      else if (node?.type === 'text') tail += String(node.text || '').replace(/\uFFFC/g,'');
+      else if (node?.type !== 'hardBreak') tail += '?';
+    }
+  }
+  return /\(\s*\)\s*(?:\uFFFC\s*)+$/u.test(tail.normalize('NFKC'));
+}
+
+function validateChoiceQuestionStructure({ type, options, answer, richContent } = {}) {
   if (!isChoiceQuestionType(type)) return Object.freeze({ choice: false, valid: true, code: null });
+  if (Array.isArray(options) && !options.length && hasGraphicalChoices(richContent,answer))
+    return Object.freeze({ choice: true, valid: true, code: null });
   if (!Array.isArray(options) || options.length < 2 || options.length > 26) {
     return Object.freeze({ choice: true, valid: false, code: INVALID_CHOICE_STRUCTURE });
   }

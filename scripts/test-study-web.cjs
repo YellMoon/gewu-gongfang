@@ -89,6 +89,12 @@ async function run() {
   assert.equal(renderLatex('10\\mathrm{\u2009}\\mathrm{cm}^{2}').replace(/<[^>]+>/g, ''), '10\u2009cm2');
   assert.equal(renderLatex('\\bar{v}'), renderLatex('\\overline{v}'));
   const eqExamples = [
+    ['{}_{6}^{12}C', /scripts"><sub>6<\/sub><sup>12<\/sup><\/span>C/],
+    ['v^{2}_{0}', /scripts"><sup>2<\/sup><sub>0<\/sub>/],
+    ['\\begin{cases}a\\begin{cases}x\\\\y\\end{cases}\\\\b\\end{cases}',
+      /cases-brace.*cell">a.*cases-brace.*cell">x.*cell">y.*cell">b/],
+    ['\\begin{matrix}x\\&y&z\\end{matrix}', /grid.*cell">x&amp;y.*cell">z/],
+    ['\\mathrm{50\\%}\\#\\#x\\le F', /50%.*##x\u2264 F/],
     ['\\lim\\limits_{Δt→0}', /limit"><span class="question-formula-function">lim<\/span><sub>Δt→0/],
     ['\\boxed{W}', /box">W/],
     ['\\boxed{\\begin{array}{l}a \\\\ b\\end{array}}', /box"><span class="question-formula-grid">.*cell">a.*question-formula-row.*cell">b/],

@@ -65,7 +65,9 @@ class _MathmlVisitor:
         if tag == "mroot" and len(children) >= 2:
             return r"\sqrt[%s]{%s}" % (self.visit(children[1]), self.visit(children[0]))
         if tag in {"msub", "msup", "msubsup"} and len(children) >= (3 if tag == "msubsup" else 2):
-            base = self.visit(children[0])
+            # In nuclear notation a left mass/charge pair has an empty base.
+            # Keep it explicit even after an operator or a previous isotope.
+            base = self.visit(children[0]) or "{}"
             markers = {"msub": "_", "msup": "^", "msubsup": "_^"}[tag]
             for marker, child in zip(markers, children[1:]):
                 # An empty mrow in a script slot has no visible content.

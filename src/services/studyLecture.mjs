@@ -21,28 +21,58 @@ const checkMatches = (matches, count, applied) => {
 export function planRows(folder, candidates, matches) {
   checkMatches(matches,candidates.length,false);
   const warnings = [...folder.warnings];
-  const counts = new Map();
-  for (const q of folder.questions) counts.set(key(q), (counts.get(key(q)) || 0)+1);
+  const modern = folder.questions.some(q=>q.lecture_source) || candidates.some(x=>x.candidate.lecture_source);
+  const validSource = s => Number.isSafeInteger(s?.paragraph) && s.paragraph>0 && /^[a-f0-9]{64}$/.test(s.hash);
+  const byPosition = new Map(), candidateCounts = new Map(), groups = new Map(), counts = new Map();
+  const ordered = [...folder.questions].sort((a,b)=>(a.lecture_source?.paragraph||0)-(b.lecture_source?.paragraph||0));
+  for (const q of ordered) {
+    const k=key(q), p=q.lecture_source?.paragraph;
+    counts.set(k,(counts.get(k)||0)+1);
+    groups.set(q,q.group || counts.get(k));
+    if (p) byPosition.set(p,byPosition.has(p) ? null : q);
+  }
+  for (const {candidate} of candidates) {
+    const p=candidate.lecture_source?.paragraph;
+    if (p) candidateCounts.set(p,(candidateCounts.get(p)||0)+1);
+  }
   const videos = new Map();
   for (const video of folder.videos) {
     const k = key(video);
-    if (!counts.has(k)) warnings.push('讲义中没有「'+video.file+'」对应的题号。');
+    if (!counts.has(k) || (video.group && !ordered.some(q=>key(q)===k && groups.get(q)===video.group))) {
+      warnings.push('讲义中没有「'+video.file+'」对应的题号或分组。');
+      continue;
+    }
     videos.set(k,[...(videos.get(k) || []),video]);
   }
   const aligned = folder.questions.length === candidates.length;
-  if (!aligned) warnings.push('编号与题目数量不一致，本次只处理题目，不绑定视频。');
+  if (!modern && !aligned) warnings.push('编号与题目数量不一致，本次只处理题目，不绑定视频。');
   const rows = matches.map((match,index) => {
-    const c = candidates[index].candidate;
-    const q = aligned && folder.questions[index];
+    const c = candidates[index].candidate, s=c.lecture_source;
+    const q = modern ? byPosition.get(s?.paragraph) : aligned && folder.questions[index];
     const stem = normalized(c.stem);
-    const numbered = q && (q.kind==='example' ? c.source_type==='example' : c.source_type==='practice') &&
-      stem && stem === normalized(q.stem);
-    const files = numbered ? videos.get(key(q)) || [] : [];
-    const label = numbered ? (q.kind === 'example' ? '例' : '练习') + q.number : '—';
-    const videoProblem = !numbered ? '编号未核准' : counts.get(key(q)) !== 1 ? '题号重复' :
-      files.length > 1 ? '多个同号视频' : '';
-    return {...match,stem:stem.slice(0,200),label,videoProblem,video:videoProblem ? null : files[0]};
+    const unique = modern && validSource(s) && candidateCounts.get(s.paragraph)===1;
+    const unindexed = unique && s.kind==='unindexed' && s.number==null && !byPosition.has(s.paragraph);
+    const numbered = q && (q.kind==='example' ? c.source_type==='example' : q.kind==='exercise' && c.source_type==='practice') &&
+      (modern ? unique && s.hash===q.lecture_source.hash && key(s)===key(q) && key(q.lecture_source)===key(q)
+        : stem && stem === normalized(q.stem));
+    const row={...match,stem:stem.slice(0,200)};
+    if (unindexed) return {...row,label:'未编号',video:null};
+    if (!numbered) return {...row,label:'—',videoProblem:'编号未核准',video:null,
+      ...(modern ? {action:'review',problem:'原文位置与题目不一致，请核对'} : {})};
+    const k=key(q), group=groups.get(q), repeated=counts.get(k)>1;
+    const files=(videos.get(k)||[]).filter(file=>!file.group || file.group===group);
+    const label=(q.kind==='example'?'例':'练习')+q.number+(repeated || group>1?'（第'+group+'组）':'');
+    const ambiguous = files.length>1 || (repeated && files.length===1 && !files[0].group);
+    if (!ambiguous) return {...row,label,video:files[0]};
+    const problem=files.length>1?'多个同号视频':'题号重复';
+    return {...row,label,video:null,...(row.action!=='review' && !row.hasVideo ?
+      {choices:files,videoProblem:problem,selectionReason:problem} : {})};
   });
+  for (const row of rows) {
+    if (Number.isInteger(row.duplicateOf) && rows[row.duplicateOf]?.action!=='review') {
+      row.duplicateLabel=rows[row.duplicateOf]?.label;
+    }
+  }
   return {rows,warnings};
 }
 
@@ -104,20 +134,37 @@ export function lectureJob(folder, deps={}) {
       ensure();
       if (stop?.aborted) throw new Error('STUDY_LAN_CANCELLED');
     };
+    async function awaitArchive(taskId, submitted) {
+      const deadline = Date.now()+10*60*1000;
+      while (Date.now()<deadline) {
+        checkpoint();
+        const state = await post('status',{taskId});
+        checkpoint();
+        if (/failed|cancelled|rejected|expired|quarantined/.test(state.status)) break;
+        progress('正在校验讲义和题目媒体 '+state.verifiedCount+' / '+state.mediaCount);
+        if (state.sourceStorageState==='verified' && state.verifiedCount>=submitted) return;
+        await (deps.wait || (()=>new Promise(resolve=>setTimeout(resolve,3000))))();
+      }
+      throw new Error('STUDY_LECTURE_ARCHIVE');
+    }
     try {
       checkpoint();
       if (pending.length && !applied) {
         progress('正在归档讲义和题目图片');
+        if (archive) {
+          archive=await client.read(archive.taskId);
+          if (archive.status==='quarantined' && archive.phase==='encrypted_relay_expired') {
+            archive=null;
+            subset={...subset};
+          }
+        }
         if (!archive) {
           try {
             archive = await client.createFromParsed({sourceType:'lecture',sourceFileName:folder.sourceFileName,bytes:folder.bytes,
               sourceMimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-              parsed:subset,metadata:{studyLecture:true}});
+              parsed:subset,metadata:{studyLecture:true}},{awaitArchive,checkpoint});
           } catch (e) { if (e.task) archive=e.task; throw e; }
-        } else {
-          archive=await client.read(archive.taskId);
-          if (archive.mediaStorageState!=='verified') await client.resumeMedia(archive,subset);
-        }
+        } else if (archive.mediaStorageState!=='verified') await client.resumeMedia(archive,subset,{awaitArchive,checkpoint});
         const deadline = Date.now()+15*60*1000;
         while (!['candidates_ready','drafts_prepared','submitted'].includes(archive.status)) {
           checkpoint();
@@ -166,5 +213,15 @@ export function lectureJob(folder, deps={}) {
       return {rows:rows.map(row=>({...row})),bound:bound.size,failed:targets.filter(r=>!bound.has(r.itemIndex)).length};
     } finally {uploading=false;}
   }
-  return {prepare,submit};
+  function selectVideo(index,id) {
+    ensure();
+    const row=rows?.[index];
+    if (!row?.choices || uploading || archive || applied || bound.size) throw invalid();
+    const video=row.choices.find(f=>f.id===id);
+    if (id && (!video || rows.some(r=>r!==row && r.video?.id===id))) throw invalid();
+    row.video=video || null;
+    row.videoProblem=id?'':row.selectionReason;
+    return [...rows];
+  }
+  return {prepare,submit,selectVideo};
 }

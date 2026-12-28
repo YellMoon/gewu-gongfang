@@ -31,9 +31,11 @@ if PARSER_DIR not in sys.path:
 from metafile_image import convert_wmf_to_png
 
 from formula_omml import convert_omml_to_latex
-from word_formula_import import import_part_formulas
-from word_content import read_word_part
+from word_formula_import import _ole_previews, import_part_formulas, is_formula_ole
+from word_content import read_word_part, word_blocks, word_paragraphs, paragraph_digest
+from parse_study_lecture import Numbering, read_xml, scan_lecture
 from word_drawing import drawing_asset, resolve_drawings
+from word_picture import apply_word_crop
 from word_symbols import SYMBOL_FONT_MAP
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
@@ -58,56 +60,6 @@ def extract_question_number(text):
     return None, text
 
 
-def read_numbering_definitions(file_path):
-    namespace = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
-    try:
-        with zipfile.ZipFile(file_path, "r") as archive:
-            if "word/numbering.xml" not in archive.namelist():
-                return {}
-            root = ET.fromstring(archive.read("word/numbering.xml"))
-            num_to_abstract = {}
-            for num in root.findall("w:num", namespace):
-                num_id = num.attrib.get(f"{{{namespace['w']}}}numId")
-                abstract = num.find("w:abstractNumId", namespace)
-                if num_id and abstract is not None:
-                    num_to_abstract[num_id] = abstract.attrib.get(f"{{{namespace['w']}}}val")
-
-            abstract_levels = {}
-            for abstract in root.findall("w:abstractNum", namespace):
-                abstract_id = abstract.attrib.get(f"{{{namespace['w']}}}abstractNumId")
-                levels = {}
-                for level in abstract.findall("w:lvl", namespace):
-                    ilvl = level.attrib.get(f"{{{namespace['w']}}}ilvl", "0")
-                    lvl_text = level.find("w:lvlText", namespace)
-                    num_fmt = level.find("w:numFmt", namespace)
-                    start = level.find("w:start", namespace)
-                    levels[ilvl] = {
-                        "text": lvl_text.attrib.get(f"{{{namespace['w']}}}val", "") if lvl_text is not None else "",
-                        "format": num_fmt.attrib.get(f"{{{namespace['w']}}}val", "") if num_fmt is not None else "",
-                        "start": int(start.attrib.get(f"{{{namespace['w']}}}val", "1")) if start is not None else 1,
-                    }
-                abstract_levels[abstract_id] = levels
-
-            definitions = {}
-            for num_id, abstract_id in num_to_abstract.items():
-                definitions[num_id] = abstract_levels.get(abstract_id, {})
-            return definitions
-    except Exception:
-        return {}
-
-
-def paragraph_numbering(paragraph):
-    try:
-        num_pr = paragraph._p.pPr.numPr if paragraph._p.pPr is not None else None
-        if num_pr is None or num_pr.numId is None:
-            return None
-        num_id = str(num_pr.numId.val)
-        ilvl = str(num_pr.ilvl.val) if num_pr.ilvl is not None else "0"
-        return num_id, ilvl
-    except Exception:
-        return None
-
-
 def _rels_for_part(archive, rel_path, base_prefix="word/"):
     rels = {}
     if rel_path not in archive.namelist():
@@ -127,155 +79,6 @@ def _rels_for_part(archive, rel_path, base_prefix="word/"):
             full = os.path.normpath(base_prefix + target).replace("\\", "/")
         rels[rid] = {"target": full, "type": rel_type}
     return rels
-
-
-def read_style_names_from_archive(archive):
-    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
-    if "word/styles.xml" not in archive.namelist():
-        return {}
-    try:
-        root = ET.fromstring(archive.read("word/styles.xml"))
-        styles = {}
-        for style in root.findall(".//w:style", ns):
-            style_id = style.attrib.get("{%s}styleId" % ns["w"], "")
-            name_node = style.find("./w:name", ns)
-            name = name_node.attrib.get("{%s}val" % ns["w"], "") if name_node is not None else ""
-            if style_id:
-                styles[style_id] = name or style_id
-        return styles
-    except Exception:
-        return {}
-
-
-def read_docx_comments(file_path):
-    namespace = {
-        "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
-        "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
-        "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
-        "v": "urn:schemas-microsoft-com:vml",
-        "wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
-        "o": "urn:schemas-microsoft-com:office:office",
-        "m": "http://schemas.openxmlformats.org/officeDocument/2006/math",
-    }
-    try:
-        with zipfile.ZipFile(file_path, "r") as archive:
-            if "word/comments.xml" not in archive.namelist():
-                return {}
-            root = ET.fromstring(archive.read("word/comments.xml"))
-            rels = _rels_for_part(archive, "word/_rels/comments.xml.rels")
-            comments = {}
-            for comment in root.findall(".//w:comment", namespace):
-                comment_id = comment.attrib.get(f"{{{namespace['w']}}}id")
-                texts = []
-                for paragraph in comment.findall(".//w:p", namespace):
-                    inline_assets = []
-                    text = _paragraph_text_with_markup(paragraph, namespace, archive, rels, bool(paragraph.findall(".//o:OLEObject", namespace)), inline_assets)
-                    if text:
-                        texts.append(text)
-                if comment_id:
-                    comments[comment_id] = "\n".join(texts).strip()
-            return comments
-    except Exception:
-        return {}
-
-
-def read_docx_comment_assets(file_path):
-    namespace = {
-        "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
-        "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
-        "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
-        "v": "urn:schemas-microsoft-com:vml",
-        "wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
-        "o": "urn:schemas-microsoft-com:office:office",
-        "m": "http://schemas.openxmlformats.org/officeDocument/2006/math",
-    }
-    assets = []
-    seen = set()
-    try:
-        with zipfile.ZipFile(file_path, "r") as archive:
-            if "word/comments.xml" not in archive.namelist():
-                return []
-            root = ET.fromstring(archive.read("word/comments.xml"))
-            rels = _rels_for_part(archive, "word/_rels/comments.xml.rels")
-            for paragraph in root.findall(".//w:p", namespace):
-                inline_assets = []
-                _paragraph_text_with_markup(paragraph, namespace, archive, rels, bool(paragraph.findall(".//o:OLEObject", namespace)), inline_assets)
-                for asset in inline_assets:
-                    key = asset.get("content_hash")
-                    if key and key not in seen:
-                        assets.append(asset)
-                        seen.add(key)
-    except Exception:
-        return []
-    return assets
-
-
-def read_paragraph_comment_refs(file_path):
-    namespace = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
-    try:
-        with zipfile.ZipFile(file_path, "r") as archive:
-            if "word/document.xml" not in archive.namelist():
-                return []
-            root = ET.fromstring(archive.read("word/document.xml"))
-            refs_by_paragraph = []
-            for paragraph in root.findall(".//w:p", namespace):
-                refs = []
-                for node in paragraph.findall(".//w:commentReference", namespace) + paragraph.findall(".//w:commentRangeStart", namespace) + paragraph.findall(".//w:commentRangeEnd", namespace):
-                    comment_id = node.attrib.get(f"{{{namespace['w']}}}id")
-                    if comment_id and comment_id not in refs:
-                        refs.append(comment_id)
-                refs_by_paragraph.append(refs)
-            return refs_by_paragraph
-    except Exception:
-        return []
-
-
-def extract_numbered_items(doc, file_path):
-    definitions = read_numbering_definitions(file_path)
-    comments = read_docx_comments(file_path)
-    comment_formula_rows = import_part_formulas(file_path, "word/comments.xml")
-    comment_formulas = {}
-    for row in comment_formula_rows:
-        if row.comment_id:
-            comment_formulas.setdefault(row.comment_id, []).extend(row.formulas)
-    counters = {}
-    items = []
-    xml_items = extract_numbered_items_from_xml(file_path, definitions, comments, counters, comment_formulas)
-    if xml_items:
-        return xml_items
-
-    comment_refs = read_paragraph_comment_refs(file_path)
-    for index, paragraph in enumerate(doc.paragraphs):
-        text = clean_word_text(paragraph.text)
-        numbering = paragraph_numbering(paragraph)
-        number_label = ""
-        number_kind = ""
-        if numbering:
-            num_id, ilvl = numbering
-            level = definitions.get(num_id, {}).get(ilvl, {})
-            lvl_text = level.get("text", "")
-            if level.get("format") == "decimal" and "%1" in lvl_text and ilvl == "0":
-                key = (num_id, ilvl)
-                counters[key] = counters.get(key, level.get("start", 1) - 1) + 1
-                number_label = lvl_text.replace("%1", str(counters[key]))
-                if lvl_text.startswith("例"):
-                    number_kind = "example"
-                elif lvl_text in ("%1", "%1.", "%1．"):
-                    number_kind = "practice"
-        paragraph_comments = [
-            comments[comment_id]
-            for comment_id in (comment_refs[index] if index < len(comment_refs) else [])
-            if comments.get(comment_id)
-        ]
-        style_name = getattr(getattr(paragraph, "style", None), "name", "") or ""
-        items.append({
-            "text": text,
-            "number_label": number_label,
-            "number_kind": number_kind,
-            "comments": paragraph_comments,
-            "is_heading": style_name.lower().startswith("heading") or "\u6807\u9898" in style_name,
-        })
-    return items
 
 
 def normalize_operator_symbols(text):
@@ -915,6 +718,16 @@ def _positive_table_span(value):
         return 1
 
 
+def _checked_row(paragraph, token_rows, cursor):
+    if cursor >= len(token_rows):
+        raise ValueError("missing paragraph at Word position %d" % (cursor + 1))
+    row = token_rows[cursor]
+    source = row["source"]
+    if source.get("paragraph_index") != cursor or source.get("hash") != paragraph_digest(paragraph):
+        raise ValueError("Word paragraph position mismatch at %d" % (cursor + 1))
+    return row
+
+
 def _table_from_token_rows(table, token_rows, cursor):
     """Reassemble table structure without reparsing or rasterizing cell tokens."""
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
@@ -922,16 +735,16 @@ def _table_from_token_rows(table, token_rows, cursor):
     rendered_rows, assets, formulas, removed_images = [], [], [], []
     active_merges = {}
     start = cursor
-    for tr in table.findall("./w:tr", ns):
+    for tr in word_blocks(table, ("tr",)):
         cells, column = [], 0
         next_merges = {}
-        for tc in tr.findall("./w:tc", ns):
+        for tc in word_blocks(tr, ("tc",)):
             span_node = tc.find("./w:tcPr/w:gridSpan", ns)
             span = _positive_table_span(span_node.get(value_key) if span_node is not None else None)
             parts = []
-            for child in tc:
+            for child in word_blocks(tc):
                 if _local_name(child) == "p":
-                    rich = token_rows[cursor]
+                    rich = _checked_row(child, token_rows, cursor)
                     cursor += 1
                     parts.append("<p>%s</p>" % rich.get("text", ""))
                     assets.extend(rich.get("assets", []))
@@ -970,32 +783,36 @@ def _collapse_token_tables(file_path, token_rows):
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
     body = root.find("./w:body", ns)
     result, cursor = [], 0
-    for child in list(body) if body is not None else []:
+    for child in word_blocks(body) if body is not None else []:
         if _local_name(child) == "p":
-            result.append(token_rows[cursor])
+            result.append(_checked_row(child, token_rows, cursor))
             cursor += 1
         elif _local_name(child) == "tbl":
             rich, cursor = _table_from_token_rows(child, token_rows, cursor)
             result.append(rich)
+    if cursor != len(token_rows):
+        raise ValueError("unmatched paragraph rows after Word table traversal")
     return result
 
 
 def read_docx_token_rich_blocks(file_path, part_name="word/document.xml", *, collapse_tables=False):
     """Build the only rich block stream directly from ordered Word tokens."""
     paragraphs = read_word_part(file_path, part_name)
-    imported = import_part_formulas(file_path, part_name)
+    imported = import_part_formulas(file_path, part_name, rows=paragraphs)
     formula_rows = {row.paragraph_index: list(row.formulas) for row in imported}
     rows = []
     with zipfile.ZipFile(file_path, "r") as archive:
+        part_names = set(archive.namelist())
         for paragraph in paragraphs:
             formulas = formula_rows.get(paragraph.paragraph_index, [])
-            converted_previews = {
-                item["source"]["preview_ref"] for item in formulas
-                if item.get("conversion_status") == "complete" and item.get("canonical_latex")
-                and (item.get("source") or {}).get("preview_ref")
-            }
             formula_by_index = {(item.get("source") or {}).get("content_index"): item for item in formulas}
-            protected_previews = {(item.get("source") or {}).get("preview_ref") for item in formulas}
+            # The same file can also appear as an ordinary figure. Hide only
+            # the exact preview paired with a successfully converted equation.
+            previews = {
+                image.source.content_index: formula_by_index[index]
+                for index, image in _ole_previews(paragraph, part_names).items()
+                if index in formula_by_index
+            }
             parts = []
             assets = []
             removed_images = []
@@ -1029,6 +846,11 @@ def read_docx_token_rich_blocks(file_path, part_name="word/document.xml", *, col
                     assets.append(asset)
                     parts.append(_image_tag(asset))
                 elif token.kind == "image" and token.target:
+                    preview = previews.get(token.source.content_index) or formula_by_index.get(token.source.content_index)
+                    converted = preview and preview.get("conversion_status") == "complete" and preview.get("canonical_latex")
+                    if converted and part_name == "word/comments.xml":
+                        # Comment images are imported only if actually displayed.
+                        continue
                     asset = _asset_from_part(archive, token.target, "image", token.rel_id, token.rel_type)
                     if asset:
                         container = ET.fromstring(token.xml) if token.xml else None
@@ -1037,14 +859,16 @@ def read_docx_token_rich_blocks(file_path, part_name="word/document.xml", *, col
                                 "wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
                                 "v": "urn:schemas-microsoft-com:vml",
                             }))
-                        reason = _hidden_brand_image_reason(asset, container, formula_preview=token.target in protected_previews)
+                        reason = _hidden_brand_image_reason(asset, container, formula_preview=bool(preview))
                         if reason:
                             removed_images.append({"reason": reason, "source_part": token.target, "content_hash": asset["content_hash"], "display_width": asset["display_width"], "display_height": asset["display_height"], "paragraph_index": paragraph.paragraph_index, "content_index": token.source.content_index})
                             continue
+                        if not preview:
+                            apply_word_crop(asset, container)
                         assets.append(asset)
-                        if token.target not in converted_previews:
+                        if not converted:
                             parts.append(_image_tag(asset))
-                elif token.kind == "ole" and token.target:
+                elif token.kind == "ole" and token.target and is_formula_ole(token):
                     asset = _asset_from_part(archive, token.target, "formula_ole", token.rel_id, token.rel_type)
                     if asset:
                         asset["prog_id"] = token.prog_id or "OLEObject"
@@ -1059,6 +883,7 @@ def read_docx_token_rich_blocks(file_path, part_name="word/document.xml", *, col
                 "source": {
                     "part_name": part_name,
                     "paragraph_index": paragraph.paragraph_index,
+                    "hash": paragraph.digest,
                     "comment_id": paragraph.comment_id,
                     "table_row": source.table_row if source else None,
                     "table_cell": source.table_cell if source else None,
@@ -1305,8 +1130,14 @@ def attach_referenced_assets_from_rich_rows(questions, rich_rows):
 
         for reference in re.findall(r"question-asset://([A-Za-z0-9_-]+)", text):
             add_ref(reference)
-        for img_match in re.finditer(r"<img\b[^>]*\b(?:alt|src)=[\"']([^\"']+)[\"'][^>]*>", text, flags=re.I):
-            value = img_match.group(1)
+        for img_match in re.finditer(r"<img\b[^>]*>", text, flags=re.I):
+            # Never pull in an unrelated crop via the shared legacy filename
+            # when this instance already has an explicit content hash.
+            tag = img_match.group()
+            attr = re.search(r"\bsrc=[\"']([^\"']+)", tag, re.I) or re.search(r"\balt=[\"']([^\"']+)", tag, re.I)
+            if not attr:
+                continue
+            value = attr.group(1)
             if value.startswith("question-asset://"):
                 add_ref(value.split("question-asset://", 1)[1])
             elif value:
@@ -1323,97 +1154,81 @@ def attach_referenced_assets_from_rich_rows(questions, rich_rows):
         question["has_image"] = any(asset.get("asset_type") == "image" for asset in question["assets"])
 
 
-def extract_numbered_items_from_xml(file_path, definitions, comments, counters, comment_formulas=None):
-    namespace = {
-        "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
-        "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
-        "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
-        "v": "urn:schemas-microsoft-com:vml",
-        "wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
-        "o": "urn:schemas-microsoft-com:office:office",
-        "m": "http://schemas.openxmlformats.org/officeDocument/2006/math",
-    }
-    try:
-        token_rows = read_docx_token_rich_blocks(file_path)
-        comment_token_rows = read_docx_token_rich_blocks(file_path, "word/comments.xml")
-        comment_rich = {}
-        for row in comment_token_rows:
-            comment_id = (row.get("source") or {}).get("comment_id")
-            if comment_id is not None:
-                comment_rich.setdefault(str(comment_id), []).append(row)
-        comment_formulas = comment_formulas or {}
-        with zipfile.ZipFile(file_path, "r") as archive:
-            if "word/document.xml" not in archive.namelist():
-                return []
-            rels = _rels_for_document(archive)
-            root = ET.fromstring(archive.read("word/document.xml"))
-            style_names = read_style_names_from_archive(archive)
-            items = []
-            paragraph_cursor = 0
-            body = root.find(".//w:body", namespace)
-            if body is None:
-                return []
-            for child in list(body):
-                if _local_name(child) == "tbl":
-                    rich, paragraph_cursor = _table_from_token_rows(child, token_rows, paragraph_cursor)
-                    items.append({"text": rich["text"], "number_label": "", "number_kind": "",
-                                  "comments": [], "rich": rich, "is_heading": False})
-                    continue
-                if _local_name(child) != "p":
-                    continue
-                paragraph = child
-                rich = token_rows[paragraph_cursor] if paragraph_cursor < len(token_rows) else {"text": "", "assets": [], "formulas": []}
-                text = rich.get("text", "")
-                formulas = list(rich.get("formulas", []))
-                paragraph_cursor += 1
-                refs = []
-                for node in paragraph.findall(".//w:commentReference", namespace) + paragraph.findall(".//w:commentRangeStart", namespace) + paragraph.findall(".//w:commentRangeEnd", namespace):
-                    comment_id = node.attrib.get(f"{{{namespace['w']}}}id")
-                    if comment_id and comment_id not in refs:
-                        refs.append(comment_id)
-                num_pr = paragraph.find("./w:pPr/w:numPr", namespace)
-                number_label = ""
-                number_kind = ""
-                if num_pr is not None:
-                    num_id_node = num_pr.find("w:numId", namespace)
-                    ilvl_node = num_pr.find("w:ilvl", namespace)
-                    num_id = num_id_node.attrib.get(f"{{{namespace['w']}}}val") if num_id_node is not None else None
-                    ilvl = ilvl_node.attrib.get(f"{{{namespace['w']}}}val") if ilvl_node is not None else "0"
-                    level = definitions.get(num_id, {}).get(ilvl, {}) if num_id else {}
-                    lvl_text = level.get("text", "")
-                    if level.get("format") == "decimal" and "%1" in lvl_text and ilvl == "0":
-                        key = (num_id, ilvl)
-                        counters[key] = counters.get(key, level.get("start", 1) - 1) + 1
-                        number_label = lvl_text.replace("%1", str(counters[key]))
-                        if lvl_text.startswith("例"):
-                            number_kind = "example"
-                        elif lvl_text in ("%1", "%1.", "%1．"):
-                            number_kind = "practice"
-                p_style = paragraph.find("./w:pPr/w:pStyle", namespace)
-                style_val = p_style.attrib.get(f"{{{namespace['w']}}}val", "") if p_style is not None else ""
-                style_name = style_names.get(style_val, "")
-                paragraph_comments = []
-                for comment_id in refs:
-                    rich_comments = comment_rich.get(str(comment_id), [])
-                    if rich_comments:
-                        paragraph_comments.extend(row.get("text", "") for row in rich_comments if row.get("text"))
-                    elif comments.get(comment_id):
-                        paragraph_comments.append(comments[comment_id])
-                for comment_id in refs:
-                    formulas.extend(comment_formulas.get(comment_id, []))
-                rich = dict(rich)
-                rich["formulas"] = formulas
-                items.append({
-                    "text": text,
-                    "number_label": number_label,
-                    "number_kind": number_kind,
-                    "comments": paragraph_comments,
-                    "rich": rich,
-                    "is_heading": bool(re.search(r"heading|title|\u6807\u9898", "%s %s" % (style_val, style_name), re.I)),
-                })
-            return items
-    except Exception:
-        return []
+def _comment_anchors(paragraphs):
+    """Choose one owner per comment, even for ranges spanning paragraphs."""
+    owners = {}
+    priorities = {"commentRangeStart": 0, "commentReference": 1, "commentRangeEnd": 2}
+    w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    for paragraph in paragraphs:
+        for marker in paragraph.iter():
+            if not marker.tag.startswith(w):
+                continue
+            priority = priorities.get(_local_name(marker))
+            ident = marker.get(w + "id")
+            if ident is not None and priority is not None and (ident not in owners or priority < owners[ident][0]):
+                owners[ident] = (priority, paragraph)
+    by_paragraph = {}
+    for ident, (_, paragraph) in owners.items():
+        by_paragraph.setdefault(paragraph, []).append(ident)
+    return by_paragraph
+
+
+def extract_numbered_items_from_xml(file_path, rich_rows, comment_rows):
+    """Attach numbering and answers to the exact same blocks used by the renderer."""
+    by_id = {}
+    for row in comment_rows:
+        comment_id = row["source"]["comment_id"]
+        if comment_id is not None:
+            by_id.setdefault(comment_id, []).append(row)
+    with zipfile.ZipFile(file_path, "r") as archive:
+        body = read_xml(archive, "word/document.xml").find("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}body")
+        lists = Numbering(read_xml(archive, "word/numbering.xml", True), read_xml(archive, "word/styles.xml", True))
+    positions = {}
+    scan_lecture(body, lists, positions)
+    refs = _comment_anchors(positions)
+    blocks = list(word_blocks(body))
+    if len(blocks) != len(rich_rows):
+        raise ValueError("Word block count mismatch")
+    items = []
+    for block, row in zip(blocks, rich_rows):
+        is_table = _local_name(block) == "tbl"
+        if is_table:
+            if row["block_type"] != "table":
+                raise ValueError("Word table alignment mismatch")
+            members = [p for p, *_ in word_paragraphs(block)]
+            info = positions.get(members[0], {}) if members else {}
+        else:
+            members = [block]
+            info = positions.get(block)
+            if not info or info.get("stop"):
+                break
+            if (row["source"]["paragraph_index"] + 1 != info["paragraph"]
+                    or row["source"]["hash"] != paragraph_digest(block)):
+                raise ValueError("Word heading, numbering and content are misaligned")
+        comment_ids = [cid for p in members for cid in refs.get(p, [])]
+        answers = [r for cid in comment_ids for r in by_id.get(cid, [])]
+        source = None if is_table else info.get("source")
+        if source is None and comment_ids and members:
+            source = {"kind": "unindexed", "number": None, "paragraph": info.get("paragraph"),
+                      "hash": paragraph_digest(members[0])}
+        kind = ""
+        if source and source["kind"] in ("example", "exercise"):
+            kind = "example" if source["kind"] == "example" else "practice"
+        text = row["text"]
+        if not is_table and info.get("option"):
+            text = info["option"] + ". " + text
+        rich = dict(row)
+        rich["formulas"] = row["formulas"] + [f for r in answers for f in r["formulas"]]
+        items.append({
+            "text": text,
+            "number_kind": kind,
+            "comments": [r["text"] for r in answers if r["text"]],
+            "rich": rich,
+            "is_heading": not is_table and info.get("heading", False),
+            "boundary": not is_table and info.get("boundary", False),
+            "lecture_source": source,
+        })
+    return items
 
 
 def extract_option(text):
@@ -1964,6 +1779,32 @@ def parse_source_from_comment(comments):
     return {}
 
 
+def _answer_lines(comments):
+    return "\n".join(
+        line for comment in comments if comment for line in comment.splitlines()
+        if not SOURCE_COMMENT_RE.fullmatch(line.strip())
+    ).strip()
+
+
+def _visible_stem(text):
+    return html.unescape(re.sub(r"<[^>]+>", "", text)).strip()
+
+
+def _is_unindexed_question(item, text):
+    # A comment alone can be a teacher note on a definition. Require an
+    # actual question cue, its own answer, and no currently open question.
+    if (item.get("lecture_source") or {}).get("kind") != "unindexed":
+        return False
+    visible = _visible_stem(text)
+    return bool(
+        len(re.findall(r"[\u4e00-\u9fff]", visible)) >= 6
+        and not SUB_QUESTION_RE.match(visible)
+        and not OPTION_RE.match(visible)
+        and re.search(r"[？?]|多少|[，。；,;]\s*(?:试|请)?求|^(?:试|请)?求|[（(]\s*[)）]|_{2,}", visible)
+        and _answer_lines(item.get("comments", []))
+    )
+
+
 def parse_lecture_numbered_items(items, default_topic=None):
     questions = []
     current = None
@@ -1971,66 +1812,94 @@ def parse_lecture_numbered_items(items, default_topic=None):
 
     def finish_current():
         nonlocal current
-        if current:
-            comments = [comment for comment in current.pop("_comments", []) if comment]
-            if comments and not current.get("answer"):
-                current["answer"] = "\n".join(
-                    line for comment in comments for line in comment.splitlines()
-                    if not SOURCE_COMMENT_RE.fullmatch(line.strip())
-                ).strip()
-            source_info = parse_source_from_comment(comments)
-            if source_info:
-                current['source_info'] = source_info
-            questions.append(finalize_question_type(current))
+        if not current:
+            return
+        groups = current.pop("_comment_groups")
+        # Blank list entries consume a Word number. They must not consume a
+        # database row or shift the videos for later entries. Keep media-only
+        # stems even when the plain-text reader could not index them.
+        stem = current["stem"]
+        if not (_visible_stem(stem) or re.search(r"<img\b|data-formula", stem, re.I)
+                or current["options"] or current["sub_questions"]):
             current = None
+            return
+        source_info = parse_source_from_comment([c for _, comments in groups for c in comments])
+        if source_info:
+            current["source_info"] = source_info
+        answers = [(label, _answer_lines(comments)) for label, comments in groups]
+        answers = [(label, value) for label, value in answers if value]
+        lines = []
+        for label, answer in answers:
+            if label and len(answers) > 1 and not SUB_QUESTION_RE.match(answer):
+                answer = label + " " + answer
+            lines.append(answer)
+        if lines:
+            current["answer"] = "\n".join(lines)
+        # A manual list inside theory is ambiguous. A diagram task with a
+        # direct request and independently labelled answers is self-contained.
+        if current.get("lecture_needs_review") and "<img" in current["stem"]:
+            question = _visible_stem(current["stem"])
+            answer = _visible_stem(current.get("answer", ""))
+            labels = re.findall(r"([甲乙丙丁戊己庚辛壬癸])\s*[:：]", answer)
+            if (re.search(r"图中|如图|下图", question)
+                    and re.search(r"[，。；,;]\s*(?:试|请)?求[^。．？！]*[。．？?]?\s*$", question)
+                    and len(labels) >= 2 and "".join(labels) == "甲乙丙丁戊己庚辛壬癸"[:len(labels)]):
+                current.pop("lecture_needs_review")
+        questions.append(finalize_question_type(current))
+        current = None
 
     for item in items:
         text = item.get("text", "").strip()
         rich = item.get("rich", {})
         number_kind = item.get("number_kind", "")
-        is_heading = bool(item.get("is_heading"))
-        if not text and not number_kind:
-            if current and (rich.get("assets") or rich.get("formulas")):
-                attach_rich_content(current, rich)
-            continue
-        if is_heading and number_kind != "example":
-            finish_current()
-            topic = clean_topic_heading(text)
-            if topic:
-                current_topic = topic
-            continue
-        if text and (is_section_heading_like(text) or is_pure_question_type_title(text)):
+        comments = item.get("comments") or []
+        if item.get("boundary"):
             finish_current()
             continue
-        if text and is_topic_heading(text):
+        if not number_kind:
+            if text and (is_section_heading_like(text) or is_pure_question_type_title(text)):
+                finish_current()
+                continue
+            if item.get("is_heading") or (text and is_topic_heading(text)):
+                finish_current()
+                topic = clean_topic_heading(text)
+                if topic:
+                    current_topic = topic
+                continue
+
+        option, option_content = extract_option(text)
+        sub_label, sub_content = extract_sub_question(text)
+        if (current and (current.get("lecture_source") or {}).get("kind") == "unindexed"
+                and not option and not sub_label and _visible_stem(text)
+                and rich.get("block_type") != "table"):
+            # An unnumbered item in a knowledge section has no reliable next
+            # list boundary. Keep following illustrations but not more notes.
             finish_current()
-            topic = clean_topic_heading(text)
-            if topic:
-                current_topic = topic
-            continue
-        if number_kind in ("example", "practice"):
+        if number_kind in ("example", "practice") or (not current and _is_unindexed_question(item, text)):
             finish_current()
-            stem = text.strip()
+            manual_number, stem = (None, text) if number_kind else extract_question_number(text)
             current = new_question(stem, len(questions), current_topic)
-            current["source_type"] = number_kind
-            current["_comments"] = list(item.get("comments", []))
+            current["source_type"] = number_kind or "practice"
+            current["_comment_groups"] = [(None, comments)] if comments else []
+            if item.get("lecture_source"):
+                current["lecture_source"] = item["lecture_source"]
+            if manual_number is not None:
+                current["lecture_needs_review"] = "手打序号可能属于知识点，已保留批注答案，请核对题目范围。"
             attach_rich_content(current, rich)
             continue
-        if not current or not text:
-            if current:
-                current.setdefault("_comments", []).extend(item.get("comments", []))
-                attach_rich_content(current, rich)
+        if not current:
             continue
-        current.setdefault("_comments", []).extend(item.get("comments", []))
+        if comments:
+            current["_comment_groups"].append((sub_label, comments))
         attach_rich_content(current, rich)
-        option, option_content = extract_option(text)
+        if not text:
+            continue
         if option:
             if should_inline_option(current):
                 append_text(current, text)
             else:
                 current["options"].append({"label": option, "content": option_content, "is_correct": False})
             continue
-        sub_label, sub_content = extract_sub_question(text)
         if sub_label:
             current["sub_questions"].append({"title": sub_label, "content": sub_content, "answer": ""})
             continue
@@ -2038,7 +1907,6 @@ def parse_lecture_numbered_items(items, default_topic=None):
 
     finish_current()
     return questions
-
 
 def parse_exam_questions(paragraphs, default_topic=None, rich_rows=None):
     question_part, answer_part = split_answer_section(paragraphs)
@@ -2214,44 +2082,15 @@ def main():
         sys.exit(1)
 
     try:
-        if os.environ.get("GEWU_FORCE_DOCX_XML_FALLBACK") == "1":
-            raise ImportError("forced docx xml fallback")
-        from docx import Document
-        doc = Document(file_path)
+        # Build each token stream just once. Reusing the checked rows avoids
+        # independently shifting answers or rerasterizing every WMF in a lecture.
         rich_rows = read_docx_token_rich_blocks(file_path, collapse_tables=True)
-        comment_assets = read_docx_comment_assets(file_path)
-        paragraphs = [row.get("text", "") for row in rich_rows] or [paragraph.text for paragraph in doc.paragraphs]
-        numbered_items = extract_numbered_items(doc, file_path)
-    except ImportError:
-        try:
-            rich_rows = read_docx_token_rich_blocks(file_path, collapse_tables=True)
-            paragraphs = [row.get("text", "") for row in rich_rows]
-            comment_assets = read_docx_comment_assets(file_path)
-            definitions = read_numbering_definitions(file_path)
-            comments = read_docx_comments(file_path)
-            comment_formulas = {}
-            for row in import_part_formulas(file_path, "word/comments.xml"):
-                if row.comment_id:
-                    comment_formulas.setdefault(row.comment_id, []).extend(row.formulas)
-            numbered_items = extract_numbered_items_from_xml(file_path, definitions, comments, {}, comment_formulas)
-        except Exception as exc:
-            print(json.dumps({"error": f"cannot open Word document without python-docx: {exc}"}, ensure_ascii=False))
-            sys.exit(1)
+        paragraphs = [row["text"] for row in rich_rows]
+        comment_rows = read_docx_token_rich_blocks(file_path, "word/comments.xml")
+        numbered_items = extract_numbered_items_from_xml(file_path, rich_rows, comment_rows) if source_type != "exam" else []
     except Exception as exc:
-        try:
-            rich_rows = read_docx_token_rich_blocks(file_path, collapse_tables=True)
-            paragraphs = [row.get("text", "") for row in rich_rows]
-            comment_assets = read_docx_comment_assets(file_path)
-            definitions = read_numbering_definitions(file_path)
-            comments = read_docx_comments(file_path)
-            comment_formulas = {}
-            for row in import_part_formulas(file_path, "word/comments.xml"):
-                if row.comment_id:
-                    comment_formulas.setdefault(row.comment_id, []).extend(row.formulas)
-            numbered_items = extract_numbered_items_from_xml(file_path, definitions, comments, {}, comment_formulas)
-        except Exception:
-            print(json.dumps({"error": f"cannot open Word document: {exc}"}, ensure_ascii=False))
-            sys.exit(1)
+        print(json.dumps({"error": f"cannot open Word document: {exc}"}, ensure_ascii=False))
+        sys.exit(1)
     if source_type == "auto":
         source_type = "exam" if any("参考答案" in paragraph or "答案" in paragraph for paragraph in paragraphs) else "lecture"
 
@@ -2262,11 +2101,11 @@ def main():
         questions = parse_lecture_numbered_items(numbered_items, default_topic)
     else:
         questions = []
-    asset_rows = list(rich_rows or [])
-    if comment_assets:
-        asset_rows.append({"assets": comment_assets})
-    attach_referenced_assets_from_rich_rows(questions, asset_rows)
+    attach_referenced_assets_from_rich_rows(questions, rich_rows + comment_rows)
     resolve_drawings(questions, _image_tag)
+    for question in questions:
+        if any(a.get('crop_needs_review') for a in question.get('assets', [])):
+            question['drawing_needs_review'] = True
 
     for question in questions:
         question["rich_content"] = build_question_rich_content(question)

@@ -73,4 +73,11 @@ ensureRuntime();
 enableSitePackages();
 ensurePip();
 ensurePackages();
+// Word stores the visible rectangle on each placement of an image. Pillow
+// decodes the original once per crop without starting Office or a GUI.
+const pillow = 'from PIL import Image, __version__; assert __version__ == "12.2.0"';
+if (!canRun(PYTHON_EXE, ['-c', pillow])) {
+  run(PYTHON_EXE, ['-m', 'pip', 'install', '--no-cache-dir', '--only-binary=:all:', 'Pillow==12.2.0']);
+  run(PYTHON_EXE, ['-c', pillow]);
+}
 console.log(`[python-runtime] ready: ${PYTHON_EXE}`);

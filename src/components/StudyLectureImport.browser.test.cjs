@@ -49,7 +49,8 @@ async function run() {
       window.studyLan = {
         lecture: async () => ({
           batchId: 'batch-' + ++batch, sourceFileName: '电磁感应练习.docx',
-          questions, videos, warnings:['未识别的录屏已忽略'], bytes: new Uint8Array([1]),
+          questions:questions.map(q=>({...q,kind:q.kind==='practice'?'exercise':q.kind})),
+          videos:videos.map(q=>({...q,kind:q.kind==='practice'?'exercise':q.kind})), warnings:['未识别的录屏已忽略'], bytes: new Uint8Array([1]),
         }),
         discard: async id => events.push(['discard',id]),
         onProgress: handler => {
@@ -134,7 +135,13 @@ async function run() {
       await click('讲义入库');
       await click('选择讲义文件夹');
       await see('共 224 题');
-      for (const text of ['新增 2','补答案 1','保留 220','待核对 1','可绑定 2 个视频','保留已有视频','暂不绑定','多个同号视频']) await see(text);
+      for (const text of ['新增 2','补答案 1','保留 220','待核对 1','可绑定 2 个视频','保留已有视频','暂不绑定']) await see(text);
+      const picker = page.getByRole('combobox',{name:'练习5选择视频'});
+      assert.match(await picker.textContent(),/多个同号视频/);
+      await picker.selectOption('file-4');
+      await see('可绑定 3 个视频');
+      await picker.selectOption('');
+      await see('可绑定 2 个视频');
     };
     await start();
     await layout();

@@ -21,6 +21,7 @@ SKIP = {W + tag for tag in ('del', 'moveFrom', 'drawing', 'object', 'pict', 'txb
 if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from word_symbols import explicit_symbol, run_text
+from word_content import paragraph_digest, word_paragraphs
 DECIMAL = {'decimal', 'decimalZero', 'decimalFullWidth', 'decimalHalfWidth'}
 OPTION = re.compile(r'(?<![a-zA-Z])([A-G])[.．、]\s*', re.I)
 SUBQUESTION = re.compile(r'^\s*(?:[(（]\s*\d+\s*[)）]|[①-⑩])')
@@ -172,13 +173,11 @@ class Numbering:
 
 
 def paragraphs(node):
-    # Count through tables/content controls in document order. Skip deleted
-    # revisions, drawings/text boxes, and the duplicate AlternateContent fallback.
     if node.tag == W + 'p':
         yield node
-    elif node.tag not in SKIP and not node.tag.endswith('}Fallback'):
-        for child in node:
-            yield from paragraphs(child)
+    else:
+        for paragraph, *_ in word_paragraphs(node):
+            yield paragraph
 
 
 def visible_text(node):
@@ -258,7 +257,15 @@ def parse_lecture(path):
         doc = read_xml(archive, 'word/document.xml')
         lists = Numbering(read_xml(archive, 'word/numbering.xml', True),
                           read_xml(archive, 'word/styles.xml', True))
-    body = doc.find(W + 'body')
+    return scan_lecture(doc.find(W + 'body'), lists)
+
+
+def scan_lecture(body, lists, positions=None):
+    """The rich and plain readers must agree on the same source paragraph.
+
+    Positions are ephemeral, scoped to the Word document being imported.
+    Numbering runs through empty items, even though they are not questions.
+    """
     if body is None:
         raise ValueError('Word document body missing')
     questions, warnings = [], []
@@ -284,19 +291,27 @@ def parse_lecture(path):
 
     for ordinal, paragraph in enumerate(paragraphs(body), 1):
         heading, item = lists.paragraph(paragraph)
+        if positions is not None:
+            position = positions[paragraph] = {'paragraph': ordinal, 'heading': heading}
         if paragraph.find(f'{W}pPr/{W}sectPr') is not None:
             lists.end_section()
         text = visible_text(paragraph).strip()
         title = compact(text).strip('【】[]: ')
-        if re.fullmatch(r'(?:《.*?》)?(?:参考答案|答案(?:及解析|与解析)?|习题答案)', title):
+        if re.fullmatch(r'(?:《.*?》)?(?:例题|练习题?|习题)?(?:参考)?答案(?:及解析|与解析)?', title):
+            if positions is not None:
+                position['stop'] = True
             break
         section_name = re.sub(r'^[一二三四五六七八九十\d]+[、.]', '', title)
         group = next((kind for kind, pattern in SECTION.items() if pattern.fullmatch(section_name)), None)
         if group and (item is None or heading):
+            if positions is not None:
+                position['heading'] = True
             finish()
             section = group
             continue
         if TYPE.match(title) or TOPIC.match(title):
+            if positions is not None:
+                position['heading'] = True
             finish()
             if TOPIC.match(title) and not TYPE.match(title):
                 section = None
@@ -310,6 +325,8 @@ def parse_lecture(path):
             marker = LABEL.fullmatch(label)
             prefix = PREFIX.match(text)
             if not level:
+                if positions is not None:
+                    position['boundary'] = True
                 finish()
                 warn(f'第 {ordinal} 段找不到自动编号定义，已跳过。')
                 continue
@@ -319,11 +336,15 @@ def parse_lecture(path):
                     kind = explicit or (kind_of(prefix[1]) if prefix else section or 'exercise')
                     if prefix:
                         if (explicit and explicit != kind_of(prefix[1])) or (prefix[2] and int(prefix[2]) != number):
+                            if positions is not None:
+                                position['boundary'] = True
                             finish()
                             warn(f'第 {ordinal} 段正文标记与自动编号冲突，已跳过。')
                             continue
                         text = text[prefix.end():].strip()
             elif fmt in ('upperLetter', 'lowerLetter') and 1 <= number <= 7 and current:
+                if positions is not None:
+                    position['option'] = chr(64 + number)
                 text = chr(64 + number) + '. ' + text
             elif fmt in DECIMAL and index > 0:
                 finish()
@@ -332,6 +353,8 @@ def parse_lecture(path):
                 finish()
                 continue
             elif fmt in DECIMAL and index == 0:
+                if positions is not None:
+                    position['boundary'] = True
                 finish()
                 warn(f'第 {ordinal} 段编号格式不明确，已跳过。')
                 continue
@@ -343,9 +366,15 @@ def parse_lecture(path):
         if kind:
             finish()
             if number < 1:
+                if positions is not None:
+                    position['boundary'] = True
                 warn(f'第 {ordinal} 段编号不是正整数，已跳过。')
                 continue
-            current = {'kind': kind, 'number': number}
+            source = {'kind': kind, 'number': number, 'paragraph': ordinal,
+                      'hash': paragraph_digest(paragraph)}
+            if positions is not None:
+                position['source'] = source
+            current = {'kind': kind, 'number': number, 'lecture_source': source}
         if not current:
             continue
         answer = ANSWER.search(text)
@@ -368,7 +397,7 @@ def main():
     try:
         result = parse_lecture(sys.argv[1])
     except (IndexError, KeyError, ValueError, OSError, RuntimeError, ET.ParseError, zipfile.BadZipFile):
-        result = {'questions': [], 'warnings': ['无法读取讲义，请检查是否为完整、未加密的 .docx 文件。']}
+        result = {'error': 'invalid_docx', 'questions': [], 'warnings': ['无法读取讲义，请检查是否为完整、未加密的 .docx 文件。']}
     sys.stdout.buffer.write(json.dumps(result, ensure_ascii=False).encode('utf-8'))
 
 

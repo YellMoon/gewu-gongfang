@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 
+from formula_eq import convert_eq_to_latex
 from formula_model import FormulaConversionResult, overmark_latex
 
 
@@ -40,6 +41,11 @@ def _delimiter(node: ET.Element, name: str, default: str) -> str:
 
 
 TOKEN_REPLACEMENTS = {
+    "%": r"\%",
+    "#": r"\#",
+    "_": r"\_",
+    "&": r"\&",
+    "$": r"\$",
     "→": r"\to ",
     "←": r"\leftarrow ",
     "∞": r"\infty ",
@@ -66,7 +72,9 @@ FUNCTIONS = {
 
 def _normalize_token(text: str) -> str:
     result = "".join(TOKEN_REPLACEMENTS.get(char, char) for char in text)
-    result = re.sub(r"\\([A-Za-z]+)\s+(?=[_}^{,)&+\-=]|$)", r"\\\1", result)
+    # A variable may follow in a separate Word run. Keep the boundary
+    # until all runs have been assembled, otherwise ≤F becomes \leF.
+    result = re.sub(r"\\([A-Za-z]+)\s+(?=[_}^{,)&+\-=])", r"\\\1", result)
     return result
 
 
@@ -84,6 +92,11 @@ class _OmmlVisitor:
             return ""
         if tag == "r":
             content = "".join(self.visit(child) for child in list(node) if _local(child) != "rPr")
+            if re.match(r"^\s*eq\s+\\", content, re.I):
+                inner = convert_eq_to_latex(content)
+                if inner.status == "complete":
+                    return inner.canonical_latex
+                self.warnings.extend(inner.warnings)
             rpr = _child(node, "rPr")
             plain = bool(rpr is not None and any(_local(child) in {"nor", "lit"} or (_local(child) == "sty" and _value(child) in {"p", "plain"}) for child in list(rpr)))
             return r"\mathrm{%s}" % content if plain and content else content
@@ -141,7 +154,7 @@ class _OmmlVisitor:
             end = _delimiter(node, "endChr", ")")
             separator = _delimiter(node, "sepChr", "|")
             entries = [self.visit(child) for child in list(node) if _local(child) == "e"]
-            body = (r"\middle%s" % separator).join(entries)
+            body = (separator if separator in {",", "，", ";"} else r"\middle%s" % separator).join(entries)
             return r"\left%s%s\right%s" % (begin or ".", body, end or ".")
         if tag == "m":
             rows = []
@@ -198,6 +211,7 @@ def convert_omml_to_latex(node: ET.Element | str) -> FormulaConversionResult:
         return FormulaConversionResult("failed", warnings=("invalid OMML: %s" % exc,))
     visitor = _OmmlVisitor()
     latex = visitor.visit(root).strip()
+    latex = re.sub(r"\\(le|ge|to|ne|pm|infty|leftarrow|times|cdot) (?=[_}^{,)&+\-=])", r"\\\1", latex)
     if not latex:
         return FormulaConversionResult("failed", warnings=tuple(visitor.warnings or ["empty OMML formula"]))
     return FormulaConversionResult(

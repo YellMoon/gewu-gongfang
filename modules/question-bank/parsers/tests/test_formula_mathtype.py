@@ -21,6 +21,27 @@ MATHML_MATRIX = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mfenced open=
 
 
 class MathTypeFormulaTests(unittest.TestCase):
+    def test_equation3_and_math_type_prescripts_use_original_template_slots(self):
+        def char(text):
+            return "".join("<char><mt_code_value>0x%04X</mt_code_value></char>" % ord(c) for c in text)
+
+        def tmpl(name, *slots):
+            body = "".join("<slot>" + value + "</slot>" for value in slots)
+            return f"<tmpl><selector>tm{name}</selector>{body}</tmpl>"
+
+        def mtef(version, body):
+            xml = f"<mtef_version>{version}</mtef_version><slot>{body}</slot>"
+            return {"mtef": "<root><mtef>" + xml + "</mtef></root>"}
+
+        old = char("v") + tmpl("SUB", char("0"), "") + tmpl("SUP", "", char("2"))
+        isotope = tmpl("SUBSUP", char("6"), char("12")) + char("C")
+        payload = [mtef(3, tmpl("FRACT", old, char("2"))), mtef(5, isotope),
+                   mtef(5, tmpl("UNKNOWN", char("x"))), mtef(3, char("y") + "<pile/>")]
+        recovered = mathtype.parse_mathtype_batch_stdout(mathtype.MATHTYPE_BATCH_SENTINEL + json.dumps(payload))
+        self.assertEqual(convert_mathml_to_latex(recovered[0]).canonical_latex, r"\frac{v_{0}^{2}}{2}")
+        self.assertEqual(convert_mathml_to_latex(recovered[1]).canonical_latex, r"{}_{6}^{12}C")
+        self.assertEqual(recovered[2:], [None, None])
+
     def setUp(self) -> None:
         mathtype.clear_mathtype_cache()
 

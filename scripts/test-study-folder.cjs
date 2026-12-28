@@ -6,13 +6,131 @@ const os=require('node:os');
 const express=require('express');
 const {execFileSync}=require('node:child_process');
 const {once}=require('node:events');
-const {createStudyLan}=require('../public/studyLan');
+const {createStudyLan,registerStudyLan}=require('../public/studyLan');
+const {openLecture}=require('../public/studyLectureFolder');
 const {validShare,proofFor,hashFile,writeVerified}=require('../public/studyLanFiles');
 const {parseName}=require('../public/studyLanFolder');
 const {studyFixture}=require('../cloud-business-api/src/studyFixture.testHelper');
 const {registerStudyPortal}=require('../cloud-business-api/src/studyPortal');
 
+async function checkLectureSelection(root,temp,movie) {
+  const dir=path.join(temp,'多份讲义');
+  await fs.mkdir(dir);
+  const file=name=>path.join(dir,name);
+  const doc=file('专题1.docx');
+  await fs.copyFile(path.join(temp,'高一 第3讲.docx'),doc);
+  await fs.writeFile(file('~$副本.docx'),'lock');
+  await fs.writeFile(file('例1.mp4'),movie);
+  const single=await openLecture(dir,root,undefined,undefined,()=>assert.fail('single book must not prompt'));
+  assert.equal(single.view.videos[0].file,'例1.mp4');
+  await fs.writeFile(file('专题1-例1.mp4'),movie);
+  await fs.writeFile(file('专题1.mp4'),movie);
+  const prefixed=await openLecture(dir,root);
+  assert.deepEqual(prefixed.view.videos.map(v=>v.file).sort(),['例1.mp4','专题1-例1.mp4'].sort());
+  for(const name of ['专题1-拓展.DOCX','专题2.docx','专题1-2.docx']) await fs.copyFile(doc,file(name));
+  for(const name of ['专题1-例1.mp4','专题1_1.mp4','专题1_第2组_1.MP4','专题1-2.mp4',
+    '专题1-拓展-例1.mp4','专题2-1.mp4','专题10.mp4']) await fs.writeFile(file(name),movie);
+  const sourceFiles=videos=>videos.map(v=>v.file).sort();
+  const expected=['专题1-例1.mp4','专题1_1.mp4','专题1_第2组_1.MP4'].sort();
+  const parse=async name=>{
+    assert.equal(name,doc);
+    return {questions:[{kind:'example',number:1}]};
+  };
+  const choose=async (kind,base)=>{
+    assert.equal(kind,'lectureDocument');
+    assert.equal(base,dir);
+    return doc;
+  };
+  const selected=await openLecture(dir,root,undefined,parse,choose);
+  assert.equal(selected.view.sourceFileName,'专题1.docx');
+  assert.deepEqual(sourceFiles(selected.view.videos),expected);
+  assert.equal(selected.ids.size,3);
+  assert.equal(selected.view.videos.find(v=>v.file.includes('第2组')).group,2);
+  assert.ok(selected.view.warnings.some(w=>w.includes('归属不明确')));
+  assert.equal(await openLecture(dir,root,undefined,parse,()=>null),null);
+  const invalid=[path.join(temp,'高一 第3讲.docx'),file('~$副本.docx'),file('例1.mp4'),file('不存在.docx'),'专题1.docx'];
+  for(const name of invalid) await assert.rejects(openLecture(dir,root,undefined,parse,()=>name),/FOLDER_INVALID/);
+  const controller=new AbortController();
+  await assert.rejects(openLecture(dir,root,controller.signal,parse,()=>{
+    controller.abort();return doc;
+  }),/LAN_CANCELLED/);
+
+  // Native picker starts in the chosen directory. Cancelling clears the
+  // previous batch and cannot leave an old file handle usable.
+  const dialogs=[];
+  let cancelled=false;
+  const service=registerStudyLan({appRoot:root,localData:dir,ipcMain:{handle(){}},
+    getWindow:()=>null,dialog:{showOpenDialog:async (_,options)=>{
+      dialogs.push(options);
+      if(options.properties.includes('openDirectory')) return {filePaths:[dir]};
+      return cancelled?{canceled:true,filePaths:[]}:{filePaths:[doc]};
+    }}});
+  const view=await service.lecture();
+  assert.equal(dialogs[1].defaultPath,dir);
+  assert.deepEqual(dialogs[1].properties,['openFile']);
+  assert.deepEqual(dialogs[1].filters[0].extensions,['docx']);
+  assert.deepEqual(sourceFiles(view.videos),expected);
+  assert.ok(!JSON.stringify({...view,bytes:undefined}).includes(temp));
+  cancelled=true;
+  assert.equal(await service.lecture(),null);
+  await assert.rejects(service.selectAndHash({id:view.videos[0].id,batchId:view.batchId}),/FOLDER_INVALID/);
+
+  // Never infer a target from a shared or another book's clips directory.
+  for(const folder of ['逐题','专题2（逐题）','专题1（逐题）']) {
+    await fs.mkdir(file(folder));
+    await fs.writeFile(path.join(file(folder),'例4.mp4'),movie);
+  }
+  await fs.writeFile(path.join(file('专题1（逐题）'),'专题2-1.mp4'),movie);
+  const clips=await openLecture(dir,root,undefined,parse,choose);
+  assert.deepEqual(sourceFiles(clips.view.videos),['例4.mp4']);
+  assert.equal(clips.ids.get(clips.view.videos[0].id).file,path.join(file('专题1（逐题）'),'例4.mp4'));
+  await fs.mkdir(file('专题1(逐题)'));
+  const ambiguous=await openLecture(dir,root,undefined,parse,choose);
+  assert.equal(ambiguous.ids.size,0);
+  assert.ok(ambiguous.view.warnings.some(w=>w.includes('多个同名')));
+
+  await fs.writeFile(file('损坏.docx'),'invalid');
+  const answer=file('参考答案.docx');
+  execFileSync(path.join(root,'runtime/python/python.exe'),['-B','-I','-X','utf8','-c',
+    'import sys; sys.path.insert(0,sys.argv[1]); from test_parse_study_lecture import StudyLectureTest,p,Path; t=StudyLectureTest(); t.path=Path(sys.argv[2]); t.doc(p("练习题参考答案")+p("1. B"))',
+    path.join(root,'modules/question-bank/parsers/tests'),answer],{windowsHide:true});
+  await assert.rejects(openLecture(dir,root,undefined,undefined,()=>file('损坏.docx')),/LAN_LECTURE_INVALID/);
+  await assert.rejects(openLecture(dir,root,undefined,undefined,()=>answer),/LECTURE_NO_QUESTIONS/);
+}
+
+async function checkSourceMatching() {
+  const {planRows,lectureJob}=await import('../src/services/studyLecture.mjs');
+  const question=(paragraph,group,number=1)=>({kind:'exercise',number,group,stem:'plain',
+    lecture_source:{kind:'exercise',number,paragraph,hash:String(paragraph).padStart(64,'0')}});
+  const questions=[question(3,1),question(7,2),question(9,2,2)];
+  const candidates=[questions[2],questions[1],questions[0]].map(q=>({
+    candidate:{source_type:'practice',stem:'rich with formula',lecture_source:q.lecture_source}}));
+  const matches=candidates.map((_,itemIndex)=>({itemIndex,action:'create'}));
+  const files=names=>names.map((file,i)=>({...parseName(file),file,id:'f'+i}));
+  const folder={questions,warnings:[],videos:files(['带前缀_第１组-1.mp4','第2组-T1.mp4','第2组-2.mp4'])};
+  assert.deepEqual(planRows(folder,candidates,matches).rows.map(r=>r.video.id),['f2','f1','f0']);
+  assert.equal(parseName('甲-第２组-例1.mp4').group,2);
+  const bad=structuredClone(candidates);
+  bad[0].candidate.lecture_source.hash='a'.repeat(64);
+  assert.deepEqual(planRows(folder,bad,matches).rows.map(r=>r.action),['review','create','create']);
+  bad[0]=bad[1];
+  assert.deepEqual(planRows(folder,bad,matches).rows.map(r=>r.action),['review','review','create']);
+  folder.videos=files(['前缀-1.mp4','另一节-1.mp4']);
+  const job=lectureJob(folder,{
+    session:()=>({authContext:{activeRole:'super_admin',deviceId:'fixture'},authorization:'fixture'}),
+    client:{parseFromWord:async()=>({candidates,mediaBytes:[[],[],[]]})},
+    fetch:async()=>({ok:true,json:async()=>({ok:true,matches})})
+  });
+  const plan=await job.prepare();
+  assert.ok(plan.rows.every(r=>!r.video));
+  assert.throws(()=>job.selectVideo(0,'f0'));
+  assert.equal(job.selectVideo(2,'f0')[2].video.id,'f0');
+  assert.throws(()=>job.selectVideo(1,'f0'));
+  assert.equal(job.selectVideo(1,'f1')[1].video.id,'f1');
+  assert.equal(job.selectVideo(2,'')[2].video,null);
+}
 async function test(){
+  await checkSourceMatching();
   const root=path.resolve(__dirname,'..');
   const temp=await fs.mkdtemp(path.join(os.tmpdir(),'gewu-study-folder-'));
   const {db,options}=await studyFixture();
@@ -31,6 +149,7 @@ async function test(){
     const movie=Buffer.concat(['ftyp','moov','mdat'].map(box));
     const files=['高一第3讲-例01.mp4','2026物理_1.mp4','录制.mp4','物理 2.mp4','重复02.MP4'];
     for(const name of files) await fs.writeFile(path.join(temp,name),movie);
+    await checkLectureSelection(root,temp,movie);
     assert.equal(parseName('物理 例+３.MP4').label,'例3');
     assert.equal(parseName('2026年-物理-005.mp4').label,'5');
     assert.equal(parseName('第9节 例4.mp4').label,'例4');

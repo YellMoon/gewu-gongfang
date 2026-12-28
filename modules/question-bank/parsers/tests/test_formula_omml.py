@@ -27,6 +27,11 @@ def run(text: str) -> str:
 
 
 class OmmlFormulaTests(unittest.TestCase):
+    def test_variable_after_comparison_and_raw_word_literals(self):
+        self.assertLatex(run("0≤") + run("F") + run("≤") + run("B"), r"0\le F\le B")
+        self.assertLatex(run("r=____##50%"), r"r=\_\_\_\_\#\#50\%")
+        self.assertLatex(run(r"eq \r(3)"), r"\sqrt{3}")
+
     def assertLatex(self, body: str, expected: str) -> None:
         result = convert_omml_to_latex(omml(body))
         self.assertIn(result.status, ("complete", "approximate"))

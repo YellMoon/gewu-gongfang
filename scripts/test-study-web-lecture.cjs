@@ -43,10 +43,13 @@ function fixture(input) {
 function expected(latex) {
   assert(latex && !/[_^]\{\s*\}/.test(latex), 'Empty formula or script');
   const symbols = { times: '×', prime: '′', sqrt: '√', ge: '≥', to: '→', vec: '\u20d7', lim: 'lim', _: '_', '{': '{', '}': '}' };
+  Object.assign(symbols, { '%': '%', '#': '#', le: '\u2264', pm: '\u00b1', infty: '\u221e', sum: '\u2211',
+    cdot: '\u00b7', cos: 'cos', sin: 'sin', tan: 'tan' });
   const formatting = /^(?:left|right|overline|bar|overset|frown|mathrm|text|operatorname|frac|limits|boxed|xrightarrow|\\)$/;
   const count = pattern => (latex.match(pattern) || []).length;
   const text = latex.replace(/\\begin\{cases\}/g, '\\{').replace(/\\begin\{array\}\{[clr|]+\}/g, '')
-    .replace(/\\(?:begin|end)\{(?:cases|array|matrix)\}|\\right\./g, '')
+    .replace(/\\(?:begin|end)\{(?:cases|array|matrix|aligned)\}|\\(?:left|right)\./g, '')
+    .replace(/\\sqrt\[([^\]]+)\]/g, '$1\\sqrt')
     .replace(/\\vec\{([^{}]*)\}/g, '$1\u20d7')
     .replace(/\\([a-zA-Z]+|.)|[{}_^&]/g, (_, key) => {
       if (!key || formatting.test(key)) return '';
@@ -54,9 +57,9 @@ function expected(latex) {
       return symbols[key];
     });
   return [
-    text.replace(/[ \n\t\r\u00a0]/g, ''), count(/(?<!\\)_/g), count(/\^/g),
+    text.replace(/[ \n\t\r\u00a0]/g, ''), count(/(?<!\\)_/g), count(/\^|\\sqrt\[/g),
     count(/\\frac/g), count(/\\sqrt/g), count(/\\overset/g), count(/\\(?:bar|overline)/g),
-    count(/\\boxed/g), count(/\\xrightarrow/g), count(/\\limits/g), count(/\\begin\{(?:array|matrix|cases)\}/g),
+    count(/\\boxed/g), count(/\\xrightarrow/g), count(/\\limits/g), count(/\\begin\{(?:array|matrix|cases|aligned)\}/g),
   ];
 }
 

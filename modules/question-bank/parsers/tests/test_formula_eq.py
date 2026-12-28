@@ -18,6 +18,22 @@ def token(kind: str, text: str | None = None, index: int = 0, vert_align: str | 
 
 
 class EqFormulaTests(unittest.TestCase):
+    def test_records_nested_scripts_isotope_and_circled_symbols(self):
+        cases = {
+            r"eq \o\al(\s\up2(238),\s\do2(94))Pu": r"{}_{94}^{238}Pu",
+            r"eq v\o\al(\s\up2(2),\s\do2(0))": r"v_{0}^{2}",
+            r"eq \o\ac(○,3)": "③",
+            r"eq \o\ac(○,A)": "Ⓐ",
+            r"eq \b\bc\((qBy\s\do2(0))\s\up2(\s\up2(2))": r"\left(qBy_{0}\right)^{2}",
+            "eq \\f(\uf028ΔU\uf029\\s\\up2(2),R)": r"\frac{(ΔU)^{2}}{R}",
+            r"eq \b\lc\ \rc\}(\a\vs\al\co1(x,y))": r"\left.\begin{array}{l}x \\ y\end{array}\right\}",
+        }
+        for instruction, expected in cases.items():
+            with self.subTest(instruction=instruction):
+                result = convert_eq_to_latex(instruction)
+                self.assertEqual(result.status, "complete")
+                self.assertEqual(result.canonical_latex, expected)
+
     def test_collects_split_instruction_and_visible_result(self):
         tokens = [
             token("field_begin", index=0),
@@ -78,7 +94,7 @@ class EqFormulaTests(unittest.TestCase):
             r"EQ \o\al(2,0)",
             r"EQ \o\al(2,2)",
             r"EQ \o(v,\s\up0(-))",
-            r"EQ \o(v,\s\up4(-))",
+            r"EQ \o(v,\s\up4(=))",
             r"EQ \o(v,\s\up2(=))",
         ):
             with self.subTest(instruction=instruction):
@@ -96,6 +112,8 @@ class EqFormulaTests(unittest.TestCase):
         cases = {
             r"eq \x\to(E)": r"\overline{E}",
             r"eq \o(\s\up2(－),v)": r"\bar{v}",
+            r"eq \o(\s\up4(－),v)": r"\bar{v}",
+            r"eq \o(v,\s\up4(-))": r"\bar{v}",
             r"eq q＝\o(\s\up6(－),I)×t": r"q＝\bar{I}×t",
             r"eq \o\al(lim,\s\do6(Δt→0))": r"\lim\limits_{Δt→0}",
             r"eq \x(电能)": r"\boxed{电能}",
@@ -108,7 +126,7 @@ class EqFormulaTests(unittest.TestCase):
                 result = convert_eq_to_latex(instruction)
                 self.assertEqual(result.status, "complete")
                 self.assertEqual(result.canonical_latex, expected)
-        for instruction in (r"eq \o\al(x,\s\do6(y))", r"eq \o(\s\up4(－),v)", r"eq \o(―――→,\s\up7(x))"):
+        for instruction in (r"eq \o\al(x,\s\do6(y))", r"eq \o(\s\up0(－),v)", r"eq \o(―――→,\s\up7(x))"):
             with self.subTest(instruction=instruction):
                 self.assertEqual(convert_eq_to_latex(instruction).status, "failed")
 

@@ -27,6 +27,26 @@ async function main() {
     assert.deepEqual(fs.readdirSync(path.join(workRoot, '.gewu-question-intake')), [], 'temporary document removed after parsing');
     assert.equal(result.mediaBytes[0].length, 1, 'normal shared-hash image retained');
     const desktop = require('./desktopQuestionIntake').createDesktopQuestionIntake({ appRoot: path.resolve(__dirname, '..'), workRoot });
+    const workspace = path.join(workRoot,'.gewu-question-intake');
+    const exited = require('node:child_process').spawnSync(process.execPath,['-e','process.exit(0)'],{windowsHide:true});
+    assert.equal(exited.status,0);
+    const stale = path.join(workspace,'parser-gewu-'+exited.pid+'-abcdef');
+    const active = path.join(workspace,'parser-gewu-'+process.pid+'-abcdef');
+    const unrelated = path.join(workspace,'parser-abcdef');
+    for (const dir of [stale,active,unrelated]) {
+      fs.mkdirSync(dir);
+      const file = path.join(dir,'source.docx');
+      fs.writeFileSync(file,bytes);
+      fs.utimesSync(file,1,1);
+      fs.utimesSync(dir,1,1);
+    }
+    const statfs = fs.promises.statfs;
+    try {
+      fs.promises.statfs = async () => ({bavail:1,bsize:4096});
+      await assert.rejects(desktop.parse({sourceType:'lecture',sourceFileName:'test.docx',bytes}), /QUESTION_IMPORT_PARSE_LOW_SPACE/);
+    } finally { fs.promises.statfs=statfs; }
+    assert(!fs.existsSync(stale));
+    assert(fs.existsSync(active) && fs.existsSync(unrelated));
     assert.equal((await desktop.parse({ sourceType: 'exam', sourceFileName: '本机.docx', bytes: new Uint8Array(bytes) })).sourceSha256, hash);
     await assert.rejects(desktop.parse({ sourceType: 'exam', sourceFileName: '旧版.doc', bytes: new Uint8Array([0xd0, 0xcf, 0x11, 0xe0]) }), /QUESTION_INTAKE_DOC_CONVERSION_REQUIRED/);
     await assert.rejects(desktop.parse({ sourceType: 'exam', sourceFileName: '../outside.docx', bytes: new Uint8Array(bytes) }), /QUESTION_IMPORT_PARSE_INPUT_INVALID/);

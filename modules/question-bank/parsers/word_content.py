@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import posixpath
 import zipfile
 import xml.etree.ElementTree as ET
@@ -38,6 +39,43 @@ TokenKind = Literal[
 
 def _local_name(node: ET.Element) -> str:
     return node.tag.rsplit("}", 1)[-1]
+
+
+def paragraph_digest(paragraph: ET.Element) -> str:
+    return hashlib.sha256(ET.tostring(paragraph, encoding="utf-8")).hexdigest()
+
+
+def word_blocks(parent: ET.Element, names=("p", "tbl")):
+    """Only visible block-level children, including those in content controls.
+
+    Descendant scans also count textbox paragraphs and the VML fallback in
+    the drawing's host paragraph. That shifts every later question/answer.
+    """
+    accepted = {f"{{{W}}}{name}" for name in names}
+    for child in parent:
+        if child.tag in accepted:
+            yield child
+        elif _local_name(child) in {"sdt", "sdtContent", "customXml", "ins", "moveTo"}:
+            yield from word_blocks(child, names)
+        elif _local_name(child) == "AlternateContent":
+            branch = next((n for n in child if _local_name(n) == "Choice"), None)
+            if branch is None:
+                branch = next((n for n in child if _local_name(n) == "Fallback"), None)
+            if branch is not None:
+                yield from word_blocks(branch, names)
+
+
+def word_paragraphs(parent: ET.Element):
+    """Structural order shared by the Word, formula and video readers."""
+    blocks = (parent,) if _local_name(parent) == "tbl" else word_blocks(parent)
+    for child in blocks:
+        if _local_name(child) == "p":
+            yield child, None, None, None
+            continue
+        for row_index, row in enumerate(word_blocks(child, ("tr",))):
+            for cell_index, cell in enumerate(word_blocks(row, ("tc",))):
+                for index, (paragraph, *_) in enumerate(word_paragraphs(cell)):
+                    yield paragraph, row_index, cell_index, index
 
 
 def _ole_preview_rel_id(container: ET.Element, ole: ET.Element) -> str | None:
@@ -113,6 +151,7 @@ class WordParagraph:
     paragraph_index: int
     comment_id: str | None
     tokens: tuple[WordToken, ...]
+    digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -268,26 +307,14 @@ def read_word_part(docx_path: str | Path, part_name: str) -> list[WordParagraph]
         root = ET.fromstring(archive.read(part_name))
         relationships = read_relationships(archive, part_name)
         rows: list[WordParagraph] = []
-        paragraph_index = 0
         if _local_name(root) == "comments":
-            for comment in root.findall(".//w:comment", NS):
-                comment_id = comment.attrib.get("{%s}id" % W)
-                for paragraph in comment.findall(".//w:p", NS):
-                    tokens = _paragraph_tokens(paragraph, part_name, paragraph_index, comment_id, relationships)
-                    rows.append(WordParagraph(part_name, paragraph_index, comment_id, tokens))
-                    paragraph_index += 1
+            containers = [(comment, comment.get("{%s}id" % W)) for comment in root.findall("./w:comment", NS)]
         else:
             body = root.find("./w:body", NS)
-            for child in list(body) if body is not None else []:
-                if _local_name(child) == "p":
-                    tokens = _paragraph_tokens(child, part_name, paragraph_index, None, relationships)
-                    rows.append(WordParagraph(part_name, paragraph_index, None, tokens))
-                    paragraph_index += 1
-                elif _local_name(child) == "tbl":
-                    for row_index, table_row in enumerate(child.findall("./w:tr", NS)):
-                        for cell_index, cell in enumerate(table_row.findall("./w:tc", NS)):
-                            for cell_paragraph, paragraph in enumerate(cell.findall(".//w:p", NS)):
-                                tokens = _paragraph_tokens(paragraph, part_name, paragraph_index, None, relationships, row_index, cell_index, cell_paragraph)
-                                rows.append(WordParagraph(part_name, paragraph_index, None, tokens))
-                                paragraph_index += 1
+            containers = [(body, None)] if body is not None else []
+        for container, comment_id in containers:
+            for paragraph, row, cell, index in word_paragraphs(container):
+                position = len(rows)
+                tokens = _paragraph_tokens(paragraph, part_name, position, comment_id, relationships, row, cell, index)
+                rows.append(WordParagraph(part_name, position, comment_id, tokens, paragraph_digest(paragraph)))
         return rows

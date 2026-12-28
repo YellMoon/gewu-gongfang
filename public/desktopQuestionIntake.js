@@ -1,6 +1,6 @@
 'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const { createQuestionImportParser, executePython } = require('../shared/questionImportParser');
+const { createQuestionImportParser, executePython, sourceByteLimit } = require('../shared/questionImportParser');
 
 function createDesktopQuestionIntake({ appRoot, workRoot, pythonBin } = {}) {
   const parserPath = path.join(appRoot, 'modules', 'question-bank', 'parsers', 'parse_word.py');
@@ -13,7 +13,7 @@ function createDesktopQuestionIntake({ appRoot, workRoot, pythonBin } = {}) {
   return Object.freeze({
     async parse(input) {
       if (!input || typeof input !== 'object' || Object.keys(input).sort().join(',') !== 'bytes,sourceFileName,sourceType'
-        || !(input.bytes instanceof Uint8Array) || input.bytes.length < 1 || input.bytes.length > 64 * 1024 * 1024
+        || !(input.bytes instanceof Uint8Array) || input.bytes.length < 1 || input.bytes.length > sourceByteLimit(input.sourceType, input.sourceFileName)
         || typeof input.sourceFileName !== 'string' || input.sourceFileName.length > 512 || /[\\/\u0000\r\n]/.test(input.sourceFileName)) {
         throw new Error('QUESTION_IMPORT_PARSE_INPUT_INVALID');
       }

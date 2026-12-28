@@ -3,7 +3,8 @@
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _letters = dict(zip("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
                     "αβχδεφγηιϕκλμνοπθρστυϖωξψζΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ"))
-_symbols = {**_letters, "Þ": "⇒", "×": "⋅", "´": "×", "¸": "÷", "£": "≤",
+_symbols = {**_letters, " ": " ", "_": "_", "(": "(", ")": ")", "¢": "′",
+            "Þ": "⇒", "×": "⋅", "´": "×", "¸": "÷", "£": "≤",
             "³": "≥", "¹": "≠", "»": "≈", "¥": "∞", "Û": "⇔", "®": "→",
             "å": "∑", "Ö": "√", "ò": "∫", "µ": "∝", "±": "±", "°": "°"}
 # Word stores the same glyph as an ANSI byte or as U+F000 + byte.
