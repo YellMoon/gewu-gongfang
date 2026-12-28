@@ -278,22 +278,32 @@ const DailyView: React.FC<DailyViewProps> = ({
     return { top: slotToDisplayTop(startSlot), height: (endSlot - startSlot) * SLOT_HEIGHT, startSlot, endSlot };
   }
 
-  // Allocate lanes within each overlapping cluster, including the minimum visible card height.
-  const lanes = new Map<string, { index: number; count: number }>();
-  const ends: number[] = [];
-  let cluster: { index: number; count: number }[] = [];
-  for (const item of daySchedules.map(row => ({ id: row.id, ...getCoursePosition(row) })).sort((a,b) => a.top - b.top)) {
-    if (ends.every(end => end <= item.top)) {
-      ends.length = 0;
+  // Only real time intersections share the column. Extra height for a short
+  // lesson must fit before the next lesson, even when a cluster ends.
+  type CardLayout = { index: number; count: number; end: number; top: number; height: number };
+  const lanes = new Map<string, CardLayout>();
+  const tails: CardLayout[] = [];
+  let cluster: CardLayout[] = [];
+  for (const row of daySchedules) {
+    const start = dayjs(row.start_time).valueOf();
+    const { top, height } = getCoursePosition(row);
+    for (const previous of tails) {
+      if (previous.end <= start) {
+        const gap = previous.end < start ? 1 : 0;
+        previous.height = Math.min(previous.height, Math.max(1, top - previous.top - gap));
+      }
+    }
+    if (tails.every(card => card.end <= start)) {
+      tails.length = 0;
       cluster = [];
     }
-    const free = ends.findIndex(end => end <= item.top);
-    const index = free < 0 ? ends.length : free;
-    ends[index] = item.top + Math.max(24, item.height);
-    const lane = { index, count: ends.length };
+    const free = tails.findIndex(card => card.end <= start);
+    const index = free < 0 ? tails.length : free;
+    const lane = { index, count: tails.length, end: dayjs(row.end_time).valueOf(), top, height: Math.max(24, height) };
+    tails[index] = lane;
     cluster.push(lane);
-    if (free < 0) cluster.forEach(other => { other.count = ends.length; });
-    lanes.set(item.id, lane);
+    if (free < 0) cluster.forEach(other => { other.count = tails.length; });
+    lanes.set(row.id, lane);
   }
 
   const needsDayList = daySchedules.some(row => lanes.get(row.id)!.count > 1 || getCoursePosition(row).height < 42);
@@ -686,6 +696,7 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
           const isDragging = dragState && dragState.schedule.id === schedule.id;
           const isFlashing = flashingIds.includes(schedule.id);
           const lane = lanes.get(schedule.id)!;
+          const cardHeight = isDragging && dragState.type !== 'move' ? Math.max(24, pos.height) : lane.height;
 
           const courseColor = courseColorMap[schedule.course_id] || DEFAULT_COURSE_COLOR;
           const textColor = getTextColorForBackground(courseColor);
@@ -711,6 +722,7 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
                   }}
                   data-overlap={lane.count>1?'true':undefined}
                   data-short={pos.height<36?'true':undefined}
+                  data-compact={cardHeight < 24 ? 'true' : undefined}
                   data-course-id={schedule.id}
                   data-schedule-id={schedule.id}
                   style={{
@@ -718,8 +730,9 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
                     top: pos.top,
                     left: lane.count === 1 ? 4 : `calc(${lane.index * 100 / lane.count}% + 1px)`,
                     right: lane.count === 1 ? 4 : `calc(${(lane.count - lane.index - 1) * 100 / lane.count}% + 1px)`,
-                    height: Math.max(24, pos.height),
-                    minHeight: 24,
+                    height: cardHeight,
+                    boxSizing: 'border-box',
+                    overflow: 'hidden',
                     borderRadius: 6,
                     padding: lane.count > 1 ? '1px' : '2px 4px',
                     cursor: isDragging ? 'grabbing' : 'move',
@@ -738,9 +751,10 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
                   onMouseDown={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
                     const relY = e.clientY - rect.top;
-                    if (relY <= 6) {
+                    const edge = Math.min(6, rect.height / 4);
+                    if (relY <= edge) {
                       handleScheduleMouseDown(e, schedule, 'top');
-                    } else if (relY >= rect.height - 6) {
+                    } else if (relY >= rect.height - edge) {
                       handleScheduleMouseDown(e, schedule, 'bottom');
                     } else {
                       handleScheduleMouseDown(e, schedule, 'body');
@@ -802,7 +816,7 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
                       })() : (
                         <>
                           {dayjs(schedule.start_time).format('HH:mm')}{lane.count>1&&pos.height>=42?<br/>:'-'}{dayjs(schedule.end_time).format('HH:mm')}
-                          {lane.count===1&&roomDisplay&&' · '+roomDisplay}
+                          {lane.count === 1 && (lane.height < 24 ? null : roomDisplay && ' · ' + roomDisplay)}
                         </>
                       )}
                     </div>

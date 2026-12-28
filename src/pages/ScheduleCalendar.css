@@ -132,3 +132,15 @@
   line-height: 1 !important;
   margin-top: 0 !important;
 }
+[data-course-card][data-compact] { container-type: inline-size; }
+[data-course-card][data-compact] > div:first-child {
+  flex-direction: row !important;
+  gap: 4px;
+}
+[data-course-card][data-compact] > div:first-child > div:first-child {
+  min-width: 0;
+  flex-shrink: 1 !important;
+}
+@container (max-width: 110px) {
+  [data-course-card][data-compact] > div:first-child > div:last-child { display: none; }
+}

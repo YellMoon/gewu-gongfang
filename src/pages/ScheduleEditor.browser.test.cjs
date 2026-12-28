@@ -196,6 +196,36 @@ async function expectValue(locator, value) {
     assert.deepEqual(await readSaved(), []);
     console.log('Calendar midnight, week rollover, focus, refresh and manual navigation passed.');
     await page.clock.setFixedTime(new Date('2026-11-24T03:00:00Z'));
+    await load(course, { date: '2026-12-21' });
+    const monday = page.locator('[data-date="2026-12-21"] [data-day-body]');
+    const lessons = [
+      ['09:00', '09:40'], ['09:45', '10:15'], ['10:15', '11:15'],
+      ['11:30', '12:30'], ['12:25', '13:05'], ['13:10', '14:10'],
+    ].map(([start, end], i) => ({
+      id: 'lesson-' + i, course_id: course.id, course_name: course.display_name, status: 1,
+      start_time: '2026-12-21T' + start + ':00+08:00', end_time: '2026-12-21T' + end + ':00+08:00',
+    }));
+    const refreshLessons = rows => page.evaluate(rows => {
+      window.dbService.replaceSchedules(rows);
+      window.dispatchEvent(new Event('authority-projection-refreshed'));
+    }, rows);
+    await refreshLessons(lessons);
+    await monday.locator('[data-schedule-id="lesson-5"]').waitFor();
+    const boxes = await monday.locator('[data-schedule-id]').evaluateAll(cards => cards.map(el => {
+      const box = el.getBoundingClientRect();
+      return { x: box.x, right: box.right, y: box.y, bottom: box.bottom, width: box.width };
+    }));
+    const fullWidth = (await monday.boundingBox()).width - 8;
+    for (const i of [0, 1, 2, 5]) {
+      assert.equal(boxes[i].width, fullWidth, 'non-overlapping lesson ' + i + ' should fill the column');
+    }
+    assert(boxes[0].bottom < boxes[1].y, 'a five-minute break remains visible');
+    assert(boxes[1].bottom <= boxes[2].y, 'back-to-back lessons must not cover one another');
+    assert(boxes[3].right <= boxes[4].x, 'real overlap must still use separate lanes');
+    assert(boxes[4].bottom < boxes[5].y, 'short final lesson in a cluster must not cover the next lesson');
+    await refreshLessons([]);
+    await monday.locator('[data-schedule-id]').first().waitFor({ state: 'detached' });
+    console.log('Calendar lesson widths, breaks, touching times and overlaps passed.');
     await load();
     const refresh = page.getByRole('button', { name: '批量更新排课', exact: true });
     const undo = page.getByRole('button', { name: '撤销', exact: true });
