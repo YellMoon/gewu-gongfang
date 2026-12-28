@@ -143,6 +143,7 @@ export interface ScheduleEvent {
 }
 
 interface DailyViewProps {
+  todayStr: string;
   day: Dayjs;
   dayIndex: number;
   schedules: ScheduleEvent[];
@@ -168,6 +169,7 @@ interface DailyViewProps {
 }
 
 const DailyView: React.FC<DailyViewProps> = ({
+  todayStr,
   day,
   dayIndex,
   schedules,
@@ -196,7 +198,6 @@ const DailyView: React.FC<DailyViewProps> = ({
   // before 08:00 in China still carries the previous calendar date.
   const daySchedules = schedules.filter(s => dayjs(s.start_time).format('YYYY-MM-DD') === dateStr)
     .sort((a,b)=>dayjs(a.start_time).valueOf()-dayjs(b.start_time).valueOf());
-  const todayStr = dayjs().format('YYYY-MM-DD');
   const isToday = dateStr === todayStr;
   const isHighlighted = !!highlightedDate && day.isSame(highlightedDate, 'day');
 
@@ -921,6 +922,7 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
 };
 
 interface TwoWeeksViewProps {
+  todayStr: string;
   schedules: ScheduleEvent[];
   currentMonday: Dayjs;
   selectedTeacherId: string | undefined;
@@ -944,6 +946,7 @@ interface TwoWeeksViewProps {
 }
 
 const OneWeekRow: React.FC<{
+  todayStr: string;
   startMonday: Dayjs;
   schedules: ScheduleEvent[];
   courses: Course[];
@@ -964,6 +967,7 @@ const OneWeekRow: React.FC<{
   onRefreshSchedules?: (ids: string[], includeFollowing?: boolean) => void;
   courseColorMap?: Record<string, string>;
 }> = ({
+  todayStr,
   startMonday,
   schedules,
   courses,
@@ -1025,6 +1029,7 @@ const OneWeekRow: React.FC<{
             batchIsCopy={batchIsCopy}
             flashingIds={flashingIds}
             flashToggle={flashToggle}
+            todayStr={todayStr}
             highlightedDate={highlightedDate}
             onDoubleClickDate={onDoubleClickDate}
             onDoubleClickSchedule={onDoubleClickSchedule}
@@ -1045,6 +1050,7 @@ const OneWeekRow: React.FC<{
 const TwoWeeksView: React.FC<TwoWeeksViewProps> = ({
   schedules,
   currentMonday,
+  todayStr,
   selectedTeacherId,
   courses,
   rooms,
@@ -1075,6 +1081,7 @@ const TwoWeeksView: React.FC<TwoWeeksViewProps> = ({
   return (
     <div className="calendar-weeks">
       <OneWeekRow
+        todayStr={todayStr}
         startMonday={currentMonday}
         schedules={filteredSchedules}
         courses={courses}
@@ -1096,6 +1103,7 @@ const TwoWeeksView: React.FC<TwoWeeksViewProps> = ({
         onRefreshSchedules={onRefreshSchedules}
       />
       <OneWeekRow
+        todayStr={todayStr}
         startMonday={currentMonday.add(1, 'week')}
         schedules={filteredSchedules}
         courses={courses}
@@ -1221,12 +1229,14 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
   const schedulesDirtyRef = useRef(false);
   const pendingSaveNoticeRef = useRef<string | null>(null);
   const loadingSchedulesRef = useRef(false);
-  const today = dayjs();
-  let initialMonday = today.startOf('isoWeek');
-  const [currentMonday, setCurrentMonday] = useState<Dayjs>(initialMonday);
+  const [todayStr, setTodayStr] = useState(() => dayjs().format('YYYY-MM-DD'));
+  const weekStart = dayjs(todayStr).startOf('isoWeek').format('YYYY-MM-DD');
+  const [manualMonday, setManualMonday] = useState<Dayjs | null>(null);
+  const currentMonday = useMemo(() => manualMonday ?? dayjs(weekStart), [manualMonday, weekStart]);
   const [modalVisible, setModalVisible] = useState(false);
   const [editingSchedule, setEditingSchedule] = useState<ScheduleEvent | null>(null);
-  const [highlightedDate, setHighlightedDate] = useState<Dayjs | null>(null);
+  const [selection, setSelection] = useState<Dayjs | 'today' | null>(null);
+  const highlightedDate = selection === 'today' ? dayjs(todayStr) : selection;
   const [form] = Form.useForm();
   const [courses, setCourses] = useState<Course[]>([]);
   const [rooms, setRooms] = useState<any[]>([]);
@@ -1243,7 +1253,7 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
 
   const [batchDates, setBatchDates] = useState<Dayjs[]>([dayjs()]);
   const [batchDateStepDays, setBatchDateStepDays] = useState(1);
-  const [refreshDateRange, setRefreshDateRange] = useState<[Dayjs, Dayjs] | null>([initialMonday, initialMonday.add(13, 'day')]);
+  const [refreshDateRange, setRefreshDateRange] = useState<[Dayjs, Dayjs] | null>([currentMonday, currentMonday.add(13, 'day')]);
   const [refreshRangeOpen, setRefreshRangeOpen] = useState(false);
   const [refreshNotice, setRefreshNotice] = useState<{ text: string } | null>(null);
   useEffect(() => {
@@ -1398,6 +1408,30 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
   }, [undo, redo]);
 
   React.useEffect(() => {
+    let midnightTimer: number;
+    const syncDate = () => {
+      const now = dayjs();
+      setTodayStr(now.format('YYYY-MM-DD'));
+      window.clearTimeout(midnightTimer);
+      // A sleeping PC may resume without a focus event or advancing Chromium timers.
+      const untilMidnight = now.add(1, 'day').startOf('day').diff(now);
+      midnightTimer = window.setTimeout(syncDate, Math.min(untilMidnight, 60_000));
+    };
+    syncDate();
+    window.addEventListener('focus', syncDate);
+    window.addEventListener('pageshow', syncDate);
+    document.addEventListener('visibilitychange', syncDate);
+    window.addEventListener('authority-projection-refreshed', syncDate);
+    return () => {
+      window.clearTimeout(midnightTimer);
+      window.removeEventListener('focus', syncDate);
+      window.removeEventListener('pageshow', syncDate);
+      document.removeEventListener('visibilitychange', syncDate);
+      window.removeEventListener('authority-projection-refreshed', syncDate);
+    };
+  }, []);
+
+  React.useEffect(() => {
     const loadData = () => {
       try {
         const db = (window as any).dbService;
@@ -1486,11 +1520,12 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
 
   React.useEffect(() => {
     if (!context?.date && !context?.highlightToday) return;
-    const target = dayjs(context.date || dayjs());
+    const target = dayjs(context.date);
     if (!target.isValid()) return;
-    setHighlightedDate(target);
-    setCurrentMonday(target.startOf('isoWeek'));
-  }, [context?.date, context?.highlightToday]);
+    const followToday = context.highlightToday && (!context.scheduleId || target.isSame(dayjs(), 'day'));
+    setSelection(followToday ? 'today' : target);
+    setManualMonday(followToday ? null : target.startOf('isoWeek'));
+  }, [context?.date, context?.highlightToday, context?.scheduleId]);
 
   React.useEffect(() => {
     if (!context?.scheduleId) return;
@@ -1892,15 +1927,17 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
   }
 
   function goPrevWeek() {
-    setCurrentMonday(prev => prev.subtract(1, 'week'));
+    setManualMonday(currentMonday.subtract(1, 'week'));
   }
 
   function goNextWeek() {
-    setCurrentMonday(prev => prev.add(1, 'week'));
+    setManualMonday(currentMonday.add(1, 'week'));
   }
 
   function goToday() {
-    setCurrentMonday(today.startOf('isoWeek'));
+    setTodayStr(dayjs().format('YYYY-MM-DD'));
+    setSelection('today');
+    setManualMonday(null);
   }
 
   function handleAddSchedule() {
@@ -2036,8 +2073,9 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
                   value={highlightedDate || undefined}
                   onChange={(date) => {
                     if (!date) return;
-                    setHighlightedDate(date);
-                    setCurrentMonday(date.startOf('isoWeek'));
+                    if (date.isSame(dayjs(), 'day')) return goToday();
+                    setSelection(date);
+                    setManualMonday(date.startOf('isoWeek'));
                   }}
                   format="YYYY-MM-DD"
                   allowClear={false}
@@ -2106,6 +2144,7 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
                 <TwoWeeksView
                   schedules={schedules}
                   currentMonday={currentMonday}
+                  todayStr={todayStr}
                   selectedTeacherId={selectedTeacherId}
                   courses={courses}
                   rooms={rooms}

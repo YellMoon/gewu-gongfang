@@ -120,11 +120,13 @@ const schedule = declarations('src/pages/ScheduleCalendar.tsx'), course = declar
     await page.waitForTimeout(350);
     await page.screenshot({ path: path.join(out, 'blank-double-click-time.png'), animations: 'disabled' });
     await page.locator('#startTime').click();
-    const minuteOptions = page.locator('.ant-picker-dropdown:visible .ant-picker-time-panel-column').nth(1).locator('.ant-picker-time-panel-cell-inner');
+    // The opening animation briefly scales the panel to zero after it mounts.
+    const minuteOptions = page.locator('.ant-picker-dropdown:not(.ant-picker-dropdown-hidden) .ant-picker-time-panel-column').nth(1).locator('.ant-picker-time-panel-cell-inner');
     await minuteOptions.first().waitFor();
     assert.deepEqual(await minuteOptions.allTextContents(), ['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55']);
     await minuteOptions.filter({ hasText: /^25$/ }).click();
     await page.getByRole('button', { name: 'OK', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('#startTime').value === '09:25', null, { timeout: 5000 });
     assert.equal(await page.locator('#startTime').inputValue(), '09:25');
     assert.equal(await page.locator('#endTime').inputValue(), '11:25', 'choosing a five-minute option updates the end time');
     await page.evaluate(() => window.closeSchedule());

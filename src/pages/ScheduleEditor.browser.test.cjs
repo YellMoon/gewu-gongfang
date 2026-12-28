@@ -59,7 +59,8 @@ async function expectValue(locator, value) {
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, timezoneId: 'Asia/Shanghai' });
     page.setDefaultTimeout(6000);
-    await page.clock.setFixedTime(new Date('2026-11-24T03:00:00Z'));
+    await page.clock.install({ time: new Date('2026-12-27T23:59:40+08:00') });
+    await page.clock.pauseAt(new Date('2026-12-27T23:59:50+08:00'));
     const errors = [];
     page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
     page.on('console', message => { if (message.type() === 'error') { errors.push(message.text()); console.error(message.text()); } });
@@ -70,7 +71,7 @@ async function expectValue(locator, value) {
 
     await page.route('**/calendar-mountains.png', route => route.fulfill({ path: path.join(root, 'src/pages/calendar-mountains.png') }));
 
-    async function load(activeCourse = course) {
+    async function load(activeCourse = course, context) {
       await page.goto('http://localhost:9876/');
       for (const script of [
         'react/umd/react.production.min.js', 'react-dom/umd/react-dom.production.min.js',
@@ -79,7 +80,7 @@ async function expectValue(locator, value) {
       for (const style of ['src/index.css', 'src/pages/ScheduleCalendar.css', 'src/pages/ScheduleEditor.css']) {
         await page.addStyleTag({ path: path.join(root, style) });
       }
-      await page.evaluate(({ modules, dependencies, entry, course }) => {
+      await page.evaluate(({ modules, dependencies, entry, course, context }) => {
         const external = {
           react: window.React, 'react-dom': window.ReactDOM, antd: window.antd, '@ant-design/icons': window.icons, dayjs: window.dayjs,
           'dayjs/plugin/weekOfYear': window.dayjs_plugin_weekOfYear,
@@ -114,8 +115,8 @@ async function expectValue(locator, value) {
           getAllStudents: () => [{ id: 'a', name: '张同学' }, { id: 'b', name: '李同学' }],
         };
         const Calendar = loadModule(entry).default;
-        window.ReactDOM.createRoot(document.getElementById('root')).render(window.React.createElement(Calendar));
-      }, { modules, dependencies, entry, course: activeCourse });
+        window.ReactDOM.createRoot(document.getElementById('root')).render(window.React.createElement(Calendar, { context }));
+      }, { modules, dependencies, entry, course: activeCourse, context });
       await page.getByRole('button', { name: /^排\s*课$/ }).waitFor();
     }
 
@@ -163,6 +164,38 @@ async function expectValue(locator, value) {
     }
 
     const readSaved = () => page.evaluate(() => window.dbService.getAllSchedules());
+    const todayColumn = page.locator('[data-date]').filter({ hasText: '今天 ·' });
+    const selectedDate = page.locator('.schedule-toolbar__jump-date input');
+    const firstColumn = page.locator('[data-date]').first();
+    await load(course, { date: '2026-12-27', highlightToday: true });
+    await expectValue(selectedDate, '2026-12-27');
+    assert.equal(await todayColumn.getAttribute('data-date'), '2026-12-27');
+    await page.clock.fastForward(11000);
+    await page.clock.resume();
+    await page.locator('[data-date="2026-12-28"]').getByText(/今天 ·/).waitFor();
+    await expectValue(selectedDate, '2026-12-28');
+    assert.equal(await firstColumn.getAttribute('data-date'), '2026-12-28');
+    assert.equal(await todayColumn.evaluate(el => el.style.borderColor), 'rgb(250, 173, 20)');
+
+    await page.clock.setFixedTime(new Date('2026-12-29T08:00:00+08:00'));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.locator('[data-date="2026-12-29"]').getByText(/今天 ·/).waitFor();
+    await expectValue(selectedDate, '2026-12-29');
+    await page.clock.setFixedTime(new Date('2026-12-30T00:01:00+08:00'));
+    await page.evaluate(() => window.dispatchEvent(new Event('authority-projection-refreshed')));
+    await page.locator('[data-date="2026-12-30"]').getByText(/今天 ·/).waitFor();
+    await expectValue(selectedDate, '2026-12-30');
+    await page.getByRole('button', { name: '上一周' }).click();
+    await page.clock.setFixedTime(new Date('2027-01-04T08:00:00+08:00'));
+    await page.evaluate(() => window.dispatchEvent(new Event('authority-projection-refreshed')));
+    assert.equal(await firstColumn.getAttribute('data-date'), '2026-12-21');
+    assert.equal(await todayColumn.count(), 0);
+    await page.getByRole('button', { name: /^本\s*周$/ }).click();
+    await page.locator('[data-date="2027-01-04"]').getByText(/今天 ·/).waitFor();
+    assert.equal(await firstColumn.getAttribute('data-date'), '2027-01-04');
+    assert.deepEqual(await readSaved(), []);
+    console.log('Calendar midnight, week rollover, focus, refresh and manual navigation passed.');
+    await page.clock.setFixedTime(new Date('2026-11-24T03:00:00Z'));
     await load();
     const refresh = page.getByRole('button', { name: '批量更新排课', exact: true });
     const undo = page.getByRole('button', { name: '撤销', exact: true });
