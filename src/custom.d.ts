@@ -94,7 +94,8 @@ interface Window {
     unlockOffline(input: { loginType: 'phone' | 'account_name'; login: string; password: string }): Promise<any>;
   };
   studyLan?: {
-    lecture(): Promise<{batchId:string;sourceFileName:string;bytes:Uint8Array} | null>;
+    lecture(id?:string): Promise<{batchId:string;sourceFileName:string;lecture?:string;bytes:Uint8Array} | null>;
+    lectureFolders(): Promise<{books:{id:string;folder:string;sourceFileName:string;lecture:string;videoCount:number}[];warnings:string[]} | null>;
     folder(input: { token: string }): Promise<StudyFolder | null>;
     selectAndHash(batch?: { batchId: string; id: string }): Promise<{ id: string; bytes: number } | null>;
     write(id: string, input: { questionId: string; token: string }): Promise<{ ticket: string }>;
@@ -115,7 +116,11 @@ interface Window {
       { action: 'get' | 'unbind' } | { action: 'share'; shared: boolean }
       | { action: 'upload'; signal?: AbortSignal; batch?: { batchId: string; id: string; revision?: string }; replace: boolean;
         onStage?: (stage: 'select' | 'write' | 'complete') => void }
-    )): Promise<{ shared: boolean; hasVideo: boolean }>;
+    )): Promise<{
+      shared: boolean;
+      hasVideo: boolean;
+      lecturePlacements?: { lecture: string; kind: 'example' | 'exercise' | 'unindexed'; number: number | null; group: number }[];
+    }>;
     listCloudBusinessProjection(options?: { module?: 'courses' | 'schedules' }): Promise<{
       students: any[];
       student_contacts: any[];

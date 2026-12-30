@@ -709,7 +709,23 @@ function questionTypeLabel(type) {
   return groups.find(([label, aliases]) => label === value || aliases.includes(key))?.[0] || '\u5176\u4ed6\u9898\u578b';
 }
 
+// Both owner views render this as plain text. A lecture's human-readable
+// number is local to that edition, never a question identifier.
+function lecturePlacementLabel(placement) {
+  if (typeof placement?.lecture !== 'string') return '';
+  const { lecture, kind, number, group } = placement;
+  const title = lecture.trim();
+  if (!title || !Number.isSafeInteger(group) || group < 1) return '';
+  let position;
+  if (kind === 'unindexed' && number === null) position = '未编号';
+  else if ((kind === 'example' || kind === 'exercise') && Number.isSafeInteger(number) && number > 0) {
+    position = (kind === 'example' ? '例题' : '练习') + '第' + number + '题';
+  } else return '';
+  return [title, group > 1 ? '第' + group + '组' : '', position].filter(Boolean).join(' · ');
+}
+
 module.exports = {
+  lecturePlacementLabel,
   questionTypeLabel,
   classifyOptionLength,
   columnsForOptions,

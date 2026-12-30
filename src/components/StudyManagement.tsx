@@ -224,9 +224,15 @@ export async function uploadStudyVideo(
   }
 }
 
+const studyDisplay = require('../../shared/studyQuestionDisplay');
+
 function QuestionDialog({ id, onClose }: DialogProps) {
   const load = useCallback(() => provider().manageStudy({ resource: 'questions', id, action: 'get' }), [id]);
   const { data, busy, run, pending } = useStudyResource(load);
+  // Only the GET response carries lecture placements. Share and media
+  // mutations return just the two status flags and leave placements unchanged.
+  const update = (operation: Parameters<typeof run>[0]) => run(async () => ({ ...data, ...await operation() }));
+  const labels = data?.lecturePlacements?.map(item => studyDisplay.lecturePlacementLabel(item) as string).filter(Boolean);
   const [progress, setProgress] = useState<StudyVideoProgress>();
   const [notice, setNotice] = useState('');
   const active = useRef<AbortController>();
@@ -239,7 +245,7 @@ function QuestionDialog({ id, onClose }: DialogProps) {
   const upload = () => {
     if (busy || active.current) return;
     setNotice('');
-    void run(async () => {
+    void update(async () => {
       const transfer = new AbortController();
       active.current = transfer;
       try {
@@ -259,15 +265,30 @@ function QuestionDialog({ id, onClose }: DialogProps) {
     });
   };
   return (
-    <Modal title="试题开放与视频讲解" width={468} open footer={null} maskClosable={false}
+    <Modal title="试题管理" width={500} open footer={null} maskClosable={false}
       keyboard={!busy} closable={!busy} onCancel={onClose}>
       {!data ? pending : (
         <>
+          {labels && <>
+            <Typography.Text strong>讲义归属</Typography.Text>
+            {labels.length ? (
+              <ul aria-label="讲义归属" style={{ listStyle: 'none', margin: '8px 0 0', padding: 0,
+                display: 'grid', gap: 6, maxHeight: 192, overflowY: 'auto' }}>
+                {labels.map((label, index) => (
+                  <li key={index} style={{ minWidth: 0 }}>
+                    <Tag color="blue" style={{ margin: 0, whiteSpace: 'normal', overflowWrap: 'anywhere',
+                      maxWidth: '100%', paddingBlock: 2, fontSize: 14 }}>{label}</Tag>
+                  </li>
+                ))}
+              </ul>
+            ) : <Typography.Text type="secondary">　暂无关联讲义</Typography.Text>}
+            <Divider style={{ marginBlock: 16 }} />
+          </>}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <Typography.Text strong>学生访问　<Tag color={data.shared ? 'green' : 'default'}>{data.shared ? '已开放' : '未开放'}</Tag></Typography.Text>
             <Popconfirm title={data.shared ? '停止向学生展示此题及讲解？' : '向所有已开通账号的学生开放此题及讲解？'}
               okText={data.shared ? '取消开放' : '确认开放'} cancelText="返回"
-              onConfirm={() => run(() => provider().manageStudy({ resource: 'questions', id, action: 'share', shared: !data.shared }))}>
+              onConfirm={() => update(() => provider().manageStudy({ resource: 'questions', id, action: 'share', shared: !data.shared }))}>
               <Button disabled={busy} type={data.shared ? 'default' : 'primary'}>{data.shared ? '取消开放' : '向学生开放'}</Button>
             </Popconfirm>
           </div>
@@ -289,7 +310,7 @@ function QuestionDialog({ id, onClose }: DialogProps) {
                   <Popconfirm title="解除此题与当前视频的关联？" okText="解除绑定" cancelText="取消"
                     onConfirm={() => {
                       setNotice('');
-                      return run(() => provider().manageStudy({ resource: 'questions', id, action: 'unbind' }));
+                      return update(() => provider().manageStudy({ resource: 'questions', id, action: 'unbind' }));
                     }}>
                     <Button danger disabled={busy}>解除绑定</Button>
                   </Popconfirm>
@@ -315,7 +336,7 @@ export function StudyStudentButton({ id, name }: { id: string; name: string }) {
 export function StudyQuestionButton({ id }: { id: string }) {
   const [open, setOpen] = useState(false);
   return <>
-    <Button aria-label="开放与讲解" className="qb-edit-button" icon={<VideoCameraOutlined />} onClick={() => setOpen(true)}>开放与讲解</Button>
+    <Button aria-label="讲义、视频与开放" className="qb-edit-button" icon={<VideoCameraOutlined />} onClick={() => setOpen(true)}>讲义、视频与开放</Button>
     {open && <QuestionDialog key={id} id={id} onClose={() => setOpen(false)} />}
   </>;
 }

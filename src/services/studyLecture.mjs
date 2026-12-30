@@ -56,10 +56,11 @@ export function planRows(folder, candidates, matches) {
       (modern ? unique && s.hash===q.lecture_source.hash && key(s)===key(q) && key(q.lecture_source)===key(q)
         : stem && stem === normalized(q.stem));
     const row={...match,stem:stem.slice(0,200)};
-    if (unindexed) return {...row,label:'未编号',video:null};
+    if (unindexed) return {...row,label:'未编号',position:{kind:'unindexed',number:null,group:1},video:null};
     if (!numbered) return {...row,label:'—',videoProblem:'编号未核准',video:null,
       ...(modern ? {action:'review',problem:'原文位置与题目不一致，请核对'} : {})};
     const k=key(q), group=groups.get(q), repeated=counts.get(k)>1;
+    row.position={kind:q.kind,number:q.number,group};
     const files=(videos.get(k)||[]).filter(file=>!file.group || file.group===group);
     const label=(q.kind==='example'?'例':'练习')+q.number+(repeated || group>1?'（第'+group+'组）':'');
     const ambiguous = files.length>1 || (repeated && files.length===1 && !files[0].group);
@@ -70,31 +71,59 @@ export function planRows(folder, candidates, matches) {
   });
   for (const row of rows) {
     if (Number.isInteger(row.duplicateOf) && rows[row.duplicateOf]?.action!=='review') {
-      row.duplicateLabel=rows[row.duplicateOf]?.label;
+      const first=rows[row.duplicateOf];
+      if(!first || first.itemIndex>=row.itemIndex) throw invalid();
+      row.duplicateLabel=first.label;
+      if(row.video && !first.hasVideo){
+        const choices=[...(first.choices || (first.video?[first.video]:[])),row.video];
+        if(choices.length===1) first.video=row.video;
+        else Object.assign(first,{video:null,choices,videoProblem:'重复题有多个视频',selectionReason:'重复题有多个视频'});
+        row.video=null;
+      }
     }
   }
   return {rows,warnings};
 }
 
+export function placementRows(rows,lecture) {
+  const targets=new Map();
+  for (const row of rows) {
+    const target=row.duplicateLabel ? rows[row.duplicateOf] : row;
+    if(!row.position || !target || target.action==='review') continue;
+    if(!validTarget(target)) throw invalid();
+    let owner=targets.get(target.questionId);
+    if(!owner){
+      owner={questionId:target.questionId,revision:target.revision,placements:[]};
+      targets.set(target.questionId,owner);
+    }
+    if(owner.revision!==target.revision) throw invalid();
+    const next={lecture,...row.position};
+    if(!owner.placements.some(p=>key(p)===key(next) && p.group===next.group)) owner.placements.push(next);
+  }
+  return [...targets.values()];
+}
+
 export const willBind = row => !!row.video && row.action !== 'review' && !row.hasVideo && !row.videoProblem;
 
 // One job is bound to one online owner session. Never persist credentials, filenames or question text in a queue.
-export function lectureJob(folder, deps={}) {
-  const session = deps.session || readDesktopAuthorizationSession;
-  const actor = () => {
-    const s = session();
-    if (s?.authContext?.activeRole !== 'super_admin' || !s.authorization) throw new Error('STUDY_ADMIN_REQUIRED');
-    return s;
-  };
-  const first = actor();
-  let parsed, rows, subset, pending, archive, applied = false, uploading = false;
-  const bound = new Set();
-  const ensure = () => {
-    const now = actor();
-    if (now.authorization !== first.authorization || now.authContext.deviceId !== first.authContext.deviceId)
+export function lectureOwnerCheck(session=readDesktopAuthorizationSession) {
+  const first=session();
+  if (!first?.authorization || first.authContext?.activeRole!=='super_admin') throw new Error('STUDY_ADMIN_REQUIRED');
+  const token=first.authorization, device=first.authContext.deviceId;
+  return ()=>{
+    const now=session();
+    if(now?.authorization!==token || now.authContext?.activeRole!=='super_admin' || now.authContext.deviceId!==device)
       throw new Error('STUDY_ADMIN_REQUIRED');
     return now;
   };
+}
+
+export function lectureJob(folder, deps={}) {
+  const session = deps.session || readDesktopAuthorizationSession;
+  const ensure=lectureOwnerCheck(session);
+  let parsed, rows, subset, pending, archive, applied = false, uploading = false;
+  const bound = new Set();
+  let receipt, title, candidates;
   const client = deps.client || createDesktopQuestionImportClient({}, {readSession:ensure});
   async function post(action,body) {
     const current = ensure();
@@ -103,6 +132,7 @@ export function lectureJob(folder, deps={}) {
       redirect:'error',body:JSON.stringify(body), signal:AbortSignal.timeout(240000)
     });
     if ([401,403].includes(response.status)) throw new Error('STUDY_ADMIN_REQUIRED');
+    if (action==='placements' && response.status===409) throw new Error('STUDY_LECTURE_PLACEMENT_CONFLICT');
     if (!response.ok) throw new Error('STUDY_LECTURE_REQUEST_FAILED');
     const result = await response.json();
     ensure();
@@ -111,13 +141,15 @@ export function lectureJob(folder, deps={}) {
       if (result.task?.taskId !== body.taskId) throw invalid();
       return result.task;
     }
+    if (action==='placements') return result;
     return result.matches;
   }
   async function prepare() {
     if (rows) throw invalid();
     const {sourceFileName,bytes} = folder;
     parsed = await client.parseFromWord({sourceType:'lecture',sourceFileName,bytes});
-    const matches = await post('preview',{candidates:parsed.candidates});
+    candidates=parsed.candidates;
+    const matches = await post('preview',{candidates});
     const plan = planRows(folder,parsed.candidates,matches);
     rows = plan.rows;
     pending = rows.filter(changes).map(row=>row.itemIndex);
@@ -127,8 +159,12 @@ export function lectureJob(folder, deps={}) {
     parsed = null;
     return plan;
   }
-  async function submit(progress,upload,stop) {
+  async function submit(progress,upload,stop,name) {
     if (!rows || uploading) throw invalid();
+    const requested=(name ?? folder.lecture ?? folder.sourceFileName?.replace(/\.docx$/i,'') ?? '').trim().normalize('NFC');
+    if (rows.some(row=>row.position) && (!requested || requested.length>240 || /[\\/\x00-\x1f]/.test(requested) ||
+        (title && requested!==title))) throw new Error('STUDY_LECTURE_TITLE_INVALID');
+    title=requested;
     uploading=true;
     const checkpoint = () => {
       ensure();
@@ -188,6 +224,18 @@ export function lectureJob(folder, deps={}) {
         subset=null;
         applied=true;
       }
+      checkpoint();
+      if(!receipt) {
+        const associations=placementRows(rows,title);
+        const expected=associations.reduce((n,r)=>n+r.placements.length,0);
+        if(expected) {
+          progress('正在保存并核验 '+expected+' 个讲义归属');
+          const {added,verified}=await post('placements',{rows:associations});
+          if(verified!==expected || !Number.isInteger(added) || added<0 || added>verified) throw invalid();
+          receipt={added,verified};
+        } else receipt={added:0,verified:0};
+      }
+      checkpoint();
       const targets = rows.filter(willBind);
       const ids = new Set();
       const duplicates = new Set();
@@ -210,13 +258,42 @@ export function lectureJob(folder, deps={}) {
           row.outcome=/BINDING_CHANGED|FILE_CHANGED/.test(e.message) ? '内容已变，请重新预览' : '绑定未完成';
         }
       }
-      return {rows:rows.map(row=>({...row})),bound:bound.size,failed:targets.filter(r=>!bound.has(r.itemIndex)).length};
+      // Read after the last write. A successful upload response is not proof
+      // that the expected media and all positions still belong to this question.
+      checkpoint();
+      const expected=new Map(placementRows(rows,title).map(v=>[v.questionId,v.placements]));
+      const checked=rows.filter(r=>r.action!=='review' && r.position);
+      let unverified=0,verified=0;
+      if(checked.length){
+        progress('正在回读题目、讲义归属和视频绑定');
+        const proof=checkMatches(await post('preview',{verify:true,
+          candidates:checked.map(row=>candidates[row.itemIndex])}),checked.length,false);
+        checkpoint();
+        for (const [i,row] of checked.entries()){
+          const fresh=proof[i],labels=expected.get(row.questionId);
+          const ok=fresh.action==='keep' && fresh.questionId===row.questionId &&
+            labels?.every(p=>fresh.lecturePlacements?.some(q=>q.lecture===p.lecture && key(p)===key(q) && p.group===q.group)) &&
+            (!row.hasVideo || fresh.hasVideo) &&
+            (!bound.has(row.itemIndex) || (fresh.hasVideo && (!row.video.sha256 || fresh.videoSha256===row.video.sha256)));
+          if(ok){
+            verified+=labels.length;
+            if(bound.has(row.itemIndex)) row.outcome='已绑定';
+            else if(row.outcome==='完工核验未通过') delete row.outcome;
+          }else{
+            unverified++;
+            row.outcome='完工核验未通过';
+          }
+        }
+      }
+      return {rows:rows.map(row=>({...row})),added:receipt.added,verified,unverified,checked:checked.length-unverified,
+        bound:targets.filter(r=>bound.has(r.itemIndex) && r.outcome==='已绑定').length,
+        failed:targets.filter(r=>!bound.has(r.itemIndex)).length};
     } finally {uploading=false;}
   }
   function selectVideo(index,id) {
     ensure();
     const row=rows?.[index];
-    if (!row?.choices || uploading || archive || applied || bound.size) throw invalid();
+    if (!row?.choices || uploading || archive || applied || receipt || bound.size) throw invalid();
     const video=row.choices.find(f=>f.id===id);
     if (id && (!video || rows.some(r=>r!==row && r.video?.id===id))) throw invalid();
     row.video=video || null;

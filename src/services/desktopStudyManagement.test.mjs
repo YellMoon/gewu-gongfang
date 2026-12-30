@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createDesktopIdentityClient } from './desktopIdentityClient.mjs';
 
 const calls = [];
+const placement = { lecture: '2025年秋季高二同步讲义 · 动量专题', kind: 'exercise', number: 5, group: 1 };
 const account = { login: 'alice', nickname: 'Ada', enabled: true, mustChange: true };
 const lanCalls = [];
 let scenario = 'success';
@@ -44,7 +45,8 @@ const client = createDesktopIdentityClient({
     }
     return {
       ok: true, status: 200,
-      json: async () => ({ ok: true, account, initialPassword: 'test-only', shared: false, hasVideo: true }),
+      json: async () => ({ ok: true, account, initialPassword: 'test-only', shared: false, hasVideo: true,
+        ...(scenario === 'placements' ? { lecturePlacements: [{ ...placement, ignored: 'private' }] } : {}) }),
     };
   },
 });
@@ -75,6 +77,9 @@ for (const action of ['get', 'create', 'reset', 'disable', 'enable']) {
 const resource = 'questions';
 assert.deepEqual(await invoke({ resource }), { shared: false, hasVideo: true });
 assert.equal(calls.at(-1).options.method, 'GET');
+scenario = 'placements';
+assert.deepEqual(await invoke({ resource }), { shared: false, hasVideo: true, lecturePlacements: [placement] });
+scenario = 'success';
 for (const shared of [true, false]) {
   await invoke({ resource, action: 'share', shared });
   const { url, options } = calls.at(-1);

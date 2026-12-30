@@ -94,6 +94,16 @@ nav [aria-current]::after { content: ""; height: 3px; border-radius: 3px; width:
 #help, .hint, #identity { color: var(--muted); font-size: 14px; margin: 6px 0 }
 article { padding: 20px 2px 24px; border-bottom: 1px solid var(--line) }
 article h2 { font-size: 16px; margin-bottom: 8px }
+.lecture-placements {
+  display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 12px; padding: 0;
+  list-style: none; color: var(--green); font-size: 14px;
+}
+.lecture-placements li {
+  max-width: 100%; overflow-wrap: anywhere; border-radius: 5px;
+  padding: 3px 9px; background: #ecf6f1;
+}
+.lecture-details { margin-bottom: 10px }
+.lecture-details summary { cursor: pointer; color: var(--green); font-size: 14px }
 .rich, .options { font: 17px/1.75 "Times New Roman", var(--serif); color: #101b18 }
 .rich { overflow-x: auto; min-width: 0 }
 .rich img { max-width: 100%; height: auto; vertical-align: middle; object-fit: contain }

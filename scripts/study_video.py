@@ -26,6 +26,8 @@ import subprocess
 import sys
 from contextlib import contextmanager
 
+HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 
 def engine():
     binary = os.environ.get("GEWU_FFMPEG") or shutil.which("ffmpeg")
@@ -43,7 +45,7 @@ def ffmpeg(*args):
 
 
 def capture(*args):
-    run = subprocess.run(ffmpeg("-v", "error", *args), capture_output=True)
+    run = subprocess.run(ffmpeg("-v", "error", *args), capture_output=True, creationflags=HIDDEN)
     if run.returncode:
         raise ValueError("FFmpeg 处理失败\n" + run.stderr[-800:].decode("utf-8", "replace"))
     return run.stdout
@@ -53,7 +55,7 @@ def stream(args, consume):
     # Keep only the tail on error, never the whole progress/detection log.
     with subprocess.Popen(ffmpeg(*args), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                          errors="replace") as proc:
+                          errors="replace", creationflags=HIDDEN) as proc:
         tail = ""
         try:
             for line in proc.stdout:
@@ -83,7 +85,7 @@ def probe(path):
     # This installation of the video editor bundles ffmpeg without ffprobe.
     if not path.is_file() or path.suffix.lower() != ".mp4":
         raise ValueError("请选择本机 MP4 文件。")
-    result = subprocess.run(ffmpeg("-i", path), capture_output=True)
+    result = subprocess.run(ffmpeg("-i", path), capture_output=True, creationflags=HIDDEN)
     info = result.stderr.decode("utf-8", "replace")
     duration = re.search(r"Duration: (\d+):(\d+):([\d.]+)", info)
     video = re.search(r"Stream #0:\d+[^\n]*Video: [^\n]*? ([\d.]+) fps", info)
@@ -226,15 +228,18 @@ def plan_clips(source, info, plan):
     prefix = re.sub(r"[\s+＋_-]*T\d+\s*[-–—－]\s*T\d+\s*$", "", source.stem, flags=re.I) or source.stem
     seen, clips, last = set(), [], 0
     for item in plan["clips"]:
-        if not isinstance(item, dict) or set(item) - {"label", "ranges", "freezeAt"}:
-            raise ValueError("剪辑项只支持 label、ranges、freezeAt。")
+        if not isinstance(item, dict) or set(item) - {"label", "group", "ranges", "freezeAt"}:
+            raise ValueError("剪辑项只支持 label、group、ranges、freezeAt。")
         match = re.fullmatch(r"(例|T)?([1-9][0-9]{0,4})", str(item.get("label")))
         if not match:
             raise ValueError("例题使用「例1」，练习使用「T1」或「1」。")
         label = (match[1] or "T") + match[2]
-        if label in seen:
+        group = item.get("group", 1)
+        if type(group) is not int or not 1 <= group <= 500:
+            raise ValueError("分组必须是 1 到 500 的整数。")
+        if (group, label) in seen:
             raise ValueError("同一份计划中题号重复，分段讲解请合并到一个 ranges。")
-        seen.add(label)
+        seen.add((group, label))
         ranges = item.get("ranges")
         if not isinstance(ranges, list) or not 1 <= len(ranges) <= 16:
             raise ValueError("每题需要 1 至 16 段保留区间。")
@@ -250,8 +255,9 @@ def plan_clips(source, info, plan):
         freeze = seconds(item["freezeAt"]) if "freezeAt" in item else None
         if freeze is not None and not begin + 1/info["fps"] <= freeze < end:
             raise ValueError(f"{label} 的定格时间须在最后一个区间内。")
-        name = f"{prefix}-{label}.mp4"
-        key = json.dumps([1, plan["sourceSha256"], label, spans, freeze], ensure_ascii=True)
+        grouped = f"第{group}组-{label}" if "group" in item else label
+        name = f"{prefix}-{grouped}.mp4"
+        key = json.dumps([1, plan["sourceSha256"], grouped, spans, freeze], ensure_ascii=True)
         clips.append(dict(label=label, file=name, ranges=spans, freezeAt=freeze,
                           duration=round(sum(b-a for a, b in spans), 3),
                           planHash=hashlib.sha256(key.encode()).hexdigest()))
@@ -315,14 +321,12 @@ def verify(stage, clip, fps):
 
 
 @contextmanager
-def workspace(parent):
+def writer_lock(directory, magic):
     # Reuse one staging slot. Its owner lock is released by the OS even on crashes.
-    directory = parent / ".gewu-video"
     directory.mkdir(exist_ok=True)
     if directory.resolve() != directory:
         raise ValueError("临时目录不能是链接。")
     marker = directory / "writer.lock"
-    magic = b"gewu-study-video-v1"
     if not marker.exists():
         if any(directory.iterdir()):
             raise ValueError("无法确认临时目录归属。")
@@ -343,6 +347,13 @@ def workspace(parent):
         lock.seek(0)
         if lock.read() != magic:
             raise ValueError("无法确认临时目录归属。")
+        yield
+
+
+@contextmanager
+def workspace(parent):
+    directory = parent / ".gewu-video"
+    with writer_lock(directory, b"gewu-study-video-v1"):
         stage = directory / "encoding.mp4"
         note = directory / "receipt.tmp"
 

@@ -46,11 +46,15 @@ async function run() {
         file: '电磁感应-' + (i ? '' : '例') + questions[i].number + '.mp4' }));
       let batch = 0;
       let first = true;
+      const titles=['2025年秋季高二同步讲义 · 动量专题','2026届选考复习讲义 · 动量专题'];
+      window.receipts=[];
       window.studyLan = {
-        lecture: async () => ({
+        lectureFolders:async()=>({books:titles.map((lecture,i)=>({lecture,id:'book'+i,folder:'目录'+i,sourceFileName:'动量.docx',videoCount:0})),warnings:[]}),
+        lecture: async id => ({
+          ...(id ? {lecture:titles[+id.slice(-1)]} : {}),
           batchId: 'batch-' + ++batch, sourceFileName: '电磁感应练习.docx',
           questions:questions.map(q=>({...q,kind:q.kind==='practice'?'exercise':q.kind})),
-          videos:videos.map(q=>({...q,kind:q.kind==='practice'?'exercise':q.kind})), warnings:['未识别的录屏已忽略'], bytes: new Uint8Array([1]),
+          videos:id ? [] : videos.map(q=>({...q,kind:q.kind==='practice'?'exercise':q.kind})), warnings:['未识别的录屏已忽略'], bytes: new Uint8Array([1]),
         }),
         discard: async id => events.push(['discard',id]),
         onProgress: handler => {
@@ -78,6 +82,16 @@ async function run() {
       window.fetch = async (url, options) => {
         const action = url.split('/').pop();
         const body = JSON.parse(options.body);
+        if (action==='placements') {
+          window.receipts.push(body.rows);
+          return {ok:true,status:200,json:async()=>({ok:true,verified:body.rows.length,added:body.rows.length})};
+        }
+        if(action==='preview' && body.verify){
+          const rows=window.receipts.at(-1);
+          const matches=rows.map((entry,itemIndex)=>({...target(Number(entry.questionId.slice(1))),
+            itemIndex,action:'keep',hasVideo:true,lecturePlacements:entry.placements}));
+          return {ok:true,status:200,json:async()=>({ok:true,matches})};
+        }
         if (action==='status') {
           events.push(['status',body.taskId]);
           const task = {taskId:'task-1',status:'candidates_ready',sourceStorageState:'verified',mediaStorageState:'verified'};
@@ -187,6 +201,21 @@ async function run() {
     assert.equal(await page.getByText('已绑定',{exact:true}).count(),2);
     assert.equal(await page.getByText('继续未完成项').count(),0);
     assert.equal(await page.evaluate(()=>window.listener),null);
+    await page.locator('.ant-modal-close').click();
+    const receipts=()=>page.evaluate(()=>window.receipts);
+    assert.equal((await receipts()).length,1);
+    assert.equal((await receipts())[0].length,223);
+    assert.equal((await receipts())[0][0].placements[0].lecture,'电磁感应练习');
+    await click('讲义入库');
+    await click('选择批量清单文件夹');
+    await see('2025年秋季高二同步讲义 · 动量专题');
+    await see('2026届选考复习讲义 · 动量专题');
+    await click('确认批量入库并绑定');
+    await page.getByText('归属已核验 223',{exact:false}).nth(1).waitFor();
+    assert.equal((await receipts()).length,3);
+    assert.deepEqual((await receipts()).slice(1).map(rows=>rows[0].placements[0].lecture),
+      ['2025年秋季高二同步讲义 · 动量专题','2026届选考复习讲义 · 动量专题']);
+    await layout();
     await page.locator('.ant-modal-close').click();
     assert.deepEqual(errors,[]);
     console.log('Lecture import passed: preview, confirmation, media alignment, conflict filtering, existing video protection, cancellation, retry, pagination and layout');

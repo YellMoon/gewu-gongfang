@@ -85,6 +85,54 @@ async function main() {
     const schedules=(await call('schedule?from=2026-12-26&to=2026-12-27',200,null,me.cookie)).schedules;
     assert.deepEqual(schedules.map(s=>s.courseName),['物理课']);
     assert.deepEqual(await search('小球 斜面',me.cookie),['q1','q2']);
+    const path='!lecture/placements';
+    const target=await call('!questions/q1');
+    assert.deepEqual(target.lecturePlacements,[]);
+    const momentum={lecture:'2025年秋季高二同步讲义 · 动量专题',kind:'exercise',number:5,group:1};
+    const review={lecture:'2026届选考复习讲义 · 动量专题',kind:'example',number:3,group:1};
+    const row={questionId:'q1',revision:target.revision,placements:[momentum]};
+    const batch={rows:[row,{...row,placements:[review,momentum]}]};
+    await call(path,403,batch,null,{Authorization:''});
+    admin.roles=['teacher'];
+    await call(path,403,batch);
+    admin.roles=['super_admin'];
+    admin.accountId='other';
+    await call(path,403,batch);
+    admin.accountId='teacher';
+    await call(path,400,{rows:[]});
+    await call(path,400,{rows:[{...row,placements:Array(501).fill(momentum)}]});
+    for (const change of [
+      {lecture:''},{lecture:'a'.repeat(241)},{lecture:'D:\\topic\\title'},{lecture:'../topic'},{lecture:'a\u0000b'},
+      {kind:'unknown'},{group:0},{number:0},{number:1.1},{kind:'unindexed'},{number:null},{filename:'path'},
+    ]) await call(path,400,{rows:[{...row,placements:[{...momentum,...change}]}]});
+    await call(path,409,{rows:[row,{...row,questionId:'q3'}]});
+    assert.deepEqual((await call('!questions/q1')).lecturePlacements,[]);
+    const writes=await Promise.all([call(path,200,batch),call(path,200,batch)]);
+    assert.deepEqual(writes.map(v=>v.added).sort(),[0,2]);
+    assert.deepEqual(writes.map(v=>v.verified),[2,2]);
+    const after=await call('!questions/q1');
+    assert.deepEqual(after,{...target,lecturePlacements:[momentum,review]});
+    const ownHits=await call('questions?q='+encodeURIComponent('２０２５ 动量 斜面'),200,null,me.cookie);
+    assert.deepEqual(ownHits.questions.map(q=>q.lecturePlacements),[[momentum,review]]);
+    assert.deepEqual(await search('选考 复习',me.cookie),['q1']);
+    assert.deepEqual(await search('动量'),[]);
+    const studentHits=await call('questions?q='+encodeURIComponent('斜面'),200,null,cookie);
+    assert.equal(studentHits.questions.length,1);
+    assert.ok(!Object.hasOwn(studentHits.questions[0],'lecturePlacements'));
+    const otherGroup={...review,group:2}, unindexed={...review,kind:'unindexed',number:null};
+    const extra={rows:[{...row,placements:[otherGroup,unindexed,unindexed]}]};
+    assert.deepEqual(await call(path,200,extra),{ok:true,added:2,verified:2});
+    assert.deepEqual(await call(path,200,extra),{ok:true,added:0,verified:2});
+    const saved=await call('!questions/q1');
+    assert.equal(saved.lecturePlacements.length,4);
+    assert.deepEqual((await db.query('SELECT DISTINCT recorded_by FROM business.study_lecture_placements')).rows,
+      [{recorded_by:'teacher'}]);
+    await assert.rejects(db.query('DELETE FROM business.study_lecture_placements'),e=>e.code==='42501');
+    await db.query("UPDATE business.study_questions SET video_revision=video_revision+1 WHERE question_id='q1'");
+    await call(path,409,batch);
+    const updated=await call('!questions/q1');
+    assert.notEqual(updated.revision,target.revision);
+    assert.deepEqual(updated.lecturePlacements,saved.lecturePlacements);
     await call('profile',409,{nickname,password:'demo-only-owner'},me.cookie);
     await call('profile',200,{nickname:'我的课堂',password:'demo-only-owner',newPassword:'updated-demo-42'},me.cookie);
     await call('login',401,{login:options.owner.login,password:'demo-only-owner'});
@@ -94,6 +142,10 @@ async function main() {
     await db.exec("RESET ROLE; UPDATE business.question_contents SET updated_at=now() WHERE question_id='q1'; SET ROLE gewu_cloud_schedule_reader;");
     assert.deepEqual(await search('小球'),[]);
     assert.equal((await call('!questions/q1')).shared,false);
+    const q2=await call('!questions/q2');
+    await call(path,409,{rows:[{...row,questionId:'q2',revision:q2.revision},{...row,revision:updated.revision}]});
+    assert.deepEqual((await call('!questions/q2')).lecturePlacements,[]);
+    assert.deepEqual((await call('!questions/q1')).lecturePlacements,saved.lecturePlacements);
     await call('!students/s1',200,{action:'disable'});
     await call('me',401,null,cookie);
     await call('login',401,{login:nickname,password});

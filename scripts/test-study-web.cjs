@@ -212,6 +212,14 @@ async function run() {
     await admin('questions/q1', { shared: true });
     await admin('questions/q4', { shared: true });
     await admin('questions/q5', { shared: true });
+    const { revision } = await (await fetch(base + '/api/business/study/questions/q1')).json();
+    assert.match(revision, /^[a-f0-9]{64}$/);
+    const placements = [
+      { lecture: '2025年秋季高二同步讲义 · 动量专题', kind: 'exercise', number: 5, group: 1 },
+      { lecture: '2026届选考复习讲义 · 动量专题', kind: 'example', number: 3, group: 1 },
+    ];
+    const result = await admin('lecture/placements', { rows: [{ questionId: 'q1', revision, placements }] });
+    assert.equal(result.verified, 2);
 
     const fill = (id, value) => page.locator('#' + id).fill(value);
     const click = id => page.locator('#' + id).click();
@@ -284,6 +292,16 @@ async function run() {
     await checkAccents();
     await search('斜面 摩擦力');
     assert.equal(await page.locator('article').count(), 1);
+    assert.doesNotMatch(await page.locator('#query').getAttribute('placeholder'), /讲义/);
+    assert.equal(await page.locator('.lecture-placements').count(), 0);
+    const studentQuestions = await (await page.request.get(web + 'api/questions?q=斜面')).json();
+    assert.equal(studentQuestions.questions.length, 1);
+    assert.ok(!('lecturePlacements' in studentQuestions.questions[0]));
+    const hiddenLecture = await (await page.request.get(web + 'api/questions?q=动量专题')).json();
+    assert.deepEqual(hiddenLecture.questions, []);
+    if (process.env.GEWU_STUDY_SCREENSHOTS === '1') {
+      await page.locator('#bank').screenshot({ path: 'output/study-verification/lecture-labels-student.png' });
+    }
     await page.getByText('答案与解析').click();
     await page.locator('.solution').waitFor();
     assert.match(await page.locator('.solution').innerText(), /摩擦力/);
@@ -316,6 +334,23 @@ async function run() {
     await checkAccents();
     await search('斜面 小球');
     assert.equal(await page.locator('article').count(), 2);
+    assert.match(await page.locator('#query').getAttribute('placeholder'), /讲义/);
+    await search('选考复习讲义 斜面');
+    assert.equal(await page.locator('article').count(), 1);
+    const tags = page.getByRole('list', { name: '讲义归属' }).locator('li');
+    assert.deepEqual((await tags.allTextContents()).sort(), [
+      '2025年秋季高二同步讲义 · 动量专题 · 练习第5题',
+      '2026届选考复习讲义 · 动量专题 · 例题第3题',
+    ]);
+    for (const width of [1366,390]) {
+      await page.setViewportSize({ width, height: 768 });
+      await fits();
+      assert.ok(await tags.evaluateAll(nodes => nodes.every(node => node.checkVisibility() &&
+        node.clientWidth >= node.scrollWidth && node.clientHeight >= node.scrollHeight)));
+      if (process.env.GEWU_STUDY_SCREENSHOTS === '1') {
+        await page.locator('#bank').screenshot({ path: 'output/study-verification/lecture-labels-owner-' + width + '.png' });
+      }
+    }
     const secondTab = await context.newPage();
     await secondTab.goto(web);
     await secondTab.waitForSelector('#schedule');
@@ -324,7 +359,7 @@ async function run() {
     assert.equal(await secondTab.locator('article, video, .lesson').count(), 0);
     await secondTab.close();
     assert.deepEqual(errors, []);
-    console.log('Study web passed: HTTPS, roles, profile, multi-keyword search, calendar, 92 MiB LAN MP4 Range and storage agent.');
+    console.log('Study web passed: HTTPS, roles, profile, multi-keyword search, owner lecture labels, calendar, 92 MiB LAN MP4 Range and storage agent.');
   } finally {
     stopped = true;
     await pump;

@@ -129,8 +129,49 @@ async function checkSourceMatching() {
   assert.equal(job.selectVideo(1,'f1')[1].video.id,'f1');
   assert.equal(job.selectVideo(2,'')[2].video,null);
 }
+async function checkLectureReadback() {
+  const {lectureJob}=await import('../src/services/studyLecture.mjs');
+  const questions=[1,2].map(number=>({kind:'exercise',number,stem:'重复题'}));
+  const candidates=questions.map(()=>({candidate:{source_type:'practice',stem:'重复题'}}));
+  const folder={questions,lecture:'动量专题',warnings:[],videos:[
+    {...parseName('前缀-2.mp4'),id:'clip',file:'前缀-2.mp4',sha256:'b'.repeat(64)}
+  ]};
+  const kept={action:'keep',itemIndex:0,questionId:'one',revision:'a'.repeat(64),hasVideo:false};
+  let saved,proof=0,uploads=0;
+  const job=lectureJob(folder,{
+    session:()=>({authContext:{activeRole:'super_admin',deviceId:'fixture'},authorization:'fixture'}),
+    client:{parseFromWord:async()=>({candidates,mediaBytes:[[],[]]})},
+    fetch:async(url,options)=>{
+      const body=JSON.parse(options.body);
+      let result;
+      if(url.endsWith('/placements')){
+        assert.equal(saved,undefined);
+        assert.equal(body.rows.length,1);
+        saved=body.rows[0].placements;
+        assert.deepEqual(saved.map(p=>[p.lecture,p.number]),[['动量专题',1],['动量专题',2]]);
+        result={added:2,verified:2};
+      } else if(body.verify){
+        assert.equal(body.candidates.length,1);
+        proof++;
+        result={matches:[{...kept,hasVideo:true,lecturePlacements:proof===1?saved.slice(0,1):saved,
+          videoSha256:(proof===2?'c':'b').repeat(64)}]};
+      } else result={matches:[kept,{itemIndex:1,action:'review',duplicateOf:0}]};
+      return {ok:true,json:async()=>({ok:true,...result})};
+    }
+  });
+  await job.prepare();
+  const submit=()=>job.submit(()=>{},async()=>{uploads++});
+  for(let attempt=1;attempt<=2;attempt++){
+    const result=await submit();
+    assert.deepEqual([result.unverified,result.bound,result.verified],[1,0,0]);
+  }
+  const result=await submit();
+  assert.deepEqual([result.unverified,result.checked,result.verified,result.bound,uploads],[0,1,2,1,1]);
+}
+
 async function test(){
   await checkSourceMatching();
+  await checkLectureReadback();
   const root=path.resolve(__dirname,'..');
   const temp=await fs.mkdtemp(path.join(os.tmpdir(),'gewu-study-folder-'));
   const {db,options}=await studyFixture();

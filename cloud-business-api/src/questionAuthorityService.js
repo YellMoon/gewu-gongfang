@@ -448,6 +448,14 @@ function createQuestionAuthorityService({ query, transaction } = {}) {
       const questions = result.rows.slice(0, request.limit).map(questionListRow);
       return { questions, nextCursor: result.rows.length > request.limit ? questions.at(-1).id : null };
     },
+    async addLecturePlacements(input) {
+      const currentActor = actor(input?.actor);
+      if (!currentActor.roles.includes('super_admin')) throw failure('CLOUD_QUESTION_ACCESS_DENIED');
+      const tenantId = text(input.tenantId, { max: 128 });
+      return transaction(tx => require('./studyLecturePlacements').addPlacements({
+        query: tx, tenantId, actor: currentActor, rows: input.rows,
+      }));
+    },
     async applyStudyLecture(input) {
       const currentActor = actor(input?.actor);
       if (!currentActor.roles.includes('super_admin')) throw failure('CLOUD_QUESTION_ACCESS_DENIED');

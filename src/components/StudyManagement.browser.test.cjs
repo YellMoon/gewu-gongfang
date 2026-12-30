@@ -23,12 +23,14 @@ async function run() {
     const compile = file => ts.transpileModule(fs.readFileSync(path.join(__dirname, file), 'utf8'), { compilerOptions: {
       module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React, esModuleInterop: true,
     } }).outputText;
-    await page.evaluate(([code, batchCode]) => {
+    await page.evaluate(([code, batchCode, displayCode]) => {
+      const displayModule = { exports: {} };
+      new Function('module', displayCode)(displayModule);
       const services = {
         readDesktopAuthorizationSession: () => ({ authContext: { activeRole: window.role } }),
       };
       const modules = { react: window.React, antd: window.antd, '@ant-design/icons': window.icons,
-        '../services/desktopAuthorizationSession.mjs': services };
+        '../services/desktopAuthorizationSession.mjs': services, '../../shared/studyQuestionDisplay': displayModule.exports };
       const ui = {};
       new Function('require', 'exports', code)(name => modules[name], ui);
       const studentAndStudy = ui;
@@ -103,6 +105,12 @@ async function run() {
             hasVideo = true;
           }
           if (request.action === 'unbind') hasVideo = false;
+          if (request.action === 'get') return { shared, hasVideo, lecturePlacements: [
+            { lecture: '2025年秋季高二同步讲义 · 动量专题', kind: 'exercise', number: 5, group: 1 },
+            { lecture: '2026届选考复习讲义 · 动量专题', kind: 'example', number: 3, group: 1 },
+            { lecture: '暑期讲义 · 动量专题', kind: 'exercise', number: 7, group: 2 },
+            { lecture: '补充讲义 · 动量专题', kind: 'unindexed', number: null, group: 1 },
+          ] };
           return { shared, hasVideo };
         },
       };
@@ -114,7 +122,8 @@ async function run() {
           React.createElement(batch.StudyBatchVideos));
       }
       ReactDOM.createRoot(document.querySelector('#root')).render(React.createElement(App));
-    }, [compile('StudyManagement.tsx'), compile('StudyBatchVideos.tsx')]);
+    }, [compile('StudyManagement.tsx'), compile('StudyBatchVideos.tsx'),
+      fs.readFileSync(path.resolve(__dirname, '../../shared/studyQuestionDisplay.js'), 'utf8')]);
     const see = text => page.getByText(text, { exact: true }).waitFor();
     const click = name => page.getByRole('button', { name, exact: true }).click();
     const confirm = async () => {
@@ -153,8 +162,20 @@ async function run() {
     await click('启用账号');
     await see('已启用');
     await close();
-    await click('开放与讲解');
+    await click('讲义、视频与开放');
     await see('未开放');
+    const placements = page.getByRole('list', { name: '讲义归属' }).locator('li');
+    const labels = [
+      '2025年秋季高二同步讲义 · 动量专题 · 练习第5题',
+      '2026届选考复习讲义 · 动量专题 · 例题第3题',
+      '暑期讲义 · 动量专题 · 第2组 · 练习第7题',
+      '补充讲义 · 动量专题 · 未编号',
+    ];
+    assert.deepEqual(await placements.allTextContents(), labels);
+    await checkLayout();
+    if (process.env.GEWU_STUDY_SCREENSHOTS === '1') {
+      await page.locator('.ant-modal-content').screenshot({path:'output/study-verification/lecture-labels-desktop.png', animations:'disabled'});
+    }
     await click('向学生开放');
     await confirm();
     await see('已开放');
@@ -187,6 +208,7 @@ async function run() {
     await click('取消开放');
     await confirm();
     await see('未开放');
+    assert.deepEqual(await placements.allTextContents(), labels);
     await close();
     assert.deepEqual(await page.evaluate(() => window.commands), [
       'get', 'create', 'get', 'reset', 'disable', 'enable', 'get', 'share', 'upload', 'upload', 'upload', 'upload', 'unbind', 'share',

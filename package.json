@@ -1,6 +1,6 @@
 {
   "name": "gewu-gongfang",
-  "version": "8.47.0",
+  "version": "8.48.0",
   "desktopBuildFlavor": "unified-desktop",
   "description": "格物工坊（综合教育平台）",
   "main": "public/electron.js",
@@ -234,6 +234,10 @@
       "src/services/desktopAuthorizationSession.mjs",
       "src/services/desktopCloudBusinessDraft.mjs",
       "modules/question-bank/**/*",
+      "scripts/study_video.py",
+      "scripts/study_batch.py",
+      "scripts/study_codex.py",
+      "skills/gewu-study-lecture/SKILL.md",
       {
         "from": "runtime/python",
         "to": "runtime/python",

@@ -359,6 +359,14 @@
       ],
       "rule": "Optional billCategories, sortField and sortOrder query fields filter and sort the full owner-scoped materialized transaction set before pagination. The cloud returns derived billCategory and isLargeBill fields. Relative spending thresholds use same-currency and same-category completed positive consumption over the account/date scope. Existing readers may omit the new fields. No original records or accounting classifications are rewritten. Deploy cloud support before the desktop consumer."
     },
+    "studyLecturePlacements": {
+      "version": "1",
+      "participants": [
+        "desktop",
+        "cloud_business"
+      ],
+      "rule": "Deploy the additive lecture placement table, teacher-only append and readback with media hashes before desktop batch imports. Older clients and the NAS protocol remain compatible."
+    },
     "studyLectureSourceArchive": {
       "version": "1",
       "participants": ["desktop", "cloud_business"],

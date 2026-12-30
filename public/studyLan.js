@@ -26,6 +26,9 @@ async function cloud(route,token,body,signal,revision) {
 function createStudyLan({appRoot,configFile,choose,request=cloud,share=locateShare,write=writeVerified}) {
   let file=null,folder=null,active=null;
   const ttl=8*3600000;
+  const library=new Map();
+  const local=require('./studyLocalProcess').createProcessor({appRoot,choose});
+  const batch=require('./studyLectureBatch');
   async function exclusive(job) {
     if(active) throw fail('STUDY_VIDEO_BUSY');
     const current={controller:new AbortController(),cancelled:false};
@@ -44,18 +47,64 @@ function createStudyLan({appRoot,configFile,choose,request=cloud,share=locateSha
   function cancel() {if(active) {active.cancelled=true;active.controller.abort();}}
   return {
     cancel,
-    reset(){cancel();file=null;folder=null;},
+    reset(){cancel();file=null;folder=null;library.clear();local.clear();},
     discard(id) {
+      library.delete(id);
       if(file?.id===id) file=null;
       if(folder?.view.batchId===id) folder=null;
     },
-    lecture() {
+    localFolders(){return exclusive((_,signal)=>local.folders(signal));},
+    localPlan(input){return exclusive((_,signal)=>local.plan(input,signal));},
+    localClear(){local.clear();},
+    localApply(input){
+      return exclusive(async (_,signal)=>{
+        const items=await local.apply(input,signal);
+        check(signal);
+        for(const [id,record] of library) if(record.expires<Date.now()) library.delete(id);
+        if(library.size+items.length>512) throw fail('STUDY_LECTURE_BATCH_FULL');
+        for(const item of items) library.set(item.view.id,{...item,expires:Date.now()+ttl});
+        return {books:items.map(item=>item.view),warnings:[]};
+      });
+    },
+    lectureFolders() {
+      return exclusive(async (_,signal)=>{
+        const dirs=await choose('lectureFolders');
+        if(!dirs?.length) return null;
+        for(const [id,item] of library) if(item.expires<Date.now()) library.delete(id);
+        const books=[],warnings=[];
+        for(const dir of new Set(dirs)){
+          check(signal);
+          try {
+            const items=await batch.readList(dir,signal);
+            if(library.size+items.length>512) throw fail('STUDY_LECTURE_BATCH_FULL');
+            for(const item of items){
+              const prior=[...library.values()].find(e=>!path.relative(e.dir,item.dir) && e.book.file===item.book.file);
+              if(prior){ warnings.push(item.book.file+' 已在清单中，请勿重复添加。');continue; }
+              library.set(item.view.id,{...item,expires:Date.now()+ttl});
+              books.push(item.view);
+            }
+          } catch(e) {
+            check(signal);
+            warnings.push(path.basename(dir)+(e.code==='STUDY_LECTURE_BATCH_FULL'?' 超过每批 512 份上限，请分批导入。':' 未找到有效的 .gewu-lecture.json 清单。'));
+          }
+        }
+        return {books,warnings};
+      });
+    },
+    lecture(id) {
       return exclusive(async (_,signal)=>{
         folder=null;
-        const dir=await choose('folder');
-        if(!dir) return null;
-        check(signal);
-        const result=await require('./studyLectureFolder').openLecture(dir,appRoot,signal,undefined,choose);
+        let result;
+        if(id!==undefined){
+          const item=library.get(id);
+          if(!item || item.expires<Date.now()) throw fail('STUDY_LECTURE_MANIFEST_INVALID');
+          result=await batch.openBook(item,appRoot,signal);
+        } else {
+          const dir=await choose('folder');
+          if(!dir) return null;
+          check(signal);
+          result=await require('./studyLectureFolder').openLecture(dir,appRoot,signal,undefined,choose);
+        }
         check(signal);
         if(!result) return null;
         folder={ids:result.ids,view:{batchId:result.view.batchId},expires:Date.now()+ttl};
@@ -95,6 +144,7 @@ function createStudyLan({appRoot,configFile,choose,request=cloud,share=locateSha
           selected={file:picked};
         }
         check(signal);
+        if(selected.relative) await require('./studyLectureBatch').verifyClip(selected);
         const manifest=await hashFile(selected.file,progress,signal);
         if(selected.digest && selected.digest!==manifest.sha256) throw fail('STUDY_LAN_FILE_CHANGED');
         file={...selected,manifest,id:randomUUID(),expires:Date.now()+ttl};
@@ -116,6 +166,7 @@ function createStudyLan({appRoot,configFile,choose,request=cloud,share=locateSha
         const {ticket,proof}=await request('questions/'+encodeURIComponent(questionId)+'/video/prepare',
           input.token,selected.manifest,op,selected.revision);
         if(typeof ticket!=='string' || !/^[A-Za-z0-9_-]{43}$/.test(ticket)) throw fail('STUDY_ADMIN_REQUIRED');
+        if(selected.relative) await batch.verifyClip(selected);
         await write(objects,selected.file,selected.manifest,proof,progress,signal);
         return {ticket};
       });
@@ -125,13 +176,17 @@ function createStudyLan({appRoot,configFile,choose,request=cloud,share=locateSha
 function registerStudyLan({ipcMain,dialog,getWindow,localData,appRoot,devURL}) {
   const configFile=path.join(localData,'GewuStudyLAN','nas.json');
   const service=createStudyLan({appRoot,configFile,choose:async (kind,dir)=>{
-    const {canceled,filePaths}=await dialog.showOpenDialog(getWindow(),kind==='video'
+    const {canceled,filePaths}=await dialog.showOpenDialog(getWindow(),kind==='localFolders'
+      ? {title:'选择讲义与录屏所在的文件夹，下一步勾选要处理的文件',properties:['openDirectory','multiSelections']}
+      : kind==='lectureFolders'
+      ? {title:'选择含批量导入清单的文件夹',properties:['openDirectory','multiSelections']}
+      : kind==='video'
       ? {title:'选择讲解视频',properties:['openFile'],filters:[{name:'MP4 视频',extensions:['mp4']}]}
       : kind==='lectureDocument'
         ? {title:'文件夹中有多份 Word，请选择本次导入的讲义',defaultPath:dir,
           properties:['openFile'],filters:[{name:'Word 讲义',extensions:['docx']}]}
         : {title:kind==='folder'?'选择 Word 讲义所在的文件夹':'选择家庭 NAS 共享中的 GewuStorageAgent 文件夹',properties:['openDirectory']});
-    return canceled?null:filePaths[0];
+    return canceled?null:['lectureFolders','localFolders'].includes(kind)?filePaths:filePaths[0];
   }});
   function trusted(event) {
     try {
@@ -142,7 +197,7 @@ function registerStudyLan({ipcMain,dialog,getWindow,localData,appRoot,devURL}) {
       return !!devURL && url.origin===new URL(devURL).origin;
     } catch {return false;}
   }
-  for (const name of ['lecture','folder','selectAndHash','write','discard','cancel']) {
+  for (const name of ['localFolders','localPlan','localApply','localClear','lecture','lectureFolders','folder','selectAndHash','write','discard','cancel']) {
     ipcMain.handle('study-lan:'+name,async (event,...args)=>{
       if (!trusted(event)) throw fail('STUDY_ADMIN_REQUIRED');
       const progress=value=>{

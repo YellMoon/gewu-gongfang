@@ -519,7 +519,7 @@ const DailyView: React.FC<DailyViewProps> = ({
     };
   }, [day, minStartSlot, maxEndSlot, onDragSchedule, onResizeSchedule]);
 
-  const handleScheduleClick = useCallback((e: React.MouseEvent, schedule: ScheduleEvent) => {
+  const handleScheduleClick = useCallback((e: React.MouseEvent<HTMLElement>, schedule: ScheduleEvent) => {
     if (hasDraggedRef.current) {
       e.preventDefault();
       e.stopPropagation();

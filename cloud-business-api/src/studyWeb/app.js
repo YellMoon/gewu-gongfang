@@ -115,6 +115,7 @@ function activate(nextUser) {
   if (user.mustChange) return openProfile();
   $('workspace').hidden = false;
   $('tabs').hidden = user.role !== 'owner';
+  $('query').placeholder = user.role === 'owner' ? '输入题干、关键词或讲义名' : '输入题干或关键词';
   showPage(user.role === 'owner');
 }
 function setRevealed(on) {
@@ -427,11 +428,27 @@ function rich(html, path) {
   copy(template.content, holder);
   return holder;
 }
+function appendLecturePlacements(article, placements) {
+  if (user?.role !== 'owner' || !Array.isArray(placements)) return;
+  const labels = placements.map(window.questionDisplay.lecturePlacementLabel).filter(Boolean);
+  if (!labels.length) return;
+  const list = el('ul', 'lecture-placements');
+  list.setAttribute('aria-label', '讲义归属');
+  for (const label of labels) list.append(el('li', '', label));
+  if (labels.length <= 3) article.append(list);
+  else {
+    const details = el('details', 'lecture-details');
+    details.append(el('summary', '', '讲义归属（' + labels.length + '）'), list);
+    article.append(details);
+  }
+}
+
 function renderQuestion(question) {
   const path = 'questions/' + encodeURIComponent(question.id);
   const display = window.questionDisplay.createQuestionDisplay(question);
   const article = el('article');
   if (question.subject) article.append(el('h2', '', question.subject));
+  appendLecturePlacements(article, question.lecturePlacements);
   article.append(rich(display.stem, path));
   if (display.options.length) {
     const options = el('div', 'options ' + window.questionDisplay.classifyOptionLength(display.options));

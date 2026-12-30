@@ -1206,7 +1206,12 @@ export function createDesktopIdentityClient({
         || (action === 'upload' && !result.hasVideo)) {
         throw identityError('STUDY_RESPONSE_INVALID');
       }
-      return { shared: result.shared, hasVideo: result.hasVideo };
+      const state = { shared: result.shared, hasVideo: result.hasVideo };
+      if (action === 'get' && Array.isArray(result.lecturePlacements)) {
+        state.lecturePlacements = result.lecturePlacements.filter(Boolean).map(({ lecture, kind, number, group }) =>
+          ({ lecture, kind, number, group }));
+      }
+      return state;
     }
     const { account, initialPassword } = result;
     if (account === null && action === 'get') return { account: null };

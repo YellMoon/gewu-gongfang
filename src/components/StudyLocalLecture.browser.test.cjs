@@ -1,0 +1,149 @@
+'use strict';
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const fs=require('node:fs');
+const ts=require('typescript');
+const { chromium }=require('playwright');
+
+async function run() {
+  const browser=await chromium.launch({headless:true});
+  try {
+    const page=await browser.newPage({viewport:{width:1024,height:768}});
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.setDefaultTimeout(6500);
+    await page.setContent('<!doctype html><html lang="zh-CN"><body><div id="root"></div></body></html>');
+    for (const file of [
+      path.join(path.dirname(require.resolve('react')),'umd/react.production.min.js'),
+      path.join(path.dirname(require.resolve('react-dom')),'umd/react-dom.production.min.js'),
+      require.resolve('dayjs'),require.resolve('antd/dist/antd.min.js'),require.resolve('@ant-design/icons/dist/index.umd.min.js'),
+    ]) await page.addScriptTag({path:file});
+    const script=ts.transpileModule(fs.readFileSync(path.join(__dirname,'StudyLocalLecture.tsx'),'utf8'),{
+      compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.React,esModuleInterop:true},
+    }).outputText;
+    await page.evaluate(code=>{
+      const modules={react:window.React,antd:window.antd,'@ant-design/icons':window.icons};
+      const exports={};
+      new Function('require','exports',code)(key=>modules[key],exports);
+      const first={id:'one',folder:'高二秋季同步',documents:['动量.docx','备课笔记.docx'],videos:['课堂.mp4','其他录屏.mp4']};
+      const second={id:'two',folder:'高三选考复习',documents:['动量专题.docx'],videos:['复习-例3.mp4']};
+      const clips={one:'课堂.mp4 · 练习5 · 00:20–03:11',two:'复习-例3.mp4 · 例3'};
+      const orphan={id:'orphan',folder:'其他目录',documents:[],videos:['无关.mp4']};
+      const events=window.events=[];
+      const root=ReactDOM.createRoot(document.getElementById('root'));
+      let picked=0;
+      window.studyLan={
+        localFolders:async()=>({
+          folders:window.many?[{...first,videos:Array.from({length:2500},(_,i)=>'video-'+i+'.mp4')}]
+            :window.toolsOff?[first]:picked++===0?[first,orphan]:[second,first],
+          tools:window.toolsOff?{codexVersion:'',loggedIn:false,ffmpeg:false}:{codexVersion:'0.100.0',loggedIn:true,ffmpeg:true},
+          warnings:[],
+        }),
+        localPlan:async request=>{
+          events.push(['plan',request]);
+          if(window.hold) await new Promise(resolve=>{window.resume=resolve;});
+          if(window.error) throw Error('IPC rejected '+window.error);
+          return {id:'p',review:['分界不明确，已跳过练习6'],books:window.empty?[]:[...request.folders].reverse().map(s=>({
+            lecture:s.id==='one'?'同步':'选考复习',folder:s.id==='one'?first.folder:second.folder,
+            sourceFileName:s.documents[0],clips:s.videos.length?[clips[s.id]]:[],
+          }))};
+        },
+        localApply:async request=>{
+          events.push(['apply',request]);
+          return {warnings:['仅准备所选资料'],books:request.titles.map((lecture,i)=>({
+            id:'book-'+i,folder:'folder',sourceFileName:'src.docx',lecture,videoCount:1,
+          }))};
+        },
+        cancel:async()=>{events.push(['cancel']);window.resume?.();},
+        localClear:async()=>{events.push(['clear']);},
+      };
+      window.mount=()=>root.render(React.createElement(antd.Modal,{
+        title:'讲义入库与视频绑定',open:true,width:990,style:{top:16},styles:{body:{maxHeight:'calc(100vh - 130px)',overflowY:'auto'}},footer:null,
+      },React.createElement(exports.StudyLocalLecture,{
+        onReady:(books,notes)=>{events.push(['ready',books,notes]);root.render(null);},
+        onBusy:value=>events.push(['busy',value]),
+        onBack:()=>{events.push(['back']);root.render(null);},
+      })));
+      window.mount();
+    },script);
+    const click=name=>page.getByRole('button',{name}).click();
+    const box=name=>page.getByRole('checkbox',{name});
+    const submit=page.getByRole('button',{name:'开始自动处理'});
+    const submitDisabled=async()=>assert.ok(await submit.isDisabled());
+    await click('选择一个或多个文件夹');
+    await box('动量.docx').waitFor();
+    await submitDisabled();
+    assert.equal(await page.locator('input:checked').count(),0);
+    await box('动量.docx').check();
+    await click('继续添加文件夹');
+    await box('动量专题.docx').waitFor();
+    assert.ok(await box('动量.docx').isChecked());
+    assert.ok(!await box('动量专题.docx').isChecked());
+    assert.equal(await box('动量.docx').count(),1);
+    await box('全选讲义').check();
+    await box('备课笔记.docx').uncheck();
+    await box('全选视频').check();
+    await box('其他录屏.mp4').uncheck();
+    await page.getByText('自定义讲义归属（可选）').click();
+    const title=page.getByRole('textbox',{name:'动量.docx讲义归属'});
+    await title.fill('D:\\file');
+    await submitDisabled();
+    await title.fill('2025年秋季高二同步讲义 · 动量专题');
+    assert.equal(await title.getAttribute('maxlength'),'240');
+    await page.getByText('将处理 2 份讲义、2 个视频。').waitFor();
+    for (const width of [760,1024]) {
+      await page.setViewportSize({width,height:768});
+      await submit.scrollIntoViewIfNeeded();
+      const layout=await page.locator('.ant-modal-body').evaluate(el=>[el.clientWidth,el.scrollWidth]);
+      assert.equal(layout[0],layout[1]);
+      if(process.env.GEWU_LOCAL_LECTURE_PREVIEW && width===1024)
+        await page.screenshot({path:process.env.GEWU_LOCAL_LECTURE_PREVIEW,animations:'disabled'});
+    }
+    await page.evaluate(()=>{window.hold=true;});
+    await submit.click();
+    await page.waitForFunction(()=>!!window.resume);
+    await click('停止处理');
+    await page.getByText('已停止处理，本次未开始入库。').waitFor();
+    await page.evaluate(()=>{window.hold=false;window.empty=true;});
+    await submit.click();
+    await page.getByText('没有可处理的讲义，请调整所选文件。').waitFor();
+    await page.evaluate(()=>{window.empty=false;window.error='STUDY_LOCAL_CODEX_LOGIN';});
+    await submit.click();
+    await page.getByText(/请先通过本机 Codex CLI/).waitFor();
+    await page.evaluate(()=>{window.error='';});
+    await submit.click();
+    await page.waitForFunction(()=>window.events.some(([type])=>type==='clear'));
+    const records=await page.evaluate(()=>window.events);
+    const events=key=>records.filter(([type])=>type===key);
+    assert.deepEqual(events('plan').at(-1)[1].folders,[
+      {id:'one',documents:['动量.docx'],videos:['课堂.mp4']},
+      {id:'two',documents:['动量专题.docx'],videos:['复习-例3.mp4']},
+    ]);
+    assert.deepEqual(events('apply'),[['apply',{id:'p',titles:['选考复习','2025年秋季高二同步讲义 · 动量专题']}]]);
+    assert.equal(events('ready')[0][1].length,2);
+    const feedback=events('ready')[0][2].join(' ');
+    for (const t of ['练习6','00:20–03:11','复习-例3.mp4','其他目录']) assert.ok(feedback.includes(t));
+    assert.equal(events('busy').at(-1)[1],false);
+    assert.equal(events('cancel').length,1);
+    await page.evaluate(()=>{window.toolsOff=true;window.mount();});
+    await click('选择一个或多个文件夹');
+    await page.getByText('未检测到 Codex').waitFor();
+    await box('动量.docx').check();
+    await submit.click();
+    await page.waitForFunction(()=>window.events.filter(([type])=>type==='ready').length===2);
+    assert.deepEqual(await page.evaluate(()=>window.events.filter(([t])=>t==='plan').at(-1)[1].folders[0].videos),[]);
+    await page.evaluate(()=>{window.many=true;window.mount();});
+    await click('选择一个或多个文件夹');
+    await box('video-0.mp4').waitFor();
+    assert.equal(await page.getByRole('checkbox',{name:/video-/}).count(),16);
+    await box('全选视频').check();
+    await page.getByText('视频已选 2500 / 2500').waitFor();
+    await page.locator('.ant-pagination-next').click();
+    assert.ok(await box('video-16.mp4').isChecked());
+    await click('返回入库方式');
+    await page.waitForFunction(()=>window.events.filter(([type])=>type==='clear').length===3);
+    assert.deepEqual(errors,[]);
+    console.log('Local lecture UI passed: opt-in files, grouped selection, one-click plan/apply, custom title, skipped folder, reports, errors, cancellation, cleanup and lecture-only mode.');
+  } finally {await browser.close();}
+}
+run().catch(e=>{console.error(e);process.exitCode=1;});

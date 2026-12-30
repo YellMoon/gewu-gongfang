@@ -28,7 +28,7 @@ async function schema(db) {
     'CREATE TABLE business.questions(id text,tenant_id text,subject text,question_type text,difficulty integer,created_by_account_id text,' +
       "status text DEFAULT 'published',taxonomy_json jsonb,has_formula boolean,source text,exam_year text,grade text,semester text,exam_type text," +
       'region text,school text,subject_id text,chapter_id text,edit_status text,has_image boolean,difficulty_coefficient numeric,metadata_labels jsonb,' +
-      'school_ids jsonb,organization_type text,updated_at timestamptz DEFAULT now(),deleted boolean DEFAULT false);',
+      'school_ids jsonb,organization_type text,updated_at timestamptz DEFAULT now(),deleted boolean DEFAULT false, UNIQUE(tenant_id,id));',
     'CREATE TABLE business.question_contents(tenant_id text,question_id text,stem text,options_json jsonb,rich_content_json jsonb,answer text,' +
       'explanation text,updated_at timestamptz DEFAULT now(),deleted boolean DEFAULT false,version integer DEFAULT 1,content_hash text);',
     'CREATE TABLE business.study_questions(tenant_id text,question_id text,video_revision integer,video_key text);',
@@ -40,7 +40,7 @@ async function schema(db) {
     '20260822-storage-agent-tasks.sql','20260823-cloud-question-import-tasks.sql','20260823-question-import-media-objects.sql',
     '20260823-encrypted-import-source-relay.sql','20260823-storage-agent-least-privilege.sql','20260827-question-import-task-provisioning.sql',
     '20260828-question-import-receipt-returning-provisioning.sql','20260828-storage-agent-receipt-returning-provisioning.sql',
-    '20260905-zz-question-import-parser-proof-binding.sql','20261006-desktop-question-intake.sql','20261228-lecture-source-archive.sql',
+    '20260905-zz-question-import-parser-proof-binding.sql','20261006-desktop-question-intake.sql','20261228-lecture-source-archive.sql','20261230-study-lecture-placements.sql',
   ]) await db.exec(fs.readFileSync(path.join(__dirname, '../sql', file),'utf8'));
   await db.exec('GRANT USAGE ON SCHEMA business TO gewu_cloud_schedule_reader; GRANT SELECT,UPDATE,DELETE ON ' +
     'business.encrypted_storage_relays,business.encrypted_paper_export_artifact_relays,business.paper_export_artifacts,' +
@@ -140,6 +140,7 @@ async function verify(db, bytes, fixture) {
     client:client(), session:() => ({authorization:'Bearer test',authContext:{deviceId:'test',activeRole:'super_admin'}}),
     wait:async () => {},
     fetch:async (url, options) => {
+      if (url.endsWith('/placements')) return ok(await service.addLecturePlacements({...context,...JSON.parse(options.body)}));
       if (url.endsWith('/preview')) return ok({matches:await previewLecture({query,...context,...JSON.parse(options.body)})});
       if (url.endsWith('/status')) {
         checks++;
@@ -161,7 +162,12 @@ async function verify(db, bytes, fixture) {
   await resumed.prepare();
   await assert.rejects(resumed.submit(()=>{},undefined,stop), /STUDY_LAN_CANCELLED/);
   assert.equal(objects.size,4, 'cancellation stops before the next encrypted upload');
-  await resumed.submit(()=>{});
+  const checked=await resumed.submit(()=>{});
+  if(fixture){
+    assert.equal(checked.unverified,0);
+    assert.equal(checked.verified,preview.rows.filter(r=>r.position && (r.action!=='review' || r.duplicateLabel)).length);
+    console.log('placement readback',checked.checked,checked.added,checked.verified);
+  }
   const task = await imports.read({...context, taskId});
   assert(checks>1);
   assert.equal(task.mediaTargets.filter(row => row.itemIndex === null).length,totalParts);

@@ -63,7 +63,19 @@ async function test(){
   const {db,options}=await studyFixture();
   const app=express(); app.use(express.json());
   const service=createQuestionAuthorityService({query:options.query,transaction:fn=>db.transaction(tx=>fn((sql,args)=>tx.query(sql,args)))});
-  registerStudyPortal({...options,app,questionAuthority:service,desktopContext:async req=>({accountId:'teacher',roles:[req.get('authorization')]})});
+  let checks=0, changeBeforeRead=false;
+  registerStudyPortal({...options,app,questionAuthority:service,desktopContext:async req=>({accountId:'teacher',roles:[req.get('authorization')]}),
+    query:async(sql,params)=>{
+      if (sql.includes('AS "videoSha256"')) {
+        checks++;
+        if (changeBeforeRead) {
+          await db.query("UPDATE business.study_questions SET video_revision=video_revision+1 WHERE tenant_id='t'");
+          changeBeforeRead=false;
+        }
+      }
+      return options.query(sql,params);
+    }
+  });
   const server=app.listen(0,'127.0.0.1');
   await once(server,'listening');
   const post=async(path,body,role='super_admin')=>{
@@ -184,7 +196,30 @@ async function test(){
     assert.deepEqual(after.options_json,before.options_json);
     assert.deepEqual(after.rich_content_json,before.rich_content_json);
     assert.deepEqual((await db.query('SELECT storage_object_id FROM business.question_assets')).rows,[{storage_object_id:'obj_img'}]);
-    console.log('Study lecture preview, verified intake, rollback, answer-only merge, replay and access controls passed');
+    const placements=[
+      {lecture:'2025年秋季高二同步讲义 · 动量专题',kind:'exercise',number:5,group:1},
+      {lecture:'2026届选考复习讲义 · 动量专题',kind:'example',number:3,group:1},
+    ];
+    const attached=await post('placements',{rows:[{questionId:qid,revision:again[1].revision,placements}]});
+    assert.equal(attached.verified,2);
+    const plain=await post('preview',{candidates:items});
+    assert.equal(checks,0);
+    assert.ok(plain.matches.every(m=>!('videoSha256' in m || 'lecturePlacements' in m)));
+    const request={candidates:items,verify:true};
+    for (const role of ['teacher','student']) assert.equal((await post('preview',request,role)).status,403);
+    assert.equal(checks,0);
+    const read=await post('preview',request);
+    assert.equal(checks,1);
+    assert.deepEqual(read.matches[0],plain.matches[0]); // conflicting answer has no verified target
+    assert.deepEqual(read.matches[1],{...plain.matches[1],lecturePlacements:placements,videoSha256:hash});
+    assert.deepEqual(read.matches[2],{...plain.matches[2],lecturePlacements:[],videoSha256:null});
+    changeBeforeRead=true;
+    const changed=await post('preview',request);
+    assert.equal(checks,2);
+    assert.equal(changed.matches[1].action,'review');
+    assert.equal(changed.matches[1].videoSha256,undefined);
+    assert.deepEqual(changed.matches[2],read.matches[2]);
+    console.log('Study lecture preview, verified intake, rollback, answer-only merge, replay, access and final owner readback passed');
   }finally{server.close(); await db.close();}
 }
 test().catch(err=>{console.error(err.message,err.stack?.slice(0,1500),err.detail);process.exitCode=1});

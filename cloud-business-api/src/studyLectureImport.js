@@ -5,6 +5,7 @@ const { questionIdentity, identityKey, mergeQuestion, DEFAULT_SIMILARITY_THRESHO
 const { desktopCandidateRows } = require('./questionImportTaskRepository');
 const { failure } = require('./studyAccounts');
 const { revision } = require('./studyLectureMatch');
+const { placementList } = require('./studyLecturePlacements');
 
 function review(itemIndex,problem) { return {itemIndex,action:'review',problem}; }
 function info(row) {
@@ -101,7 +102,32 @@ async function readBank(query,tenantId) {
     LEFT JOIN business.study_questions v ON v.tenant_id=q.tenant_id AND v.question_id=q.id
     WHERE q.tenant_id=$1 AND NOT q.deleted AND NOT c.deleted`,[tenantId])).rows;
 }
-async function previewLecture({query,tenantId,candidates}) {
+// Only a final owner check needs the private references and video hashes.
+async function verifyMatches(query,tenantId,matches) {
+  const ids=matches.filter(m=>m.questionId).map(m=>m.questionId);
+  if (!ids.length) return;
+  const {rows}=await query(`SELECT q.id,c.updated_at::text AS content_version,
+      coalesce(v.video_revision,0)::text AS video_revision,v.video_key AS "videoSha256",
+      ${placementList} AS "lecturePlacements"
+    FROM business.questions q JOIN business.question_contents c ON c.tenant_id=q.tenant_id AND c.question_id=q.id
+    LEFT JOIN business.study_questions v ON v.tenant_id=q.tenant_id AND v.question_id=q.id
+    WHERE q.tenant_id=$1 AND q.id=ANY($2::text[]) AND q.status='published' AND NOT q.deleted AND NOT c.deleted`,
+  [tenantId,ids]);
+  const current=new Map(rows.map(row=>[row.id,row]));
+  for (const m of matches) {
+    if (!m.questionId) continue;
+    const row=current.get(m.questionId);
+    if (!row || revision(row.id,row.content_version,row.video_revision)!==m.revision ||
+        m.hasVideo!==(row.videoSha256!==null)) {
+      matches[m.itemIndex]=review(m.itemIndex,'回查时试题或视频已变化，请重新核对');
+      continue;
+    }
+    m.lecturePlacements=row.lecturePlacements;
+    m.videoSha256=row.videoSha256;
+  }
+}
+
+async function previewLecture({query,tenantId,candidates,verify=false}) {
   if (!Array.isArray(candidates) || !candidates.length || candidates.length>500) throw failure(400,'每批可预览 1 至 500 道题');
   const items=[],matches=[];
   for (const [itemIndex,item] of candidates.entries()) {
@@ -112,6 +138,7 @@ async function previewLecture({query,tenantId,candidates}) {
     } catch { matches[itemIndex]=review(itemIndex,'题目结构或媒体引用需核对'); }
   }
   for (const match of planLecture(items,await readBank(query,tenantId))) matches[match.itemIndex]=match;
+  if (verify===true) await verifyMatches(query,tenantId,matches);
   return matches;
 }
 function validateTask(taskId) {

@@ -6,6 +6,7 @@ const { createStudyAccounts, failure } = require('./studyAccounts');
 const { createStudyMedia } = require('./studyMedia');
 const { createMatchHandler, revision } = require('./studyLectureMatch');
 const { previewLecture, lectureStatus } = require('./studyLectureImport');
+const { placementList } = require('./studyLecturePlacements');
 
 const visible = 'COALESCE(v.shared AND v.shared_version=c.updated_at,false)';
 const published = ` FROM business.questions q
@@ -88,23 +89,37 @@ function registerStudyPortal({app,query,tenantId,owner,desktopContext,questionAs
     const terms = keywords(req.query.q);
     const page = Number(req.query.page ?? 1);
     if (!Number.isInteger(page) || page < 1 || page > 10000) throw failure(400,'页码无效');
+    // Keep both the projection and the search term predicate free of private
+    // lecture names for students, including names of already shared questions.
+    const own = req.studyAccount.subject==='owner';
+    const projection = own ? `,${placementList} AS "lecturePlacements"` : '';
+    const missingLecture = own ? ` AND NOT EXISTS (
+      SELECT FROM business.study_lecture_placements p
+      WHERE p.tenant_id=q.tenant_id AND p.question_id=q.id
+        AND strpos(lower(normalize(p.lecture,NFKC)),term)>0)` : '';
     const result = await query(`SELECT q.id,q.subject,c.stem AS "stemPreview",c.options_json AS options,
-      c.rich_content_json AS "richContent",c.answer,c.explanation,v.video_key IS NOT NULL AS "hasVideo"
+      c.rich_content_json AS "richContent",c.answer,c.explanation,v.video_key IS NOT NULL AS "hasVideo"${projection}
       ${published} AND ($2::boolean OR ${visible})
       AND NOT EXISTS (SELECT FROM unnest($3::text[]) term WHERE
-        strpos(lower(normalize(concat_ws(' ',c.stem,c.options_json::text,c.rich_content_json::text),NFKC)),term)=0)
+        strpos(lower(normalize(concat_ws(' ',c.stem,c.options_json::text,c.rich_content_json::text),NFKC)),term)=0${missingLecture})
       ORDER BY c.updated_at DESC,q.id LIMIT 11 OFFSET $4`,
-      [tenantId,req.studyAccount.subject==='owner',terms,(page-1)*10]);
+      [tenantId,own,terms,(page-1)*10]);
     res.json({ok:true,questions:result.rows.slice(0,10),hasMore:result.rows.length>10});
   });
   async function question(req,res,next) {
     const {id} = req.params;
     const adminOrOwner = req.studyAdmin === true || req.studyAccount?.subject==='owner';
+    const includePlacements=req.studyAdmin===true && req.method==='GET';
+    const projection=includePlacements ? `,${placementList} AS "lecturePlacements"` : '';
     const row = validId(id) && (await query(`SELECT ${visible} AS shared,v.video_key IS NOT NULL AS "hasVideo",
-      c.updated_at::text AS content_version,coalesce(v.video_revision,0)::text AS video_revision
+      c.updated_at::text AS content_version,coalesce(v.video_revision,0)::text AS video_revision${projection}
       ${published} AND q.id=$2 AND ($3::boolean OR ${visible})`,[tenantId,id,adminOrOwner])).rows[0];
     if (!row) throw failure(404,adminOrOwner ? '请先发布题目并同步到云端' : '未找到试题');
     req.question = { shared:row.shared, hasVideo:row.hasVideo };
+    if (includePlacements) {
+      req.question.lecturePlacements=row.lecturePlacements;
+      req.question.revision=revision(id,row.content_version,row.video_revision);
+    }
     req.studyVersion = { content:row.content_version, video:row.video_revision };
     const expected = req.get('X-Study-Expected');
     if (req.studyAdmin && expected && expected !== revision(id,row.content_version,row.video_revision))
@@ -135,12 +150,17 @@ function registerStudyPortal({app,query,tenantId,owner,desktopContext,questionAs
   });
   admin.post('/match',createMatchHandler({query,tenantId,published}));
   admin.post('/lecture/preview',async (req,res)=>{
-    const matches = await previewLecture({query,tenantId,candidates:req.body?.candidates});
+    const matches = await previewLecture({query,tenantId,candidates:req.body?.candidates,verify:req.body?.verify===true});
     res.json({ok:true,matches});
   });
   admin.post('/lecture/status',async (req,res)=>{
     const task = await lectureStatus({query,tenantId,actor:req.studyActor,taskId:req.body?.taskId});
     res.json({ok:true,task});
+  });
+  admin.post('/lecture/placements',async (req,res)=>{
+    if (!questionAuthority?.addLecturePlacements) throw failure(503,'云端题库暂不可用');
+    const result=await questionAuthority.addLecturePlacements({tenantId,actor:req.studyActor,rows:req.body?.rows});
+    res.json({ok:true,...result});
   });
   admin.post('/lecture/apply',async (req,res)=>{
     if (!questionAuthority?.applyStudyLecture) throw failure(503,'云端题库暂不可用');
