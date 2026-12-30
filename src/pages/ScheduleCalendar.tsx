@@ -1923,14 +1923,17 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
         const startTimeStr = localStart.toISOString();
         const endTimeStr = localEnd.toISOString();
         
-        const eId = editingSchedule?.id || '';
+        const eId = index === 0 || editLesson ? editingSchedule?.id || '' : '';
         const target = {
           course_id: values.courseId,
-          teacher_id: editingSchedule?.course_id === values.courseId
+          teacher_id: index === 0 && editingSchedule?.course_id === values.courseId
             ? editingSchedule?.teacher_id || course?.teacher_id : course?.teacher_id,
         };
         const active = (values.status || ScheduleStatus.PLANNED) === ScheduleStatus.PLANNED;
-        const overlap = active && (checkOverlap(eId, startTimeStr, endTimeStr, target)
+        const unchangedSlot = index === 0 && editingSchedule?.status === ScheduleStatus.PLANNED
+          && editingSchedule.course_id === values.courseId
+          && dayjs(editingSchedule.start_time).isSame(localStart) && dayjs(editingSchedule.end_time).isSame(localEnd);
+        const overlap = active && !unchangedSlot && (checkOverlap(eId, startTimeStr, endTimeStr, target)
           || checkOverlap('', startTimeStr, endTimeStr, target, pending));
         if (overlap) {
           // UTF-8: cloud instants must display the same local time as calendar cards.

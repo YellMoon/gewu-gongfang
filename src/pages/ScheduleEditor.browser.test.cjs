@@ -403,10 +403,14 @@ async function expectValue(locator, value) {
     await assertMoneyUnits(create, '元/次');
     await create.screenshot({ path: path.join(output, 'new-batch.png') });
     await create.getByRole('button', { name: '删除第 4 个日期' }).click();
-    await create.getByRole('button', { name: '删除第 3 个日期' }).click();
-    assert.match(await create.innerText(), /共 2 节课程/);
+    const duplicateDate = create.getByLabel('第 3 个上课日期');
+    await duplicateDate.fill('2026-11-26');
+    await duplicateDate.press('Enter');
+    await expectValue(duplicateDate, '2026-11-26');
+    assert.match(await create.innerText(), /共 3 节课程/);
     await create.getByRole('button', { name: '保存排课' }).click();
     await create.waitFor({ state: 'hidden' });
+    await page.getByText(/时间重叠：2026-11-26/).waitFor();
     const created = await readSaved();
     assert.equal(created.length, 2);
     assert.deepEqual(created.map(item => new Date(item.start_time).getUTCDate()), [24, 26]);

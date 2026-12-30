@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { createBusinessCommandWriter } = require('./businessCommandTransaction');
+const { createBusinessCommandWriter, createBusinessCommandMiddleware } = require('./businessCommandTransaction');
 
 (async () => {
   const statements = [];
@@ -53,5 +53,26 @@ const { createBusinessCommandWriter } = require('./businessCommandTransaction');
   releaseCleanup();
   await rejectedCleanup;
   assert.ok(!cleanupStatements.some(row => row.released), 'savepoint cleanup must not query a released connection');
+  // A deferred constraint is evaluated at commit, after the handler returns.
+  const response = Object.assign(new (require('events').EventEmitter)(), {
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; },
+  });
+  const transaction = createBusinessCommandMiddleware({
+    tenantId: 'fixture',
+    desktopContext: async () => ({ accountId: 'account', roles: ['teacher'] }),
+    writer: {
+      query: async () => ({ rows: [] }),
+      transaction: async work => {
+        await work();
+        throw Object.assign(new Error('VNEXT_SCHEDULE_TIME_CONFLICT'), { code: '23P01' });
+      },
+    },
+  });
+  await transaction({ path: '/api/business/schedules', method: 'POST', body: {},
+    get: key => key.endsWith('Id') ? 'command' : 'a'.repeat(64) }, response,
+    () => response.status(201).json({ ok: true }));
+  assert.equal(response.statusCode, 409);
+  assert.deepEqual(response.body, { ok: false, code: 'CLOUD_BUSINESS_SCHEDULE_CONFLICT' });
   console.log('business command transaction lifecycle passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

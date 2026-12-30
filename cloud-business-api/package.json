@@ -1,7 +1,7 @@
 {
   "name": "gewu-cloud-business-api",
   "private": true,
-  "version": "10.2.0",
+  "version": "10.2.1",
   "devDependencies": {
     "@electric-sql/pglite": "0.3.14"
   },
