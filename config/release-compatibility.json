@@ -359,6 +359,11 @@
       ],
       "rule": "Optional billCategories, sortField and sortOrder query fields filter and sort the full owner-scoped materialized transaction set before pagination. The cloud returns derived billCategory and isLargeBill fields. Relative spending thresholds use same-currency and same-category completed positive consumption over the account/date scope. Existing readers may omit the new fields. No original records or accounting classifications are rewritten. Deploy cloud support before the desktop consumer."
     },
+    "studyQuestionFilters": {
+      "version": "1",
+      "participants": ["cloud_business"],
+      "rule": "The authenticated study website and its API ship together. Optional year, grade, term, topic, kind and number narrow only authorized questions. Keyword-only clients, desktop imports and NAS transport remain compatible."
+    },
     "studyLecturePlacements": {
       "version": "1",
       "participants": [

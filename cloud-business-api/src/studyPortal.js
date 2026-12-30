@@ -1,4 +1,5 @@
 'use strict';
+const filters = require('./studyQuestionFilters');
 const fs = require('node:fs');
 const path = require('node:path');
 const express = require('express');
@@ -85,27 +86,57 @@ function registerStudyPortal({app,query,tenantId,owner,desktopContext,questionAs
       [tenantId,from+'T00:00:00+08:00',to+'T00:00:00+08:00']);
     res.json({ok:true,schedules:result.rows});
   });
-  web.get('/api/questions',async (req,res) => {
-    const terms = keywords(req.query.q);
-    const page = Number(req.query.page ?? 1);
-    if (!Number.isInteger(page) || page < 1 || page > 10000) throw failure(400,'页码无效');
-    // Keep both the projection and the search term predicate free of private
-    // lecture names for students, including names of already shared questions.
-    const own = req.studyAccount.subject==='owner';
-    const projection = own ? `,${placementList} AS "lecturePlacements"` : '';
-    const missingLecture = own ? ` AND NOT EXISTS (
+  async function search(req,res,optionsOnly) {
+    const selected=filters.selection(req.query);
+    const restricted=Object.keys(selected).length>0;
+    const raw=req.query.q??'';
+    const terms=(restricted || optionsOnly) && typeof raw==='string' && !raw.trim() ? [] : keywords(raw);
+    const page=Number(req.query.page??1);
+    if (!Number.isInteger(page) || page<1 || page>10000) throw failure(400,'页码无效');
+    const own=req.studyAccount.subject==='owner';
+    const projection=own ? `,${placementList} AS "lecturePlacements"` : '';
+    const missingLecture=own ? ` AND NOT EXISTS (
       SELECT FROM business.study_lecture_placements p
       WHERE p.tenant_id=q.tenant_id AND p.question_id=q.id
         AND strpos(lower(normalize(p.lecture,NFKC)),term)>0)` : '';
-    const result = await query(`SELECT q.id,q.subject,c.stem AS "stemPreview",c.options_json AS options,
-      c.rich_content_json AS "richContent",c.answer,c.explanation,v.video_key IS NOT NULL AS "hasVideo"${projection}
-      ${published} AND ($2::boolean OR ${visible})
+    const values=[tenantId,own,terms];
+    const scope=`${published} AND ($2::boolean OR ${visible})
       AND NOT EXISTS (SELECT FROM unnest($3::text[]) term WHERE
-        strpos(lower(normalize(concat_ws(' ',c.stem,c.options_json::text,c.rich_content_json::text),NFKC)),term)=0${missingLecture})
-      ORDER BY c.updated_at DESC,q.id LIMIT 11 OFFSET $4`,
-      [tenantId,own,terms,(page-1)*10]);
-    res.json({ok:true,questions:result.rows.slice(0,10),hasMore:result.rows.length>10});
-  });
+        strpos(lower(normalize(concat_ws(' ',c.stem,c.options_json::text,c.rich_content_json::text),NFKC)),term)=0${missingLecture})`;
+    const includeFilters=optionsOnly || req.query.filters==='1';
+    const response={ok:true};
+    let condition='';
+    if(includeFilters || restricted){
+      const oldFields='jsonb_build_array(q.exam_year,q.grade,q.semester)::text';
+      // Use only visible questions for option discovery. Legacy metadata is
+      // a fallback when a question has no assigned lecture at all.
+      const rows=await query(`SELECT DISTINCT p.lecture,p.kind,p.question_number,
+        CASE WHEN p.lecture IS NULL THEN ${oldFields} END AS legacy
+        FROM (SELECT q.tenant_id,q.id,q.exam_year,q.grade,q.semester ${scope}) q
+        LEFT JOIN business.study_lecture_placements p ON p.tenant_id=q.tenant_id AND p.question_id=q.id`,values);
+      const choices=filters.narrow(rows.rows,selected);
+      if(includeFilters)response.filters=choices.filters;
+      if(optionsOnly)return res.json(response);
+      if(restricted){
+        values.push(choices.lectures,choices.legacy,selected.number?Number(selected.number):null,
+          selected.kind ? (selected.kind==='例题'?'example':'exercise') : null);
+        // Re-check authorization on page fetch. The title and number must
+        // belong to one position; EXISTS avoids duplicate cards and pages.
+        condition=` AND (EXISTS (SELECT FROM business.study_lecture_placements p
+          WHERE p.tenant_id=q.tenant_id AND p.question_id=q.id AND p.lecture=ANY($4::text[])
+            AND ($6::integer IS NULL OR p.question_number=$6) AND ($7::text IS NULL OR p.kind=$7))
+          OR (${oldFields}=ANY($5::text[]) AND NOT EXISTS (
+            SELECT FROM business.study_lecture_placements p WHERE p.tenant_id=q.tenant_id AND p.question_id=q.id)))`;
+      }
+    }
+    const offset=values.push((page-1)*10);
+    const result=await query(`SELECT q.id,q.subject,c.stem AS "stemPreview",c.options_json AS options,
+      c.rich_content_json AS "richContent",c.answer,c.explanation,v.video_key IS NOT NULL AS "hasVideo"${projection}
+      ${scope}${condition} ORDER BY c.updated_at DESC,q.id LIMIT 11 OFFSET $${offset}`,values);
+    res.json({...response,questions:result.rows.slice(0,10),hasMore:result.rows.length>10});
+  }
+  web.get('/api/question-filters',(req,res)=>search(req,res,true));
+  web.get('/api/questions',(req,res)=>search(req,res,false));
   async function question(req,res,next) {
     const {id} = req.params;
     const adminOrOwner = req.studyAdmin === true || req.studyAccount?.subject==='owner';

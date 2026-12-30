@@ -27,7 +27,7 @@ async function prepare(db){
   await db.exec(`RESET ROLE;
     ALTER TABLE business.questions ADD COLUMN question_type text, ADD COLUMN difficulty integer, ADD COLUMN created_by_account_id text,
       ADD COLUMN taxonomy_json jsonb DEFAULT '{}',ADD COLUMN has_formula boolean DEFAULT false,
-      ADD COLUMN source text,ADD COLUMN exam_year text,ADD COLUMN grade text,ADD COLUMN semester text,ADD COLUMN exam_type text,
+      ADD COLUMN source text,ADD COLUMN exam_type text,
       ADD COLUMN region text,ADD COLUMN school text,ADD COLUMN subject_id text,ADD COLUMN chapter_id text,ADD COLUMN edit_status text,
       ADD COLUMN has_image boolean DEFAULT false,ADD COLUMN difficulty_coefficient numeric,
       ADD COLUMN metadata_labels jsonb DEFAULT '{}',ADD COLUMN school_ids jsonb DEFAULT '[]',ADD COLUMN organization_type text,ADD COLUMN updated_at timestamptz;

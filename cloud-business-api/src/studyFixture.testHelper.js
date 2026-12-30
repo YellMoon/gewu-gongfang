@@ -10,7 +10,7 @@ async function studyFixture() {
     CREATE SCHEMA business;
     GRANT USAGE ON SCHEMA business TO gewu_cloud_schedule_reader;
     CREATE TABLE business.students (tenant_id text,id text,legacy_deleted bool DEFAULT false);
-    CREATE TABLE business.questions (tenant_id text,id text,subject text,status text DEFAULT 'published',deleted bool DEFAULT false,UNIQUE(tenant_id,id));
+    CREATE TABLE business.questions (tenant_id text,id text,subject text,exam_year text,grade text,semester text,status text DEFAULT 'published',deleted bool DEFAULT false,UNIQUE(tenant_id,id));
     CREATE TABLE business.question_contents (tenant_id text,question_id text,stem text,options_json jsonb DEFAULT '[]',
       rich_content_json jsonb,answer text,explanation text,updated_at timestamptz DEFAULT now(),deleted bool DEFAULT false);
     CREATE TABLE business.schedules (tenant_id text,id text,course_id text,start_at timestamptz,end_at timestamptz,

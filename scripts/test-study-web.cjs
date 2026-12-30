@@ -220,6 +220,18 @@ async function run() {
     ];
     const result = await admin('lecture/placements', { rows: [{ questionId: 'q1', revision, placements }] });
     assert.equal(result.verified, 2);
+    // q2 stays private. q4 and q5 give the student different grades and topics.
+    for (const [questionId,lecture,number] of [
+      ['q2','2024年暑期高一同步讲义 · 电路专题',8],
+      ['q4','2025年春季高一同步讲义 · 磁场专题',9],
+      ['q5','2025年秋季高二同步讲义 · 电磁感应专题',3],
+    ]) {
+      const current = await (await fetch(base + '/api/business/study/questions/' + questionId)).json();
+      const placed = await admin('lecture/placements', { rows: [{
+        questionId, revision:current.revision, placements:[{lecture,kind:'exercise',number,group:1}],
+      }] });
+      assert.equal(placed.verified, 1);
+    }
 
     const fill = (id, value) => page.locator('#' + id).fill(value);
     const click = id => page.locator('#' + id).click();
@@ -235,11 +247,41 @@ async function run() {
       assert.equal(await page.locator('article, video, .lesson').count(), 0);
     };
     const fits = async () => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const filter = key => page.locator('#filter-' + key);
+    const values = key => filter(key).evaluate(field => Array.from(field.options, o => o.value).filter(Boolean).sort());
+    const awaitOption = (key, value) => filter(key).locator('option[value="' + value + '"]').waitFor({state:'attached'});
+    const waitForSearch = (key, value) => page.waitForResponse(r => {
+      const url = new URL(r.url());
+      return url.pathname.endsWith('/api/questions') && url.searchParams.get(key) === value;
+    });
+    const choose = async (key, value, expectedIds) => {
+      const [response] = await Promise.all([waitForSearch(key, value), filter(key).selectOption(value)]);
+      assert.equal(response.status(), 200);
+      const payload = await response.json();
+      assert.deepEqual(payload.questions.map(q => q.id).sort(), expectedIds);
+      await page.waitForFunction(n => document.querySelectorAll('#results article').length === n, expectedIds.length);
+      await fits();
+      return payload;
+    };
+    const resetFilters = async () => {
+      await click('reset-filters');
+      await awaitOption('kind','例题');
+      assert.equal(await page.locator('#query').inputValue(), '');
+      for (const key of ['year','grade','term','topic','kind','number']) assert.equal(await filter(key).inputValue(), '');
+      assert.equal(await page.locator('article,video').count(), 0);
+    };
+    const captureFilters = async tag => {
+      if (process.env.GEWU_STUDY_FILTER_SCREENSHOTS === '1') {
+        await page.locator('#bank').screenshot({ path: 'output/study-verification/question-filters-' + tag + '.png' });
+      }
+    };
     const search = async query => {
       await fill('query', query);
-      await page.locator('#query').press('Enter');
+      const [response] = await Promise.all([waitForSearch('q', query), page.locator('#query').press('Enter')]);
+      assert.equal(response.status(), 200);
       await page.locator('article').first().waitFor();
       await fits();
+      return new URL(response.url()).searchParams;
     };
     const checkAccents = async () => {
       await search('导线 磁场');
@@ -273,11 +315,13 @@ async function run() {
     await page.waitForSelector('#login');
     await expectStatus('calendar-mountains.png', 200);
     await expectStatus('api/questions?q=小球', 401);
+    await expectStatus('api/question-filters', 401);
     await login(account.login, initialPassword);
     await page.waitForSelector('#settings[open]');
     await page.keyboard.press('Escape');
     assert(await page.locator('#settings').isVisible());
     await expectStatus('api/questions?q=小球', 403);
+    await expectStatus('api/question-filters', 403);
     await fill('current', initialPassword);
     await fill('alias', '小明');
     await fill('new-password', 'test-pw-103');
@@ -289,6 +333,57 @@ async function run() {
     await expectStatus('api/schedule?from=2026-12-21&to=2026-12-28', 403);
     await logout();
     await login('小明', 'test-pw-103');
+    await awaitOption('kind','例题');
+    assert.equal(await page.locator('article').count(), 0);
+    assert.deepEqual(await values('year'), ['2025','2026']);
+    assert.deepEqual(await values('kind'), ['例题','练习题']);
+    assert.deepEqual(await values('number'), ['3','5','9']);
+    const allowed = await (await page.request.get(web + 'api/question-filters')).text();
+    assert.doesNotMatch(allowed, /电路专题|暑期|2024|同步讲义|选考复习讲义|lecturePlacements/);
+    await choose('year','2025',['q1','q4','q5']);
+    assert.equal(await page.getByRole('button',{name:'视频讲解'}).count(), 1);
+    assert.deepEqual(await values('kind'), ['练习题']);
+    await choose('grade','高二',['q1','q5']);
+    assert.deepEqual(await values('term'), ['秋学期']);
+    await choose('term','秋学期',['q1','q5']);
+    assert.deepEqual(await values('topic'), ['动量专题','电磁感应专题']);
+    await choose('topic','动量专题',['q1']);
+    await choose('kind','练习题',['q1']);
+    assert.deepEqual(await values('number'), ['5']);
+    const found = await choose('number','5',['q1']);
+    assert.doesNotMatch(JSON.stringify(found), /同步讲义|选考复习讲义|lecturePlacements/);
+    assert.equal(await page.locator('#query').inputValue(), '');
+    const params = await search('斜面 摩擦力');
+    for (const [key,value] of Object.entries({year:'2025',grade:'高二',term:'秋学期',topic:'动量专题',kind:'练习题',number:'5'})) {
+      assert.equal(params.get(key), value);
+    }
+    await captureFilters('student-390');
+    await page.setViewportSize({width:320,height:720});
+    await fits();
+    await page.setViewportSize({width:390,height:844});
+    await page.getByRole('button',{name:'视频讲解'}).click();
+    await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0);
+    assert.match(await page.locator('video').getAttribute('src'), /questions\/q1\/video$/);
+    await fill('query', '磁场 导线');
+    await page.locator('#query').press('Enter');
+    await page.locator('#feedback').filter({hasText:'没有找到'}).waitFor();
+    assert.equal(await page.locator('article,video').count(), 0);
+    assert.equal(await filter('number').inputValue(), '5');
+    await fill('query', '');
+    await page.locator('article').waitFor();
+    assert.equal(await page.locator('article').count(), 1);
+    assert.equal(await filter('grade').inputValue(), '高二');
+    await resetFilters();
+    // Number 3 belongs to q1 as an example and q5 as an exercise.
+    await choose('number','3',['q1','q5']);
+    assert.equal(await filter('number').locator('option:checked').innerText(), '第3题');
+    assert.deepEqual(await values('kind'), ['例题','练习题']);
+    await choose('kind','例题',['q1']);
+    assert.deepEqual(await values('year'), ['2026']);
+    await choose('kind','练习题',['q5']);
+    assert.equal(await filter('number').inputValue(), '3');
+    assert.deepEqual(await values('year'), ['2025']);
+    await resetFilters();
     await checkAccents();
     await search('斜面 摩擦力');
     assert.equal(await page.locator('article').count(), 1);
@@ -308,7 +403,7 @@ async function run() {
     await page.getByText('视频讲解').click();
     await page.waitForFunction(() => document.querySelector('video').currentTime > 0);
     assert.equal(await page.locator('.screen span').innerText(), account.login);
-    await page.locator('select').selectOption('1.5');
+    await page.getByRole('combobox',{name:'播放速度'}).selectOption('1.5');
     assert.equal(await page.locator('video').evaluate(video => video.playbackRate), 1.5);
     await fits();
     await page.getByText('视频讲解').click();
@@ -331,6 +426,18 @@ async function run() {
     await click('today');
     await page.waitForSelector('.lesson');
     await click('questions');
+    await awaitOption('year','2024');
+    assert.ok((await values('topic')).includes('电路专题'));
+    await choose('term','暑期',['q2']);
+    assert.equal(await page.getByRole('button',{name:'视频讲解'}).count(), 0);
+    await resetFilters();
+    await choose('topic','动量专题',['q1']);
+    assert.deepEqual(await values('number'), ['3','5']);
+    await choose('kind','例题',['q1']);
+    assert.deepEqual(await values('number'), ['3']);
+    await choose('number','3',['q1']);
+    await captureFilters('owner-1366');
+    await resetFilters();
     await checkAccents();
     await search('斜面 小球');
     assert.equal(await page.locator('article').count(), 2);
@@ -359,7 +466,7 @@ async function run() {
     assert.equal(await secondTab.locator('article, video, .lesson').count(), 0);
     await secondTab.close();
     assert.deepEqual(errors, []);
-    console.log('Study web passed: HTTPS, roles, profile, multi-keyword search, owner lecture labels, calendar, 92 MiB LAN MP4 Range and storage agent.');
+    console.log('Study web passed: HTTPS, roles, profile, cascading filters, multi-keyword search, owner lecture labels, calendar, 92 MiB LAN MP4 Range and storage agent.');
   } finally {
     stopped = true;
     await pump;

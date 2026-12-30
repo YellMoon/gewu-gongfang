@@ -53,6 +53,8 @@ if (sessionEvents) sessionEvents.onmessage = () => {
 
 function resetQuestions() {
   searchRequest?.abort();
+  searchRequest = null;
+  $('more').onclick = null;
   stopVideo();
   $('results').replaceChildren();
   $('feedback').textContent = '';
@@ -65,6 +67,7 @@ function resetSession() {
   session = new AbortController();
   calendarRequest?.abort();
   resetQuestions();
+  renderFilters();
   positions.clear();
   user = null;
   $('settings').close();
@@ -215,6 +218,8 @@ function showPage(schedule) {
   if (showSchedule) {
     stopVideo();
     loadWeek(shanghaiDate());
+  } else if (!searchRequest) {
+    findQuestions({}, 1);
   }
 }
 $('timetable').onclick = () => showPage(true);
@@ -497,22 +502,72 @@ function renderQuestion(question) {
   return article;
 }
 
-async function findQuestions(query, page) {
+const filterKeys = ['year', 'grade', 'term', 'topic', 'kind', 'number'];
+function optionLabel(key, value) {
+  return key === 'number' ? '第' + value + '题' : value;
+}
+
+function renderFilters(choices = {}, selected = {}) {
+  for (const key of filterKeys) {
+    const control = $('filter-' + key);
+    const value = selected[key] || '';
+    const available = new Set(choices[key]);
+    // Keep an unavailable selection removable when a new keyword yields no hits.
+    if (value) available.add(value);
+    const options = [new Option('不限', '')];
+    for (const item of available) options.push(new Option(optionLabel(key, item), item));
+    control.replaceChildren(...options);
+    control.value = value;
+    control.disabled = !available.size;
+    control.classList.toggle('active', !!value);
+    control.title = value ? optionLabel(key, value) : '';
+  }
+  $('filter-message').hidden = true;
+  $('filter-message').textContent = '';
+}
+
+function searchCurrent() {
+  const criteria = {};
+  const query = $('query').value.trim();
+  if (query) criteria.q = query;
+  for (const key of filterKeys) {
+    const control = $('filter-' + key);
+    if (control.value) criteria[key] = control.value;
+    control.classList.toggle('active', !!control.value);
+    control.title = control.value ? optionLabel(key, control.value) : '';
+  }
+  findQuestions(criteria, 1);
+}
+
+async function findQuestions(criteria, page) {
   if (page === 1) {
     resetQuestions();
     searchRequest = new AbortController();
   }
   const { signal } = searchRequest;
-  $('feedback').textContent = '正在搜索…';
+  const initial = !Object.keys(criteria).length;
+  $('filter-message').hidden = true;
+  $('feedback').textContent = initial ? '正在加载筛选条件…' : '正在搜索…';
   $('more').hidden = true;
   try {
-    const params = new URLSearchParams({ q: query, page });
-    const result = await api('questions?' + params, 'GET', null, signal);
+    const params = new URLSearchParams({ ...criteria, page });
+    if (page === 1) params.set('filters', '1');
+    const result = await api(initial ? 'question-filters' : 'questions?' + params, 'GET', null, signal);
+    if (signal.aborted) return;
+    if (page === 1) renderFilters(result.filters, criteria);
+    if (initial) {
+      $('feedback').textContent = '';
+      if (filterKeys.every(key => $('filter-' + key).disabled)) {
+        $('filter-message').textContent = '暂无可筛选的讲义，可直接搜索题干。';
+        $('filter-message').hidden = false;
+      }
+      return;
+    }
     const articles = result.questions.map(renderQuestion);
     $('results').append(...articles);
-    $('feedback').textContent = $('results').childElementCount ? '' : '没有找到相关试题，请减少关键词或换一段题干。';
+    $('feedback').textContent = $('results').childElementCount ? '' : '没有找到相关试题，请减少筛选条件或更换关键词。';
     $('more').hidden = !result.hasMore;
-    $('more').onclick = () => findQuestions(query, page + 1);
+    $('more').onclick = () => findQuestions(criteria, page + 1);
   } catch (error) {
     if (!signal.aborted) {
       $('feedback').textContent = error.message;
@@ -522,12 +577,17 @@ async function findQuestions(query, page) {
 }
 $('search').onsubmit = event => {
   event.preventDefault();
-  const query = $('query').value.trim();
-  if (query) findQuestions(query, 1);
-  else $('query').focus();
+  searchCurrent();
 };
+for (const key of filterKeys) $('filter-' + key).onchange = searchCurrent;
 $('query').oninput = () => {
-  if (!$('query').value.trim()) resetQuestions();
+  if (!$('query').value.trim()) searchCurrent();
+};
+$('reset-filters').onclick = () => {
+  $('query').value = '';
+  renderFilters();
+  findQuestions({}, 1);
+  $('query').focus();
 };
 window.addEventListener('pageshow', event => {
   if (event.persisted) location.reload();

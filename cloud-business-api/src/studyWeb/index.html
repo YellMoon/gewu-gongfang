@@ -54,11 +54,23 @@
       <form id="search" role="search">
         <div class="query">
           <span data-icon="search"></span>
-          <input id="query" type="search" autocomplete="off" aria-label="搜索试题" aria-describedby="help" placeholder="输入题干或关键词" required>
+          <input id="query" type="search" autocomplete="off" aria-label="搜索试题" aria-describedby="help" placeholder="输入题干或关键词">
         </div>
         <button type="submit" class="primary">搜索</button>
       </form>
-      <p id="help">多个关键词用空格分隔</p>
+      <div class="filter-tools">
+        <p id="help">多个关键词用空格分隔</p>
+        <button type="button" id="reset-filters" class="bare">重置</button>
+      </div>
+      <div id="question-filters" role="group" aria-label="按讲义筛选试题">
+        <label for="filter-year">年份<select id="filter-year" disabled></select></label>
+        <label for="filter-grade">年级<select id="filter-grade" disabled></select></label>
+        <label for="filter-term">学期<select id="filter-term" disabled></select></label>
+        <label for="filter-topic">专题名称<select id="filter-topic" disabled></select></label>
+        <label for="filter-kind">题目类别<select id="filter-kind" disabled></select></label>
+        <label for="filter-number">题号<select id="filter-number" disabled></select></label>
+      </div>
+      <p id="filter-message" class="hint" role="status" hidden></p>
       <div id="results"></div>
       <p id="feedback" role="status"></p>
       <button type="button" id="more" hidden>加载更多</button>
