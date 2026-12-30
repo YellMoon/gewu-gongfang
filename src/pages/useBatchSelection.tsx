@@ -136,7 +136,7 @@ export default function useBatchSelection(
   const pasteSelection = useCallback((target: { day: number }) => {
     setPasteMenu(null);
     if (!clipboardRef.current) return;
-    const result = pasteBatchSchedules({ schedules: schedRef.current, clipboard: clipboardRef.current,
+    const result = pasteBatchSchedules({ schedules: schedRef.current, courses: coursesRef.current, clipboard: clipboardRef.current,
       weekDates: twoWeeksRef.current.map(d => d.format('YYYY-MM-DD')), targetDay: target.day });
     if (!result.success) {
       message.warning(result.conflictName
@@ -261,7 +261,7 @@ export default function useBatchSelection(
     const days: Dayjs[] = [];
     for (let i = 0; i < 14; i++) days.push(currentMonday.add(i, 'day'));
     twoWeeksRef.current = days;
-    // Keep the copied snapshot across navigation, never a hidden selection or paste target.
+    // Keep copies across week navigation. A different teacher must never receive hidden edits.
     setSingleId(null);
     setSel(null);
     setPhase('idle');
@@ -269,6 +269,11 @@ export default function useBatchSelection(
     setPasteMenu(null);
     pointerRef.current = null;
   }, [currentMonday, teacherId]);
+
+  useEffect(() => {
+    clipboardRef.current = null;
+    setHasClipboard(false);
+  }, [teacherId]);
 
   useEffect(() => {
     if (!sel || !containerRef.current) { setRb(null); return; }
@@ -381,6 +386,8 @@ export default function useBatchSelection(
     const ids: string[] = [];
     schedRef.current.forEach((s: any) => {
       if (s.status !== ScheduleStatus.PLANNED) return;
+      const owner = s.teacher_id || coursesRef.current.find(course => course.id === s.course_id)?.teacher_id;
+      if (teacherId && owner && owner !== teacherId) return;
       const { date, time: st } = splitScheduleTime(s.start_time);
       const { time: et } = splitScheduleTime(s.end_time, date);
       if (!date || !st || !et) return;
@@ -397,7 +404,7 @@ export default function useBatchSelection(
       }
     });
     return ids;
-  }, []);
+  }, [teacherId]);
 
   // 鍒ゆ柇榧犳爣鏄惁鍦ㄨ绋嬪崱鐗囦笂
   const isOnCard = useCallback((e: MouseEvent): boolean => {
@@ -660,6 +667,7 @@ export default function useBatchSelection(
           const copyMode = isCopyRef.current;
           const result = applyBatchScheduleDrag({
             schedules: schedRef.current,
+            courses: coursesRef.current,
             selectedIds: currentSel.ids,
             weekDates: twoWeeksRef.current.map(d => d.format('YYYY-MM-DD')),
             dayDelta: dd,

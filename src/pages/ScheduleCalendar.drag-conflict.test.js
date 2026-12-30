@@ -13,7 +13,7 @@ function visit(node) {
 }
 visit(ast);
 const compile = text => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-const names = ['slotToTime', 'checkOverlap', 'handleDropCourse', 'handleDragSchedule', 'handleResizeSchedule'];
+const names = ['slotToTime', 'checkOverlap', 'handleScheduleStatusChange', 'handleDropCourse', 'handleDragSchedule', 'handleResizeSchedule'];
 const handlers = compile(names.map(name => { assert(functions.has(name), name); return functions.get(name); }).join('\n'));
 
 function fixture(schedules) {
@@ -35,7 +35,7 @@ function fixture(schedules) {
       warning: text => state.notices.push(text), success: () => {},
     }, window: {},
   };
-  state.handlers = new Function(...Object.keys(env), handlers + '\nreturn { handleDropCourse, handleDragSchedule, handleResizeSchedule };')(...Object.values(env));
+  state.handlers = new Function(...Object.keys(env), handlers + '\nreturn { handleScheduleStatusChange, handleDropCourse, handleDragSchedule, handleResizeSchedule };')(...Object.values(env));
   state.assertUnchanged = () => {
     assert.equal(state.writes, 0, 'rejected drag must never create a history entry or sync draft');
     assert.deepEqual(state.drafts, []);
@@ -57,6 +57,22 @@ try {
       notes: '保留原排课', calculated_tuition: 180, calculated_teacher_fee: 120,
       student_pricings: [{ student_id: 'student', status: 1, tuition: 180, teacher_fee: 120 }] });
     const occupied = { ...lesson, id: 'occupied', course_name: '数学', start_time: instant('12:00'), end_time: instant('13:00') };
+    const assigned = { ...lesson, teacher_id: 't1' };
+    const otherTeacher = fixture([assigned, { ...occupied, teacher_id: 't2' }]);
+    otherTeacher.handlers.handleDragSchedule(assigned, dayjs('2026-10-15'), 48, false);
+    assert.equal(otherTeacher.writes, 1);
+    for (const status of [3, 4]) {
+      const inactive = { ...assigned, status };
+      const restored = fixture([inactive, { ...assigned, id: 'other', start_time: instant('10:59') }]);
+      restored.handlers.handleScheduleStatusChange(inactive.id, 1);
+      restored.assertUnchanged();
+      const parallel = fixture([inactive, { ...assigned, teacher_id: 't2', id: 'other' }]);
+      parallel.handlers.handleScheduleStatusChange(inactive.id, 1);
+      assert.equal(parallel.writes, 1);
+      const vacant = fixture([assigned, { ...occupied, status, teacher_id: 't1' }]);
+      vacant.handlers.handleDragSchedule(assigned, dayjs('2026-10-15'), 48, false);
+      assert.equal(vacant.writes, 1);
+    }
     for (const copy of [false, true]) {
       const state = fixture([lesson, occupied]);
       state.handlers.handleDragSchedule(lesson, dayjs('2026-10-15'), 48, copy);

@@ -79,6 +79,7 @@ function applyBatchScheduleDrag({
   dayDelta,
   slotDelta,
   isCopy,
+  courses = [],
   generateId = undefined,
 }) {
   const selectedSet = new Set(selectedIds || []);
@@ -118,16 +119,19 @@ function applyBatchScheduleDrag({
     }
   }
 
-  return validateBatchChanges(schedules, nextSchedules, changedIds);
+  return validateBatchChanges(schedules, nextSchedules, changedIds, courses);
 }
 
-function validateBatchChanges(schedules, nextSchedules, changedIds) {
+function validateBatchChanges(schedules, nextSchedules, changedIds, courses) {
+  const teacherByCourse = new Map(courses.map(course => [course.id, course.teacher_id]));
+  const teacher = row => row.teacher_id || teacherByCourse.get(row.course_id);
   for (const changedId of changedIds) {
     const checkItem = nextSchedules.find(item => item && item.id === changedId);
     if (!checkItem || isInactiveSchedule(checkItem)) continue;
 
     for (const other of nextSchedules) {
       if (!other || other.id === checkItem.id || isInactiveSchedule(other)) continue;
+      if (teacher(other) !== teacher(checkItem)) continue;
       if (dayjs(checkItem.start_time).valueOf() < dayjs(other.end_time).valueOf()
           && dayjs(checkItem.end_time).valueOf() > dayjs(other.start_time).valueOf()) {
         return {
@@ -149,7 +153,7 @@ function validateBatchChanges(schedules, nextSchedules, changedIds) {
 }
 
 // Anchor the first lesson day to the pointer date, ignoring empty selection margins.
-function pasteBatchSchedules({ schedules, clipboard, weekDates, targetDay }) {
+function pasteBatchSchedules({ schedules, clipboard, weekDates, targetDay, courses = [] }) {
   const failure = { success: false, nextSchedules: schedules, changedIds: [], conflictName: null };
   if (!clipboard.schedules.length || !weekDates[targetDay]) return failure;
 
@@ -172,7 +176,7 @@ function pasteBatchSchedules({ schedules, clipboard, weekDates, targetDay }) {
       end_time: end.add(dayDelta, 'day').toISOString(),
     });
   }
-  return validateBatchChanges(schedules, [...schedules, ...copies], copies.map(copy => copy.id));
+  return validateBatchChanges(schedules, [...schedules, ...copies], copies.map(copy => copy.id), courses);
 }
 
 export {

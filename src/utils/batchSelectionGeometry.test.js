@@ -46,6 +46,15 @@ const late = { ...monday, start_time: '2026-11-02 22:03', end_time: '2026-11-02 
 assert.deepEqual(times(paste({ clipboard: { schedules: [late] } })), [['2026-11-19 22:03', '2026-11-20 00:00']]);
 const occupied = { id: 'occupied', course_name: 'Math', status: 1, start_time: targetDates[4] + ' 11:30', end_time: targetDates[4] + ' 12:30' };
 const existing = [occupied];
+const courses = [{ id: 'course', teacher_id: 't1' }, { id: 'parallel', teacher_id: 't2' }];
+const concurrent = { ...occupied, course_id: 'parallel', start_time: targetDates[4] + ' 11:59' };
+for (const schedules of [clipboard.schedules, [clipboard.schedules[1]]]) {
+  const check = row => paste({ courses, schedules: [row], clipboard: { schedules }, targetDay: schedules.length === 1 ? 4 : 3 });
+  assert.equal(check(concurrent).success, true);
+  assert.equal(check({ ...concurrent, teacher_id: 't1' }).success, false);
+  assert.equal(check({ ...concurrent, teacher_id: 't1', start_time: targetDates[4] + ' 12:00' }).success, true);
+  for (const status of [3, 4]) assert.equal(check({ ...concurrent, status, teacher_id: 't1' }).success, true);
+}
 const blocked = paste({ schedules: existing });
 assert.equal(blocked.success, false);
 assert.equal(blocked.conflictName, 'Math');

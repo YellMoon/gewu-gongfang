@@ -1136,7 +1136,8 @@ const TwoWeeksView: React.FC<TwoWeeksViewProps> = ({
   const filteredSchedules = schedules.filter(schedule => {
     if (!selectedTeacherId) return false; // 鈶?娌℃湁閫変腑鑰佸笀鏃朵笉鏄剧ず浠讳綍课程
     const course = courses.find(c => c.id === schedule.course_id);
-    return !course || course.teacher_id === selectedTeacherId;
+    const owner = schedule.teacher_id || course?.teacher_id;
+    return !owner || owner === selectedTeacherId;
   });
 
   return (
@@ -1689,6 +1690,14 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
 
   function handleScheduleStatusChange(id: string, status: ScheduleStatus) {
     const changedSchedule = schedules.find(s => s.id === id);
+    if (!changedSchedule || changedSchedule.status === status) return;
+    if (status === ScheduleStatus.PLANNED) {
+      const overlap = checkOverlap(id, changedSchedule.start_time, changedSchedule.end_time, changedSchedule);
+      if (overlap) {
+        message.warning('与「' + overlap.course_name + '」时间冲突，无法恢复为正常');
+        return;
+      }
+    }
     setSchedulesWithHistory(prev => prev.map(s => s.id === id ? { ...s, status } : s));
     message.success('状态已更新');
     if (changedSchedule) {
@@ -1709,7 +1718,7 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
     // 有默认时长：直接创建课程框，不弹窗
     if (course.default_duration_minutes) {
       const endTime = startTime.add(course.default_duration_minutes, 'minute');
-      const overlap = checkOverlap('', startTime.toISOString(), endTime.toISOString());
+      const overlap = checkOverlap('', startTime.toISOString(), endTime.toISOString(), { course_id: course.id, teacher_id: course.teacher_id });
       if (overlap) {
         message.warning(`与「${overlap.course_name}」时间冲突，请调整位置`);
         return;
@@ -1755,13 +1764,18 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
     setModalVisible(true);
   }
 
-  function checkOverlap(scheduleId: string, newStart: string, newEnd: string): ScheduleEvent | null {
-    const newStartMs = dayjs(newStart).valueOf();
-    const newEndMs = dayjs(newEnd).valueOf();
-    return schedules.find(s => {
-      if (s.id === scheduleId) return false;
-      if (s.status === ScheduleStatus.CANCELLED || s.status === ScheduleStatus.LEAVE) return false;
-      return dayjs(s.start_time).valueOf() < newEndMs && dayjs(s.end_time).valueOf() > newStartMs;
+  function checkOverlap(
+    scheduleId: string, newStart: string, newEnd: string,
+    target: Pick<ScheduleEvent, 'teacher_id' | 'course_id'>,
+    rows: ScheduleEvent[] = schedules,
+  ): ScheduleEvent | null {
+    const teacher = (row: typeof target) => row.teacher_id || courses.find(c => c.id === row.course_id)?.teacher_id;
+    const targetTeacher = teacher(target);
+    const start = dayjs(newStart).valueOf();
+    const end = dayjs(newEnd).valueOf();
+    return rows.find(s => {
+      if (s.id === scheduleId || s.status === ScheduleStatus.CANCELLED || s.status === ScheduleStatus.LEAVE) return false;
+      return dayjs(s.start_time).valueOf() < end && dayjs(s.end_time).valueOf() > start && teacher(s) === targetTeacher;
     }) || null;
   }
 
@@ -1781,7 +1795,8 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
     const newEndTimeStr = newEndTime.toISOString();
     
     // Copies must also check the source lesson, which remains in the calendar.
-    const overlap = checkOverlap(ctrlKey ? '' : schedule.id, newStartTimeStr, newEndTimeStr);
+    const overlap = schedule.status === ScheduleStatus.PLANNED
+      && checkOverlap(ctrlKey ? '' : schedule.id, newStartTimeStr, newEndTimeStr, schedule);
     if (overlap) {
       message.warning(`时间重叠：与「${overlap.course_name}」(${dayjs(overlap.start_time).format('HH:mm')}-${dayjs(overlap.end_time).format('HH:mm')})冲突，已恢复`);
       return;
@@ -1847,7 +1862,8 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
       return;
     }
     
-    const overlap = checkOverlap(schedule.id, newStartTime, newEndTime);
+    const overlap = schedule.status === ScheduleStatus.PLANNED
+      && checkOverlap(schedule.id, newStartTime, newEndTime, schedule);
     if (overlap) {
       message.warning(`时间重叠：与「${overlap.course_name}」(${dayjs(overlap.start_time).format('HH:mm')}-${dayjs(overlap.end_time).format('HH:mm')})冲突，已恢复`);
       return;
@@ -1899,6 +1915,7 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
       const room = rooms.find(r => r.id === values.room)?.name || values.room;
       pendingSaveNoticeRef.current = '\u6392\u8bfe\u5df2\u4fdd\u5b58\u4e3a\u8349\u7a3f\uff0c\u786e\u8ba4\u540e\u63d0\u4ea4\u3002';
       
+      const pending: ScheduleEvent[] = [];
       datesToSave.forEach((dateDayjs, index) => {
         const dateStr = dateDayjs.format('YYYY-MM-DD');
         const localStart = dayjs(dateDayjs).hour(startDayjs.hour()).minute(startDayjs.minute()).second(0).millisecond(0);
@@ -1907,13 +1924,24 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
         const endTimeStr = localEnd.toISOString();
         
         const eId = editingSchedule?.id || '';
-        const overlap = checkOverlap(eId, startTimeStr, endTimeStr);
+        const target = {
+          course_id: values.courseId,
+          teacher_id: editingSchedule?.course_id === values.courseId
+            ? editingSchedule?.teacher_id || course?.teacher_id : course?.teacher_id,
+        };
+        const active = (values.status || ScheduleStatus.PLANNED) === ScheduleStatus.PLANNED;
+        const overlap = active && (checkOverlap(eId, startTimeStr, endTimeStr, target)
+          || checkOverlap('', startTimeStr, endTimeStr, target, pending));
         if (overlap) {
           // UTF-8: cloud instants must display the same local time as calendar cards.
           message.warning(`时间重叠：${dateStr} 与「${overlap.course_name}」(${dayjs(overlap.start_time).format('HH:mm')}-${dayjs(overlap.end_time).format('HH:mm')})冲突，已恢复`);
           return;
         }
         
+        if (active) pending.push({
+          ...target, id: 'pending-' + index, course_name: courseName, course_type: course?.type || CourseType.ONE_ON_ONE,
+          start_time: startTimeStr, end_time: endTimeStr, status: ScheduleStatus.PLANNED,
+        });
         if (editingSchedule && index === 0) {
           editLesson = schedule => {
             const sameCourse = schedule.course_id === values.courseId;
@@ -1971,7 +1999,7 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
       });
       
       if (newSchedules.length > 0) {
-        const logDetail = `批量创建排课：${datesToSave.length} 节 - ${newSchedules.map(s => s.course_name.split(' ')[0]).filter(Boolean).join(', ')}`;
+        const logDetail = `批量创建排课：${newSchedules.length} 节 - ${newSchedules.map(s => s.course_name.split(' ')[0]).filter(Boolean).join(', ')}`;
         (window as any).operateLogger?.log('创建', logDetail, '课程表');
       }
       
@@ -2012,6 +2040,20 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
     setModalVisible(true);
   }
 
+  function refreshHasConflict(before: ScheduleEvent[], after: ScheduleEvent[]) {
+    for (let i = 0; i < after.length; i++) {
+      const row = after[i];
+      if (row === before[i] || row.status !== ScheduleStatus.PLANNED || !before[i].teacher_id
+          || row.teacher_id === before[i].teacher_id) continue;
+      const conflict = checkOverlap(row.id, row.start_time, row.end_time, row, after);
+      if (conflict) {
+        message.warning('更新老师后与「' + conflict.course_name + '」时间冲突，未更新排课');
+        return true;
+      }
+    }
+    return false;
+  }
+
   function handleRefreshCourseInfo() {
     if (!refreshDateRange) {
       message.warning('请选择日期范围');
@@ -2035,6 +2077,7 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
       setRefreshNotice({ text: '所选日期内没有可更新的排课' });
       return;
     }
+    if (refreshHasConflict(schedules, next)) return;
     if (!window.confirm(
       `批量更新所有老师 ${startDate.format('YYYY-MM-DD')} 至 ${endDate.format('YYYY-MM-DD')} 的 ${count} 节排课？\n\n学生学费、老师课时费、出勤状态和课程明细可能被覆盖。`
     )) return;
@@ -2073,6 +2116,7 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
       message.warning('所选课程未找到可刷新的课程信息');
       return;
     }
+    if (refreshHasConflict(source, next)) return;
     if (!window.confirm(
       `${scope}更新所选 ${count} 节排课？\n\n学生学费、老师课时费、出勤状态和课程明细可能被覆盖。`
     )) return;

@@ -95,6 +95,10 @@ function createBusinessCommandMiddleware({ writer, tenantId, desktopContext }) {
     } catch (error) {
       response.json = send;
       if (response.destroyed) return;
+      if (error?.code === '23P01' && error.message === 'VNEXT_SCHEDULE_TIME_CONFLICT') {
+        response.status(409);
+        return send({ ok: false, code: 'CLOUD_BUSINESS_SCHEDULE_CONFLICT' });
+      }
       const conflict = error?.message === 'VNEXT_BUSINESS_COMMAND_HASH_MISMATCH';
       response.status(conflict ? 409 : 503);
       send({ ok: false, code: conflict ? 'CLOUD_BUSINESS_COMMAND_CONFLICT' : 'CLOUD_BUSINESS_COMMAND_UNAVAILABLE' });

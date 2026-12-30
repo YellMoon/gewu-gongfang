@@ -25,7 +25,7 @@ function named(code, name) {
 }
 
 function loadCore(code, env) {
-  const names = ['stripCourseSystemPrefix', 'getCourseDisplayName', 'applyCourseRefresh', 'handleRefreshSelectedSchedules'];
+  const names = ['stripCourseSystemPrefix', 'getCourseDisplayName', 'applyCourseRefresh', 'refreshHasConflict', 'checkOverlap', 'handleRefreshSelectedSchedules'];
   const body = names.map(name => named(code, name)).join('\n') + '\nreturn handleRefreshSelectedSchedules;';
   return new Function(...Object.keys(env), transpile(body))(...Object.values(env));
 }
@@ -73,7 +73,7 @@ function loadCore(code, env) {
   function run(ids, accept = true, includeFollowing = false, input = rows, visible = input, saveError = false) {
     const state = { rows: visible, persisted: input, writes: 0, warnings: [], errors: [], notices: [], prompts: [] };
     const env = {
-      schedules: visible,
+      schedules: visible, courses, ScheduleStatus: { PLANNED: 1, CANCELLED: 3, LEAVE: 4 },
       dayjs,
       normalizeRefreshDateRange,
       window: { confirm: text => { state.prompts.push(text); return accept; }, dbService: {

@@ -1072,7 +1072,7 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
       response.status(201).json({ ok: true, schedule });
     } catch (error) {
       if (error?.code === '23503' || error?.code === '22023') return response.status(400).json({ ok: false, code: 'CLOUD_BUSINESS_SCHEDULE_RELATION_INVALID' });
-      if (error?.code === '23505') return response.status(409).json({ ok: false, code: 'CLOUD_BUSINESS_SCHEDULE_CONFLICT' });
+      if (error?.code === '23505' || error?.code === '23P01') return response.status(409).json({ ok: false, code: 'CLOUD_BUSINESS_SCHEDULE_CONFLICT' });
       if (scheduleWriteDenied(error)) return response.status(403).json({ ok: false, code: 'CLOUD_BUSINESS_ACCESS_DENIED' });
       businessUnavailable(response);
     }
@@ -1140,6 +1140,7 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
       }
       response.json({ ok: true, schedule: result });
     } catch (error) {
+      if (error?.code === '23P01') return response.status(409).json({ ok: false, code: 'CLOUD_BUSINESS_SCHEDULE_CONFLICT' });
       if (error && (error.code === '23503' || error.code === '22023')) {
         return response.status(400).json({ ok: false, code: 'CLOUD_BUSINESS_SCHEDULE_RELATION_INVALID' });
       }
@@ -1270,6 +1271,7 @@ function createCloudBusinessApp({ query, businessCommandWriter = null, operation
       if (!course) return response.status(409).json({ ok: false, code: 'CLOUD_BUSINESS_COURSE_CONFLICT' });
       response.json({ ok: true, course });
     } catch (error) {
+      if (error?.code === '23P01') return response.status(409).json({ ok: false, code: 'CLOUD_BUSINESS_SCHEDULE_CONFLICT' });
       if (courseWriteDenied(error)) return response.status(403).json({ ok: false, code: 'CLOUD_BUSINESS_ACCESS_DENIED' });
       if (error?.code === '23503' || error?.code === '22023') return response.status(400).json({ ok: false, code: 'CLOUD_BUSINESS_COURSE_RELATION_INVALID' });
       businessUnavailable(response);
