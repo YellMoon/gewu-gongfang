@@ -74,7 +74,8 @@ export default function useBatchSelection(
   currentMonday: Dayjs,
   onSchedulesUpdated: (s: any[]) => void,
   onBatchDelete: (ids: string[]) => void,
-  onBatchRefresh: (ids: string[]) => void
+  onBatchRefresh: (ids: string[]) => void,
+  teacherId?: string
 ) {
   const [phase, setPhase] = useState<'idle' | 'drawing' | 'selected' | 'dragging'>('idle');
   const [sel, setSel] = useState<{ ds: number; de: number; ss: number; se: number; ids: string[] } | null>(null);
@@ -109,15 +110,28 @@ export default function useBatchSelection(
   const pointerRef = useRef<{ day: number } | null>(null);
   const [pasteMenu, setPasteMenu] = useState<{ x: number; y: number; day: number } | null>(null);
 
-  const copySelection = useCallback(() => {
-    const selection = selRef.current;
-    if (phaseRef.current !== 'selected' || !selection?.ids.length) return;
-    const schedules = schedRef.current.filter(s => selection.ids.includes(s.id)).map(s => structuredClone(s));
-    // UTF-8: only the lessons determine the dates and times of a paste.
+  const [singleId, setSingleId] = useState<string | null>(null);
+  const [hasClipboard, setHasClipboard] = useState(false);
+
+  const selectSingle = useCallback((id: string) => {
+    setPhase('idle');
+    setSel(null);
+    setDrawRect(null);
+    setSingleId(id);
+  }, []);
+
+  const copySchedules = useCallback((ids: string[]) => {
+    const schedules = schedRef.current.filter(s => ids.includes(s.id)).map(s => structuredClone(s));
+    if (!schedules.length) return;
+    setHasClipboard(true);
     clipboardRef.current = { schedules };
     setPasteMenu(null);
     message.success(`已复制 ${schedules.length} 节课程，请在目标日期的空白处右键粘贴或按 Ctrl+V，保留原上课时间`);
   }, []);
+
+  const copySelection = useCallback(() => {
+    if (phaseRef.current === 'selected' && selRef.current) copySchedules(selRef.current.ids);
+  }, [copySchedules]);
 
   const pasteSelection = useCallback((target: { day: number }) => {
     setPasteMenu(null);
@@ -126,7 +140,7 @@ export default function useBatchSelection(
       weekDates: twoWeeksRef.current.map(d => d.format('YYYY-MM-DD')), targetDay: target.day });
     if (!result.success) {
       message.warning(result.conflictName
-        ? `与「${result.conflictName}」时间冲突，整批课程均未粘贴`
+        ? `与「${result.conflictName}」时间冲突，${clipboardRef.current.schedules.length === 1 ? '未粘贴' : '整批课程均未粘贴'}`
         : '无法粘贴，请确认所有课程的日期都在当前课表范围内');
       return;
     }
@@ -135,6 +149,7 @@ export default function useBatchSelection(
     setPhase('idle');
     setSel(null);
     setDrawRect(null);
+    setSingleId(null);
     message.success(`已粘贴 ${result.changedIds.length} 节课程`);
   }, []);
 
@@ -144,9 +159,11 @@ export default function useBatchSelection(
       if (event.defaultPrevented || event.repeat || event.altKey || !(event.ctrlKey || event.metaKey)
         || target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')
         || document.querySelector('.ant-modal-wrap:not([style*="display: none"])')) return;
-      if (event.key.toLowerCase() === 'c' && phaseRef.current === 'selected' && selRef.current?.ids.length) {
+      if (event.key.toLowerCase() === 'c') {
+        const ids = phaseRef.current === 'selected' ? selRef.current?.ids : singleId ? [singleId] : [];
+        if (!ids?.length) return;
         event.preventDefault();
-        copySelection();
+        copySchedules(ids);
       }
       if (event.key.toLowerCase() === 'v' && clipboardRef.current && pointerRef.current) {
         event.preventDefault();
@@ -155,7 +172,7 @@ export default function useBatchSelection(
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [copySelection, pasteSelection]);
+  }, [copySchedules, pasteSelection, singleId]);
 
   // 鍚屾 refs
   useEffect(() => { phaseRef.current = phase; }, [phase]);
@@ -194,6 +211,7 @@ export default function useBatchSelection(
 
   // 鏆撮湶鏇存柊鍑芥暟+鏁版嵁娓呯悊
   const setSchedules = useCallback((s: any[]) => {
+    setSingleId(id => id && s.some(row => row?.id === id) ? id : null);
     schedRef.current = s.map((sc: any) => {
       if (!sc) return sc;
       let fixed = false;
@@ -243,7 +261,14 @@ export default function useBatchSelection(
     const days: Dayjs[] = [];
     for (let i = 0; i < 14; i++) days.push(currentMonday.add(i, 'day'));
     twoWeeksRef.current = days;
-  }, [currentMonday]);
+    // Keep the copied snapshot across navigation, never a hidden selection or paste target.
+    setSingleId(null);
+    setSel(null);
+    setPhase('idle');
+    setDrawRect(null);
+    setPasteMenu(null);
+    pointerRef.current = null;
+  }, [currentMonday, teacherId]);
 
   useEffect(() => {
     if (!sel || !containerRef.current) { setRb(null); return; }
@@ -431,6 +456,7 @@ export default function useBatchSelection(
 
       // 涓嶅湪鐭╁舰鍐咃紝涓旂偣鍑诲湪璇剧▼鍗＄墖涓婏紵浜ょ粰 DailyView 澶勭悊鍗曚釜璇剧▼鎷栨嫿
       if (isOnCard(e)) return;
+      setSingleId(null);
 
       // 閫変腑鐘舵€佷笅鐐瑰嚮鐭╁舰澶栵細鍏堣В閿侊紝涓嶇珛鍗冲紑濮嬫柊鐭╁舰锛堜笅娆＄偣鍑诲啀鐢伙級
       if (currentPhase === 'selected') {
@@ -678,7 +704,8 @@ export default function useBatchSelection(
 
     const onPasteContext = (e: MouseEvent) => {
       const pos = getDaySlotFromEvent(e, el);
-      if (!pos || !clipboardRef.current || isOnCard(e)) return;
+      if (!pos || !clipboardRef.current || isOnCard(e)
+        || (e.target as HTMLElement).closest('[data-day-menu]')) return;
       const selection = selRef.current;
       if (phaseRef.current === 'selected' && selection && pos.day >= selection.ds && pos.day <= selection.de
         && pos.slot >= selection.ss && pos.slot < selection.se) return;
@@ -708,6 +735,14 @@ export default function useBatchSelection(
   return {
     phase,
     selectedCourseIds: sel?.ids || [],
+    singleSelection: {
+      id: singleId,
+      select: selectSingle,
+      copy: (id: string) => { selectSingle(id); copySchedules([id]); },
+      paste: hasClipboard ? (date: string) => pasteSelection({
+        day: twoWeeksRef.current.findIndex(day => day.format('YYYY-MM-DD') === date),
+      }) : undefined,
+    },
     isCopy,
     batchVisuals: (
       <>

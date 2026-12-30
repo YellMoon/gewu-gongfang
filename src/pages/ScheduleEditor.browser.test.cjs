@@ -223,6 +223,68 @@ async function expectValue(locator, value) {
     assert(boxes[1].bottom <= boxes[2].y, 'back-to-back lessons must not cover one another');
     assert(boxes[3].right <= boxes[4].x, 'real overlap must still use separate lanes');
     assert(boxes[4].bottom < boxes[5].y, 'short final lesson in a cluster must not cover the next lesson');
+    const dayLabel = page.locator('[data-date="2026-12-21"] [data-day-menu]');
+    assert.equal(await dayLabel.innerText(), '12月21日');
+    await dayLabel.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: /09:00–09:40/ }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('menuitem', { name: /09:00–09:40/ }).waitFor({ state: 'hidden' });
+    const source = monday.locator('[data-schedule-id="lesson-1"]');
+    const target = page.locator('[data-date="2026-12-23"] [data-day-body]');
+    const secondWeek = page.locator('[data-date="2026-12-30"] [data-day-body]');
+    const savedCount = count => page.waitForFunction(n => window.dbService.getAllSchedules().length === n, count);
+    await source.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '复制课程（Ctrl+C）' }).click();
+    await target.click({ button: 'right', position: { x: 20, y: 15 } });
+    await page.getByRole('menuitem', { name: '粘贴课程（Ctrl+V）' }).click();
+    await savedCount(7);
+    const copy = (await readSaved()).find(row => !lessons.some(original => original.id === row.id));
+    assert.equal(copy.start_time, '2026-12-23T01:45:00.000Z');
+    assert.equal(copy.end_time, '2026-12-23T02:15:00.000Z');
+    await page.getByRole('button', { name: '撤销', exact: true }).click();
+    await savedCount(6);
+    await page.getByRole('button', { name: '重做', exact: true }).click();
+    await savedCount(7);
+    await monday.locator('[data-schedule-id="lesson-0"]').click();
+    assert.equal(await monday.locator('[aria-pressed="true"]').getAttribute('data-schedule-id'), 'lesson-0');
+    await page.locator('.schedule-workspace__toolbar').screenshot({ path: path.join(output, 'history-icons.png') });
+    await page.locator('[data-date="2026-12-21"]').screenshot({ path: path.join(output, 'single-selection.png') });
+    await page.keyboard.press('Control+c');
+    await secondWeek.click({ position: { x: 20, y: 20 } });
+    await page.keyboard.press('Control+v');
+    await savedCount(8);
+    const afterPaste = await readSaved();
+    assert(afterPaste.some(row => row.start_time === '2026-12-30T01:00:00.000Z' &&
+      row.end_time === '2026-12-30T01:40:00.000Z'));
+    await page.keyboard.press('Control+v');
+    await page.getByText(/时间冲突，未粘贴/).waitFor();
+    assert.deepEqual(await readSaved(), afterPaste);
+    await load(course, { date: '2026-12-21' });
+    await target.locator('[data-schedule-id]').waitFor();
+    await secondWeek.locator('[data-schedule-id]').waitFor();
+    assert.deepEqual(await readSaved(), afterPaste);
+    console.log('Single lesson menu, shortcuts, original time, conflict, undo, redo and reload passed.');
+    const adjacent = [
+      ['09:00', '09:45'], ['09:45', '10:15'], ['10:15', '11:15'],
+      ['11:20', '11:40'], ['11:40', '12:00'], ['12:00', '12:30'],
+    ].map(([start, end], i) => ({
+      ...lessons[i], id: 'adjacent-' + i,
+      start_time: '2026-12-21T' + start + ':00+08:00', end_time: '2026-12-21T' + end + ':00+08:00',
+    }));
+    await refreshLessons(adjacent.reverse());
+    await monday.locator('[data-schedule-id="adjacent-5"]').waitFor();
+    const columns = await monday.locator('[data-schedule-id]').evaluateAll(cards => cards.map(card => {
+      const { left, width, top, bottom } = card.getBoundingClientRect();
+      return { left, width, top, bottom };
+    }));
+    assert.equal(columns.length, 6);
+    for (const [i, card] of columns.entries()) {
+      assert.equal(card.left, columns[0].left);
+      assert.equal(card.width, fullWidth);
+      if (i) assert(columns[i - 1].bottom <= card.top);
+    }
+    await page.locator('[data-date="2026-12-21"]').screenshot({ path: path.join(output, 'adjacent.png') });
+    console.log('Six consecutive lessons, including short lessons and a five-minute break, use one full-width column.');
     await refreshLessons([]);
     await monday.locator('[data-schedule-id]').first().waitFor({ state: 'detached' });
     console.log('Calendar lesson widths, breaks, touching times and overlaps passed.');
@@ -287,6 +349,7 @@ async function expectValue(locator, value) {
     await page.locator('.calendar-course-list [draggable=true]').waitFor();
     await page.getByRole('button', { name: /^排\s*课$/ }).click();
     const create = page.getByRole('dialog', { name: '新建排课' });
+    await waitForDialogMotion();
     await select(create, '老师', '刘老师');
     await select(create, '课程', course.display_name);
     await create.getByRole('table', { name: '学生', exact: true }).waitFor();

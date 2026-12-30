@@ -1110,12 +1110,6 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
 
   return (
     <StatsPageLayout
-      appliedSummary={[
-        appliedDateRange.map(date => date?.format('YYYY-MM-DD') || '不限').join(' 至 '),
-        appliedYear, appliedSemester, allTeachers.find(t => t.id === appliedTeacherId)?.name,
-        allStudents.find(t => t.id === appliedStudentId)?.name, allInstitutions.find(t => t.id === appliedInstitutionId)?.name,
-        appliedCourseName || (appliedCourseId && courseCatalogOptions.find(c => c.id === appliedCourseId)?.name), ...appliedCourseTypes.map(type => courseTypeNames[type]),
-      ].filter(Boolean).join(' · ')}
       filters={filtersNode}
       metrics={metricsNode}
       lastRefresh={lastRefresh}

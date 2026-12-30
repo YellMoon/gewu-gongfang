@@ -341,8 +341,8 @@ assert(
 );
 
 assert(
-  statsLayout.includes('stats-page-layout__sticky'),
-  'revenue statistics filters and metrics should live in a sticky top section'
+  statsLayout.includes('stats-page-layout__filters') && !statsLayout.includes('stats-page-layout__sticky'),
+  'revenue statistics should keep the filters without a duplicate sticky summary'
 );
 
 assert(

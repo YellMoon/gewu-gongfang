@@ -112,16 +112,17 @@
   pointer-events: none;
 }
 
-.calendar-day-list {
-  margin-inline-start: 5px;
-  padding: 0 3px;
+[data-course-card][aria-pressed="true"] {
+  outline: 2px solid #0958d9;
+  outline-offset: 1px;
+}
+[data-day-menu] {
+  padding: 0;
+  border: 0;
+  font: inherit;
   color: inherit;
   background: transparent;
-  font: inherit;
-  border: 0;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
+  cursor: context-menu;
 }
 
 [data-course-card] { font-variant-numeric: tabular-nums; }

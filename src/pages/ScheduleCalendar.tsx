@@ -2,7 +2,6 @@ import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import {
   Modal, Form, InputNumber, Select, DatePicker, TimePicker, Divider, Card, Button, message, Space, Dropdown, Popover
 } from 'antd';
-import { RedoOutlined, UndoOutlined } from '@ant-design/icons';
 import { createPortal } from 'react-dom';
 import './ScheduleCalendar.css';
 import type { MenuProps } from 'antd';
@@ -142,6 +141,18 @@ export interface ScheduleEvent {
   calculated_teacher_fee?: number;
 }
 
+function HistoryIcon({ redo = false }: { redo?: boolean }) {
+  return (
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+      <path transform={redo ? 'translate(24 0) scale(-1 1)' : undefined}
+        d="M9 4 3 10l6 6M3 10h9c5 0 8 3 9 9" />
+    </svg>
+  );
+}
+
+type SingleSelection = ReturnType<typeof useBatchSelection>['singleSelection'];
+
 interface DailyViewProps {
   todayStr: string;
   day: Dayjs;
@@ -151,6 +162,7 @@ interface DailyViewProps {
   rooms: any[];
   minHour?: number;
   maxHour?: number;
+  singleSelection?: SingleSelection;
   selectedCourseIds?: string[];
   batchPhase?: 'idle' | 'drawing' | 'selected' | 'dragging';
   batchIsCopy?: boolean;
@@ -177,6 +189,7 @@ const DailyView: React.FC<DailyViewProps> = ({
   rooms,
   minHour = 8,
   maxHour = 23,
+  singleSelection,
   selectedCourseIds = [],
   batchPhase = 'idle',
   batchIsCopy = false,
@@ -510,8 +523,11 @@ const DailyView: React.FC<DailyViewProps> = ({
     if (hasDraggedRef.current) {
       e.preventDefault();
       e.stopPropagation();
+      return;
     }
-  }, []);
+    e.currentTarget.focus({ preventScroll: true });
+    singleSelection?.select(schedule.id);
+  }, [singleSelection]);
 
   const handleScheduleDoubleClick = useCallback((e: React.MouseEvent, schedule: ScheduleEvent) => {
     e.preventDefault();
@@ -521,7 +537,19 @@ const DailyView: React.FC<DailyViewProps> = ({
     }
   }, [onDoubleClickSchedule]);
 
-const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
+  const paste = singleSelection?.paste;
+  const pasteItems = paste ? [{
+    key: 'paste', label: '粘贴课程（Ctrl+V）', onClick: () => paste(dateStr),
+  }] : [];
+
+  const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
+  {
+    key: 'copy',
+    label: '复制课程（Ctrl+C）',
+    onClick: () => singleSelection?.copy(schedule.id),
+  },
+  ...pasteItems,
+  { type: 'divider' },
   {
     key: 'delete',
     label: '删除课程',
@@ -592,15 +620,27 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
       >
         <div>{isToday ? '今天 · ' : ''}{weekDayLabels[dayIndex]}{isHoliday ? ` (${holidayName})` : ''}</div>
         <div style={{ fontSize: 12, fontWeight: 'normal', marginTop: 2 }}>
-          {day.format('M月D日')}
-          {needsDayList && <Dropdown trigger={['click']} menu={{items:daySchedules.map(row=>{
-            const room=resolveCalendarRoomDisplay(row,courses.find(item=>item.id===row.course_id)||{},rooms);
-            return {key:row.id,label:[dayjs(row.start_time).format('HH:mm')+'–'+dayjs(row.end_time).format('HH:mm'),row.course_name,room].filter(Boolean).join(' · '),
-              onClick:()=>onDoubleClickSchedule(row)};
-          })}}>
-            <button type="button" className="calendar-day-list" aria-label={dateStr+' 当天课程清单'}
-              onDoubleClick={event=>event.stopPropagation()}>{daySchedules.length} 节</button>
-          </Dropdown>}
+          {needsDayList ? (
+            <Dropdown trigger={['contextMenu']} menu={{ items: [
+              ...pasteItems,
+              ...daySchedules.map(row => {
+                const room = resolveCalendarRoomDisplay(row, courses.find(item => item.id === row.course_id) || {}, rooms);
+                const time = dayjs(row.start_time).format('HH:mm') + '–' + dayjs(row.end_time).format('HH:mm');
+                return { key: row.id, label: [time, row.course_name, room].filter(Boolean).join(' · '),
+                  onClick: () => onDoubleClickSchedule(row) };
+              }),
+            ] }}>
+              <button type="button" data-day-menu="true" title="右键查看当天课程清单"
+                aria-label={dateStr + ' 当天课程清单'} aria-haspopup="menu"
+                onClick={event => {
+                  if (event.detail !== 0) return;
+                  const { left, bottom } = event.currentTarget.getBoundingClientRect();
+                  event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', {
+                    bubbles: true, cancelable: true, clientX: left, clientY: bottom,
+                  }));
+                }}>{day.format('M月D日')}</button>
+            </Dropdown>
+          ) : day.format('M月D日')}
         </div>
       </div>
 
@@ -712,6 +752,8 @@ const getContextMenuItems = (schedule: ScheduleEvent): MenuProps['items'] => [
               >
                 <div
                   data-course-card="true"
+                  aria-pressed={singleSelection?.id === schedule.id}
+                  onContextMenu={() => singleSelection?.select(schedule.id)}
                   role="button" tabIndex={0} title={label} aria-label={label}
                   onKeyDown={event => {
                     if (event.key === 'Enter' || event.key === ' ') {
@@ -942,6 +984,7 @@ interface TwoWeeksViewProps {
   selectedTeacherId: string | undefined;
   courses: Course[];
   rooms: any[];
+  singleSelection?: SingleSelection;
   selectedCourseIds?: string[];
   batchPhase?: 'idle' | 'drawing' | 'selected' | 'dragging';
   batchIsCopy?: boolean;
@@ -965,6 +1008,7 @@ const OneWeekRow: React.FC<{
   schedules: ScheduleEvent[];
   courses: Course[];
   rooms: any[];
+  singleSelection?: SingleSelection;
   selectedCourseIds?: string[];
   batchPhase?: 'idle' | 'drawing' | 'selected' | 'dragging';
   batchIsCopy?: boolean;
@@ -986,6 +1030,7 @@ const OneWeekRow: React.FC<{
   schedules,
   courses,
   rooms,
+  singleSelection,
   selectedCourseIds = [],
   batchPhase = 'idle',
   batchIsCopy = false,
@@ -1038,6 +1083,7 @@ const OneWeekRow: React.FC<{
             rooms={rooms}
             minHour={dynMinHour}
             maxHour={dynMaxHour}
+            singleSelection={singleSelection}
             selectedCourseIds={selectedCourseIds}
             batchPhase={batchPhase}
             batchIsCopy={batchIsCopy}
@@ -1068,6 +1114,7 @@ const TwoWeeksView: React.FC<TwoWeeksViewProps> = ({
   selectedTeacherId,
   courses,
   rooms,
+  singleSelection,
   selectedCourseIds = [],
   batchPhase = 'idle',
   batchIsCopy = false,
@@ -1100,6 +1147,7 @@ const TwoWeeksView: React.FC<TwoWeeksViewProps> = ({
         schedules={filteredSchedules}
         courses={courses}
         rooms={rooms}
+        singleSelection={singleSelection}
         selectedCourseIds={selectedCourseIds}
         batchPhase={batchPhase}
         batchIsCopy={batchIsCopy}
@@ -1122,6 +1170,7 @@ const TwoWeeksView: React.FC<TwoWeeksViewProps> = ({
         schedules={filteredSchedules}
         courses={courses}
         rooms={rooms}
+        singleSelection={singleSelection}
         selectedCourseIds={selectedCourseIds}
         batchPhase={batchPhase}
         batchIsCopy={batchIsCopy}
@@ -1331,7 +1380,7 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
   }, []);
 
   // 鎵归噺閫夋嫨鎷栨嫿锛堜娇鐢ㄥ巻鍙插寘瑁呭洖璋冿級
-  const { batchVisuals, phase: batchPhase, selectedCourseIds, isCopy: batchIsCopy, flashingIds, flashToggle, setSchedules: setBatchSchedules, setCourses: setBatchCourses, setRooms: setBatchRooms } = useBatchSelection(containerRef, currentMonday, setSchedulesWithHistory, (ids: string[]) => {
+  const { batchVisuals, singleSelection, phase: batchPhase, selectedCourseIds, isCopy: batchIsCopy, flashingIds, flashToggle, setSchedules: setBatchSchedules, setCourses: setBatchCourses, setRooms: setBatchRooms } = useBatchSelection(containerRef, currentMonday, setSchedulesWithHistory, (ids: string[]) => {
     const db = (window as any).dbService;
     const stateVisibleIds = new Set(schedules.map(s => s.id));
     const dbMissingIds: string[] = [];
@@ -1370,7 +1419,7 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
     } else {
       message.success(`已删除 ${deletedIds.length} 节课程`);
     }
-  }, (ids: string[]) => handleRefreshSelectedSchedules(ids));
+  }, (ids: string[]) => handleRefreshSelectedSchedules(ids), selectedTeacherId);
 
   // 鈶?鎾ら攢 Ctrl+Z
   const undo = useCallback(() => {
@@ -2099,14 +2148,14 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
                 <Button
                   onClick={undo}
                   disabled={history.past.length === 0}
-                  icon={<UndoOutlined />}
+                  icon={<HistoryIcon />}
                   aria-label="撤销"
                   title="撤销 (Ctrl+Z)"
                 />
                 <Button
                   onClick={redo}
                   disabled={history.future.length === 0}
-                  icon={<RedoOutlined />}
+                  icon={<HistoryIcon redo />}
                   aria-label="重做"
                   title="重做 (Ctrl+Y)"
                 />
@@ -2162,6 +2211,7 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
                   selectedTeacherId={selectedTeacherId}
                   courses={courses}
                   rooms={rooms}
+                  singleSelection={singleSelection}
                   selectedCourseIds={selectedCourseIds}
                   batchPhase={batchPhase}
                   batchIsCopy={batchIsCopy}

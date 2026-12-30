@@ -107,6 +107,11 @@ const data={
     assert((await options('课程名')).every(label=>label.includes('理8班')));
     await page.getByRole('button',{name:'筛选',exact:true}).click();
     await page.waitForFunction(()=>Array.from(document.querySelectorAll('.ant-statistic')).some(el=>el.textContent.includes('应收学费')&&el.textContent.includes('100.00')));
+    assert.equal(await page.locator('.stats-page-layout__sticky').count(), 0);
+    assert.equal(await page.getByRole('button',{name:'修改筛选'}).count(), 0);
+    await page.getByRole('button',{name:'收起筛选条件'}).click();
+    await page.getByRole('button',{name:'展开筛选条件'}).click();
+    assert.equal(await page.getByPlaceholder('开始日期').inputValue(), '2026-09-01');
     const summaries=page.locator('.fee-summaries');
     assert.equal(await summaries.locator('table:visible').count(),2);
     for(const [name,person] of [['机构学生甲','学生'],['教师甲','老师']]) {
