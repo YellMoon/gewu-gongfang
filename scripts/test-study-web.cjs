@@ -77,39 +77,161 @@ async function seedFormulaQuestions(db) {
   await db.exec('SET ROLE gewu_cloud_schedule_reader');
 }
 
-async function run() {
-  const arc = '\\overset{\\frown}{abc}';
-  assert.equal(renderLatex(arc), '<span class="question-formula-arc">abc</span>');
-  assert.equal(renderLegacyRichText(arc), '<span class="question-formula">' + renderLatex(arc) + '</span>');
-  assert.match(renderLatex('\\overset{\\frown}{a_{1}bc}'), /arc">a<sub>1<\/sub>bc/);
-  assert.doesNotMatch(renderLatex('\\overset{\\frown}{<img src=x>}'), /<img/);
-  assert.match(renderLatex('\\overset{x}{y}'), /question-formula-unsupported/);
-  assert.match(renderLatex('\\mathrm{V}'), /question-formula-upright">V/);
-  assert.equal(renderLatex('0.5\\mathrm{\u2009m}').replace(/<[^>]+>/g, ''), '0.5\u2009m');
-  assert.equal(renderLatex('10\\mathrm{\u2009}\\mathrm{cm}^{2}').replace(/<[^>]+>/g, ''), '10\u2009cm2');
-  assert.equal(renderLatex('\\bar{v}'), renderLatex('\\overline{v}'));
-  const eqExamples = [
-    ['{}_{6}^{12}C', /scripts"><sub>6<\/sub><sup>12<\/sup><\/span>C/],
-    ['v^{2}_{0}', /scripts"><sup>2<\/sup><sub>0<\/sub>/],
-    ['\\begin{cases}a\\begin{cases}x\\\\y\\end{cases}\\\\b\\end{cases}',
-      /cases-brace.*cell">a.*cases-brace.*cell">x.*cell">y.*cell">b/],
-    ['\\begin{matrix}x\\&y&z\\end{matrix}', /grid.*cell">x&amp;y.*cell">z/],
-    ['\\mathrm{50\\%}\\#\\#x\\le F', /50%.*##x\u2264 F/],
-    ['\\lim\\limits_{Δt→0}', /limit"><span class="question-formula-function">lim<\/span><sub>Δt→0/],
-    ['\\boxed{W}', /box">W/],
-    ['\\boxed{\\begin{array}{l}a \\\\ b\\end{array}}', /box"><span class="question-formula-grid">.*cell">a.*question-formula-row.*cell">b/],
-    ['\\xrightarrow{\\text{\u7535\u6d41\u505a\u529f}}', /arrow"><span class="question-formula-upright">\u7535\u6d41\u505a\u529f/],
-    ['v_{1}=\\_\\_\\_\\_', /<sub>1<\/sub>=____/],
-    ['E=\\left\\{\\begin{matrix}a \\\\ b\\end{matrix}\\right.', /cases-brace">&#123;.*cell">a.*cell">b.*<\/span>$/],
-    ['\\{a\\}', /^\{a\}$/],
-  ];
-  for (const [latex, pattern] of eqExamples) {
-    const html = renderLatex(latex);
-    assert.match(html, pattern);
-    assert.doesNotMatch(html, /question-formula-unsupported|<table|\\[a-z]+/);
-    assert.equal(renderLegacyRichText('$' + latex + '$'), '<span class="question-formula">' + html + '</span>');
+async function checkQuestionGeometry(page) {
+  // Exercise production rendering and blob replacement with a high-resolution
+  // drawing. Each occurrence of the same asset has its own Word geometry.
+  const route = '**/api/questions/geometry/assets/*';
+  const bytes = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 850;
+    canvas.height = 770;
+    return canvas.toDataURL().split(',')[1];
+  });
+  await page.route(route, request => request.fulfill({ contentType: 'image/png', body: Buffer.from(bytes, 'base64') }));
+  const original = page.viewportSize();
+  try {
+    await page.evaluate(() => {
+      const paragraph = text => ({type:'paragraph',content:[{type:'text',text}]});
+      const doc = (...content) => ({type:'doc',content});
+      const image = (width,height) => ({type:'image',attrs:{assetKey:'d'.repeat(64),width,height}});
+      const table = {type:'table',content:[{type:'tableRow',content:[{type:'tableCell',content:[paragraph('表格')]}]}]};
+      const part = text => doc(paragraph(text),paragraph('另起一段'),table);
+      const sections = {
+        stem:doc(paragraph('题干')),
+        subQuestions:[{label:'（1）',content:part('求速度。'),answer:part('沿斜面。')}],
+        answer:doc(image(122,109),image(688.5,344.25),image('30" onload="alert(1)',-1)),
+      };
+      const article = renderQuestion({id:'geometry',richContent:{version:1,type:'question-document',sections}});
+      article.id='geometry';
+      document.getElementById('results').append(article);
+      article.querySelector('.actions button').click();
+    });
+    await page.waitForFunction(() => document.querySelectorAll('#geometry img').length === 3);
+    for (const width of [320,1366]) {
+      await page.setViewportSize({width,height:780});
+      const report = await page.locator('#geometry').evaluate(article => {
+        const [small, large, invalid] = article.querySelectorAll('img');
+        const [a,b] = [small,large].map(el=>el.getBoundingClientRect());
+        const sameLine = part => {
+          const [first,next,table] = part.children;
+          const range = document.createRange();
+          const y = node => {
+            range.selectNodeContents(node);
+            return range.getBoundingClientRect().top;
+          };
+          return first.firstChild.data === '（1） ' && y(first.firstChild) === y(first.lastChild) &&
+            y(next) > y(first) && next.textContent === '另起一段' && table.textContent === '表格';
+        };
+        return {
+          small:[a.width,a.height], large:[b.width,b.height], cap:large.parentNode.clientWidth,
+          unsafe:invalid.hasAttribute('style') || invalid.hasAttribute('onload'),
+          grouped:sameLine(article.querySelectorAll(':scope > .rich')[1]) &&
+            sameLine(article.querySelectorAll('.solution > .rich')[1]),
+        };
+      });
+      assert.deepEqual(report.small,[122,109]);
+      assert(Math.abs(report.large[0]-Math.min(688.5,report.cap))<1);
+      assert(Math.abs(report.large[0]-2*report.large[1])<1);
+      assert.equal(report.unsafe,false);
+      assert.equal(report.grouped,true);
+    }
+  } finally {
+    await page.unroute(route);
+    await page.locator('#geometry').evaluateAll(nodes => nodes.forEach(node=>node.remove()));
+    await page.setViewportSize(original);
   }
-  assert.doesNotMatch(renderLatex('\\boxed{\\xrightarrow{<img src=x>}}'), /<img/);
+}
+
+// Assert the actual browser result, including local fonts and KaTeX layout.
+// Text comes from the HTML layer (indices and denominators precede upper rows).
+async function checkMathRendering(page) {
+  const arc = '\\overset{\\frown}{abc}';
+  const root = '\\sqrt{\\frac{GM}{R}}';
+  const examples = [
+    [arc, 'abc⌢', '.question-arc-mark'],
+    ['\\overset{\\frown}{a_{1}bc}', 'a1bc⌢', '.question-arc-mark'],
+    ['\\overset{x}{y}', 'yx', '.op-limits'],
+    ['\\mathrm{V}', 'V', '.mathrm'],
+    ['0.5\\mathrm{\u2009m}', '0.5m', '.mspace'],
+    ['10\\mathrm{\u2009}\\mathrm{cm}^{2}', '10cm2', '.mspace'],
+    ['\\bar{v}', 'vˉ', '.accent-body'],
+    ['\\overline{v}', 'v', '.overline-line'],
+    ['{}_{6}^{12}C', '612C', '.msupsub'],
+    ['v^{2}_{0}', 'v02', '.msupsub'],
+    ['\\begin{cases}a\\begin{cases}x\\\\y\\end{cases}\\\\b\\end{cases}', /a\{xyb$/, '.mtable .mtable'],
+    ['\\begin{matrix}x\\&y&z\\end{matrix}', 'x&yz', '.mtable'],
+    ['\\mathrm{50\\%}\\#\\#x\\le F', '50%##x≤F', '.mathrm'],
+    ['\\lim\\limits_{Δt→0}', 'Δt→0lim', '.op-limits'],
+    ['\\boxed{W}', 'W', '.fbox'],
+    ['\\boxed{\\begin{array}{l}a \\\\ b\\end{array}}', 'ab', '.mtable'],
+    ['\\xrightarrow{\\text{电流做功}}', '电流做功', '.x-arrow'],
+    ['v_{1}=\\_\\_\\_\\_', 'v1=____', '.msupsub'],
+    ['E=\\left\\{\\begin{matrix}a \\\\ b\\end{matrix}\\right.', 'E={ab', '.mtable'],
+    ['\\{a\\}', '{a}', '.mathnormal'],
+    ['\\vec{F}', 'F', '.accent-body svg path', 'F'],
+    [root, 'RGM', '.sqrt .mfrac .frac-line', 'RGM'],
+    ['t_1=\\frac{v_0}{g}=\\frac{v_0R^2}{GM}', 't1=gv0=GMv0R2', '.mfrac', 'tgvGMvR'],
+  ];
+  for (const latex of [arc, root]) assert.equal(renderLegacyRichText(latex), renderLatex(latex));
+  const html = examples.map(([latex]) => {
+    const markup = renderLatex(latex);
+    assert.equal(renderLegacyRichText('$' + latex + '$'), markup, latex);
+    return markup;
+  });
+  const hostile = [
+    '\\overset{\\frown}{<img src=x>}', '\\boxed{\\xrightarrow{<img src=x>}}',
+    '\\href{https://external.invalid/}{x}', '\\includegraphics{https://external.invalid/x}',
+    '"><img src=x onerror="alert(1)">',
+  ].map(latex => renderLatex(latex)).join('');
+  assert.doesNotMatch(hostile, /<img|<a\b/i);
+  const result = await page.evaluate(async ({html, selectors, hostile}) => {
+    const holder = rich(html.join('') + hostile, 'questions/formulas');
+    document.getElementById('results').append(holder);
+    try {
+      await document.fonts.ready;
+      const formulas = [...holder.querySelectorAll('.question-formula')];
+      const rows = selectors.map((selector, i) => {
+        const node = formulas[i];
+        const content = node.querySelector('.katex-html');
+        const vars = [...node.querySelectorAll('.mathnormal')];
+        const unit = node.querySelector('.mathrm');
+        const space = node.querySelector('.mspace');
+        return {
+          latex: node.dataset.latex,
+          text: content?.textContent.replace(/[\s\u200b]/g, ''),
+          rendered: !!node.querySelector(selector) && !node.querySelector('.katex-error'),
+          italic: vars.filter(el => {
+            const style = getComputedStyle(el);
+            return style.fontStyle === 'italic' && style.fontFamily.includes('KaTeX_Math');
+          }).map(el => el.textContent).join(''),
+          upright: !unit || getComputedStyle(unit).fontStyle === 'normal',
+          spaced: !!space && parseFloat(getComputedStyle(space).marginRight) > 0,
+        };
+      });
+      const radical = holder.querySelector('.sqrt svg')?.getBoundingClientRect();
+      return {
+        rows, radical: radical?.width > 0 && radical.height > 0,
+        unsafe: !!holder.querySelector('img,a[href],script,[onerror]'),
+        loaded: [...document.fonts].some(f => f.family === 'KaTeX_Math' && f.status === 'loaded'),
+      };
+    } finally { holder.remove(); }
+  }, {html, selectors:examples.map(row => row[2]), hostile});
+  assert.equal(result.unsafe, false);
+  assert.equal(result.loaded, true, 'KaTeX_Math must be loaded, not a fallback font');
+  for (const [i, [latex, text, selector, italic]] of examples.entries()) {
+    const row = result.rows[i];
+    assert.equal(row.latex, latex);
+    assert.equal(row.rendered, true, latex + ' missing ' + selector);
+    if (text instanceof RegExp) assert.match(row.text, text, latex);
+    else assert.equal(row.text, text, latex);
+    if (italic) assert.equal(row.italic, italic, latex);
+    assert.equal(row.upright, true, latex);
+    if (selector === '.mspace') assert.equal(row.spaced, true, latex);
+  }
+  assert.equal(result.radical, true, root);
+}
+
+async function run() {
   const { db, options } = await studyFixture();
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'gewu-study-web-'));
   const errors = [];
@@ -176,6 +298,24 @@ async function run() {
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
     page.on('pageerror', error => errors.push(error.message));
+    const mathAssets = new Set();
+    const origin = new URL(web).origin;
+    await context.route(/^https?:/, route => {
+      const url = new URL(route.request().url());
+      if (url.origin === origin) return route.continue();
+      errors.push('External request ' + url.origin);
+      return route.abort();
+    });
+    context.on('console', message => {
+      if (/content security policy/i.test(message.text())) {
+        const {url, lineNumber} = message.location();
+        errors.push(url + ':' + lineNumber + ' ' + message.text());
+      }
+    });
+    context.on('response', response => {
+      const {pathname} = new URL(response.url());
+      if (pathname.includes('/study/math/') && response.ok()) mathAssets.add(pathname.split('/').pop());
+    });
     let rangeResponse = false;
     page.on('response', response => {
       if (response.url().endsWith('/video') && response.status() === 206) rangeResponse = true;
@@ -285,23 +425,32 @@ async function run() {
     };
     const checkAccents = async () => {
       await search('导线 磁场');
-      await page.locator('.question-formula-arc').waitFor();
+      await page.locator('.question-arc-mark').waitFor({ state:'attached' });
       assert.equal(await page.locator('article').count(), 2);
-      assert.equal(await page.locator('.question-formula-unsupported').count(), 0);
-      assert.deepEqual(await page.locator('.question-formula-arc, .question-formula-overline').allTextContents(), ['abc','v','v']);
-      assert.equal(await page.locator('article .options sup').innerText(), '2');
-      assert.equal(await page.locator('.question-formula-overline var').count(), 2);
-      assert.equal(await page.locator('var').filter({hasText:/^BL$/}).count(), 1);
-      assert.equal(await page.locator('.question-formula-arc').evaluate(node => getComputedStyle(node).fontStyle), 'italic');
-      const marks = await page.locator('.question-formula-arc, .question-formula-overline').evaluateAll(nodes => nodes.map(node => {
-        const style = getComputedStyle(node, '::before');
-        return {
-          stroke: parseFloat(style.borderTopWidth) >= 1 && style.borderTopStyle === 'solid',
-          curved: parseFloat(style.borderTopLeftRadius) > 0,
-          spansBase: Math.abs(parseFloat(style.width) - node.getBoundingClientRect().width) < 1,
-        };
-      }));
-      assert.deepEqual(marks, [true, false, false].map(curved => ({stroke:true,curved,spansBase:true})));
+      assert.equal(await page.locator('article .katex-error').count(), 0);
+      const scripts = await page.locator('article .options .msupsub').allTextContents();
+      assert.deepEqual(scripts.map(s => s.replace(/\u200b/g, '')), ['a','2']);
+      const report = await page.locator('article .question-formula').evaluateAll(async formulas => {
+        await document.fonts.ready;
+        return formulas.map(node => {
+          const italic = [...node.querySelectorAll('.mathnormal')].filter(el =>
+            getComputedStyle(el).fontStyle === 'italic').map(el => el.textContent).join('');
+          const arc = node.querySelector('.question-arc-mark');
+          const line = node.querySelector('.overline-line');
+          const style = arc ? getComputedStyle(arc, '::after') : line && getComputedStyle(line);
+          const base = arc ? arc.previousElementSibling : line?.parentElement.previousElementSibling;
+          const accent = style && {
+            stroke: arc ? parseFloat(style.borderTopWidth) >= 1 && style.borderTopStyle === 'solid' :
+              parseFloat(style.borderBottomWidth) > 0 && style.borderBottomStyle === 'solid',
+            curved: parseFloat(style.borderTopLeftRadius) > 0,
+            spansBase: Math.abs(parseFloat(style.width) - base.getBoundingClientRect().width) < 1,
+          };
+          return {italic, accent};
+        });
+      });
+      assert.deepEqual(report.map(row => row.italic).sort(), ['Oabc','abc','R','b','φaBRω','EBLv','v','L'].sort());
+      assert.deepEqual(report.map(row => row.accent).filter(Boolean),
+        [true, false, false].map(curved => ({stroke:true, curved, spansBase:true})));
     };
     const expectStatus = async (route, status) => {
       const response = await page.request.get(web + route);
@@ -310,7 +459,10 @@ async function run() {
 
     // The lesson's Shanghai date must stay correct in a different timezone.
     await page.clock.setFixedTime(new Date('2026-12-26T04:00Z'));
-    await page.goto(web.slice(0, -1));
+    const landing = await page.goto(web.slice(0, -1));
+    const csp = landing.headers()['content-security-policy'];
+    assert.match(csp, /style-src 'self'(?:;|$)/);
+    assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/);
     assert.equal(page.url(), web);
     await page.waitForSelector('#login');
     await expectStatus('calendar-mountains.png', 200);
@@ -385,6 +537,11 @@ async function run() {
     assert.deepEqual(await values('year'), ['2025']);
     await resetFilters();
     await checkAccents();
+    await checkMathRendering(page);
+    for (const file of ['katex.min.js', 'physics.js', 'katex.min.css', 'KaTeX_Math-Italic.woff2']) {
+      assert(mathAssets.has(file), 'Missing local asset ' + file);
+    }
+    await checkQuestionGeometry(page);
     await search('斜面 摩擦力');
     assert.equal(await page.locator('article').count(), 1);
     assert.doesNotMatch(await page.locator('#query').getAttribute('placeholder'), /讲义/);
@@ -466,7 +623,7 @@ async function run() {
     assert.equal(await secondTab.locator('article, video, .lesson').count(), 0);
     await secondTab.close();
     assert.deepEqual(errors, []);
-    console.log('Study web passed: HTTPS, roles, profile, cascading filters, multi-keyword search, owner lecture labels, calendar, 92 MiB LAN MP4 Range and storage agent.');
+    console.log('Study web passed: HTTPS, roles, profile, cascading filters, multi-keyword search, owner lecture labels, local KaTeX, strict CSP, Word images, inline subquestions, calendar, 92 MiB LAN MP4 Range and storage agent.');
   } finally {
     stopped = true;
     await pump;

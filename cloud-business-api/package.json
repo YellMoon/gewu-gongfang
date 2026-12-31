@@ -1,7 +1,7 @@
 {
   "name": "gewu-cloud-business-api",
   "private": true,
-  "version": "10.3.0",
+  "version": "10.3.1",
   "devDependencies": {
     "@electric-sql/pglite": "0.3.14"
   },
@@ -40,6 +40,7 @@
     "iconv-lite": "0.7.2",
     "imapflow": "2.2.10",
     "jszip": "3.10.1",
+    "katex": "0.16.47",
     "mathjax-full": "3.2.2",
     "officecrypto-tool": "0.0.19",
     "pdfjs-dist": "6.4.299",

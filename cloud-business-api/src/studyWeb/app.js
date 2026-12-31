@@ -28,6 +28,7 @@ function icon(name) {
     viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7,
     'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
   })) svg.setAttribute(key, value);
+  svg.classList.add('study-icon');
   svg.append(path);
   return svg;
 }
@@ -350,7 +351,7 @@ function toggleVideo(article, control, path) {
   panel.scrollIntoView({ block: 'nearest' });
 }
 
-async function loadImage(placeholder, path, alt, signal) {
+async function loadImage(placeholder, path, alt, signal, width, height) {
   try {
     for (let attempt = 0; attempt < 6; attempt++) {
       if (signal.aborted) return;
@@ -370,6 +371,14 @@ async function loadImage(placeholder, path, alt, signal) {
       imageUrls.add(url);
       const img = el('img');
       img.alt = alt || '题图';
+      if (width > 0 && width <= 10000) {
+        // Preserve fractional Word dimensions as max-width shrinks the drawing.
+        img.style.width = width + 'px';
+        if (height > 0 && height <= 10000) {
+          img.style.aspectRatio = width + ' / ' + height;
+          img.style.objectFit = 'fill';
+        }
+      }
       img.onload = () => placeholder.replaceWith(img);
       img.onerror = () => { placeholder.textContent = '题图加载失败，点击重试'; };
       img.src = url;
@@ -380,54 +389,62 @@ async function loadImage(placeholder, path, alt, signal) {
 }
 
 // The shared renderer emits HTML. Only reconstruct its document elements and
-// formula classes, never imported links, CSS, event attributes or media URLs.
+// formula source, never imported links, CSS, event attributes or media URLs.
 const allowedTags = new Set('p br strong b em i u s sub sup ul ol li blockquote code pre hr table thead tbody tr td th span h1 h2 h3 h4 h5 h6'.split(' '));
 function rich(html, path) {
   const holder = el('div', 'rich');
   const template = el('template');
-  template.innerHTML = html || '';
+  // The document renderer emits escaped text and double-quoted attributes.
+  // Discard inline formatting before even the inert parse (strict style CSP).
+  template.innerHTML = (html || '').replace(/ style="[^"]*"/g, '');
   const { signal } = searchRequest;
-  function copy(source, target, math = false) {
+  function copy(source, target) {
     for (const child of source.childNodes) {
       if (child.nodeType === Node.TEXT_NODE) {
-        // Keep written precision and existing quantity/unit boundaries. Only
-        // italicize individual symbols in math runs, never the whole formula.
         const value = child.data.replace(/(\d) +(?=(?:[kMGTmμµnpc]?(?:mol|Hz|Pa|m|g|s|A|K|N|J|W|V|Ω|F|H|C|T|L)|°C)(?![A-Za-z]))/g, '$1\u00a0');
-        if (math && !/\d\s*[α-ωA-Za-z]/.test(value)) {
-          // A product can be split by an accent or exponent: BL + v-bar, BR + squared.
-          const product = child.nextSibling?.matches?.('.question-formula-overline, sup');
-          for (const part of value.split(/([A-Za-zα-ω]+)/)) {
-            const variable = /^[A-Za-zα-ω]$/.test(part) || (product && /^[A-Z]+$/.test(part) && value.endsWith(part));
-            if (part) target.append(variable ? el('var', '', part) : part);
-          }
-        } else target.append(value);
+        target.append(value);
         continue;
       }
       const tag = child.localName;
       if (tag === 'img') {
         const key = /^question-asset:\/\/([a-f0-9]{64})$/i.exec(child.getAttribute('src'))?.[1];
         if (!key) continue;
+        const width = Number(child.getAttribute('width'));
+        const height = Number(child.getAttribute('height'));
         const placeholder = button('正在加载题图…', async () => {
           placeholder.disabled = true;
           placeholder.textContent = '正在加载题图…';
-          await loadImage(placeholder, path + '/assets/' + encodeURIComponent(key), child.alt, signal);
+          await loadImage(placeholder, path + '/assets/' + encodeURIComponent(key), child.alt, signal, width, height);
           placeholder.disabled = false;
         }, 'bare');
         target.append(placeholder);
         placeholder.click();
+      } else if (tag === 'span' && child.className === 'question-formula' && child.hasAttribute('data-latex')) {
+        const latex = child.getAttribute('data-latex');
+        const node = el('span', 'question-formula');
+        node.dataset.latex = latex;
+        if (!latex.trim()) {
+          node.textContent = '[公式待补全]';
+          node.setAttribute('role', 'status');
+          target.append(node);
+          continue;
+        }
+        try {
+          window.physicsKaTeX.renderQuestionMath(window.katex, node, latex);
+        } catch {
+          node.textContent = latex;
+        }
+        target.append(node);
       } else if (allowedTags.has(tag)) {
         const node = el(tag);
-        if (/^question-formula(?:-[a-z-]+)?$/.test(child.className)) node.className = child.className;
         if (tag === 'td' || tag === 'th') {
           node.colSpan = child.colSpan;
           node.rowSpan = child.rowSpan;
         }
         if (tag === 'ol') node.start = child.start;
-        const formula = node.className === 'question-formula' || math;
-        copy(child, node, formula && !['sup', 'sub', 'strong', 'em'].includes(tag)
-          && !['question-formula-function', 'question-formula-unsupported', 'question-formula-upright'].includes(node.className));
+        copy(child, node);
         target.append(node);
-      } else if (tag === 'a') copy(child, target, math);
+      } else if (tag === 'a') copy(child, target);
     }
   }
   copy(template.content, holder);
@@ -448,6 +465,16 @@ function appendLecturePlacements(article, placements) {
   }
 }
 
+function numberedPart(label, content, path) {
+  const body = rich(content, path);
+  // A label outside the paragraph creates an anonymous line of its own.
+  // Avoid pulling a label into an unrelated table cell or later paragraph.
+  const first = body.firstChild;
+  const target = first?.nodeName === 'P' ? first : body;
+  target.prepend(label + ' ');
+  return body;
+}
+
 function renderQuestion(question) {
   const path = 'questions/' + encodeURIComponent(question.id);
   const display = window.questionDisplay.createQuestionDisplay(question);
@@ -465,9 +492,7 @@ function renderQuestion(question) {
     article.append(options);
   }
   for (const part of display.subQuestions) {
-    const body = rich(part.content, path);
-    body.prepend(part.label + ' ');
-    article.append(body);
+    article.append(numberedPart(part.label, part.content, path));
   }
   const actions = el('div', 'actions');
   if (window.questionDisplay.hasQuestionAnswerContent(display)) {
@@ -477,7 +502,7 @@ function renderQuestion(question) {
       if (!solution.hasChildNodes()) {
         if (display.answer) solution.append(el('h3', '', '答案'), rich(display.answer, path));
         for (const part of display.subQuestions) {
-          if (part.answer) solution.append(el('h3', '', part.label), rich(part.answer, path));
+          if (part.answer) solution.append(numberedPart(part.label, part.answer, path));
         }
         if (display.explanation) solution.append(el('h3', '', '解析'), rich(display.explanation, path));
       }

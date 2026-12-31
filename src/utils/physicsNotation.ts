@@ -444,61 +444,16 @@ function escapeRegex(s: string): string {
 // 八、KaTeX 宏辅助
 // ============================================================
 
-/**
- * 生成 KaTeX 宏定义字符串，可用于 \gdef。
- * 例如在 KaTeX options.macros 中使用。
- */
-export const PHYSICS_KATEX_GLOBAL_MACROS: Record<string, string> = {
-  // 向量
-  '\\vect': '\\boldsymbol{#1}',
-  // 微分符号（正体 d）
-  '\\dd': '\\,\\mathrm{d}',
-  '\\DD': '\\mathrm{d}',
-  // 偏微分
-  '\\pp': '\\partial',
-  // 自然常数（正体）
-  '\\eu': '\\mathrm{e}',
-  // 虚数单位（正体）
-  '\\iu': '\\mathrm{i}',
-  // 常见复合单位
-  '\\unitms': '\\mathrm{m \\cdot s^{-1}}',
-  '\\unitkmh': '\\mathrm{km \\cdot h^{-1}}',
-  '\\unitNs': '\\mathrm{N \\cdot s}',
-  '\\unitJkg': '\\mathrm{J \\cdot kg^{-1}}',
-  '\\unitWmK': '\\mathrm{W \\cdot m^{-1} \\cdot K^{-1}}',
-  // 增量（正体 Δ）
-  '\\Dl': '\\mathrm{\\Delta}',
-  // 平均值
-  '\\avg': '\\overline{#1}',
-};
-
-/**
- * 为 KaTeX renderToString 生成带物理学科全局宏的 options。
- */
-export function createKaTeXPhysicsOptions(displayMode: boolean) {
-  return {
-    displayMode,
-    throwOnError: false,
-    strict: false as const,
-    output: 'html' as const,
-    // Keep ordinary fraction terms at the surrounding formula size. KaTeX's
-    // native display fraction recalculates the rule and vertical clearances
-    // while displayMode still controls whether the formula owns a whole row.
-    // Word also supplies narrow unit spacing as a literal THIN SPACE.
-    // KaTeX lacks glyph metrics for it, so use its native thin math space.
-    macros: { ...PHYSICS_KATEX_GLOBAL_MACROS, '\\frac': '\\dfrac', '\u2009': '\\,' },
-  };
-}
-
-// KaTeX typesets \frown as a fixed-width relation, even above a long arc.
-// Only decorate the upper mark. Keep the original formula for edits and export.
+// Web and desktop share the same physics macros and arc decoration.
+const physicsKaTeX = require('../../shared/physicsKaTeX');
+export const PHYSICS_KATEX_GLOBAL_MACROS: Record<string, string> = physicsKaTeX.PHYSICS_KATEX_GLOBAL_MACROS;
+export const createKaTeXPhysicsOptions: (displayMode: boolean) => {
+  displayMode: boolean;
+  throwOnError: boolean;
+  strict: false;
+  output: 'html';
+  macros: Record<string, string>;
+} = physicsKaTeX.createKaTeXPhysicsOptions;
 export function stretchQuestionArcs(latex: string, html: string): string {
-  if (!/\\overset\s*\{\s*\\frown\s*\}/.test(latex) || !html.includes('⌢') || typeof DOMParser === 'undefined') return html;
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  doc.querySelectorAll('.op-limits > .vlist-t > .vlist-r > .vlist > span:last-child').forEach(mark => {
-    if (mark.textContent === '⌢' && mark.querySelector(':scope > .sizing')) {
-      mark.classList.add('question-arc-mark');
-    }
-  });
-  return doc.body.innerHTML;
+  return physicsKaTeX.stretchQuestionArcs(latex, html, globalThis.DOMParser);
 }

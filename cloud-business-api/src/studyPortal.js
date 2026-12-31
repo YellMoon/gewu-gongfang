@@ -1,5 +1,6 @@
 'use strict';
 const filters = require('./studyQuestionFilters');
+const { studyMathAsset } = require('./studyMathAssets');
 const fs = require('node:fs');
 const path = require('node:path');
 const express = require('express');
@@ -59,6 +60,11 @@ function registerStudyPortal({app,query,tenantId,owner,desktopContext,questionAs
     if (!['GET','HEAD'].includes(req.method) && (req.get('X-Study-Request') !== '1' || !req.is('application/json')
       || (req.get('origin') && req.get('origin') !== 'https://' + req.get('host')))) throw failure(403,'请从本站访问');
     next();
+  });
+  web.get(/^\/math\/(.+)$/,async (req,res) => {
+    const asset = await studyMathAsset('math/' + req.params[0]);
+    if (!asset) return res.sendStatus(404);
+    res.type(asset.contentType).send(asset.body);
   });
   web.get('/question-display.js',(req,res)=>res.type('js').send(
     '(function(){const module={exports:{}};\n' + display + '\nwindow.questionDisplay=module.exports;})();'));

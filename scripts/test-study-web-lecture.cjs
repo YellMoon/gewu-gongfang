@@ -1,6 +1,6 @@
 'use strict';
 
-// node scripts/test-study-web-lecture.cjs <lecture.docx | parsed.json | ->
+// node scripts/test-study-web-lecture.cjs <lecture.docx | parsed.json | - | --symbols>
 // '-' accepts JSON via stdin. A flat array of { canonical_latex } checks only
 // the supplied formulas; parse_word output also exercises all question images.
 // All HTTP requests are intercepted. No login, network, or disk fixtures needed.
@@ -9,12 +9,36 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { chromium } = require('playwright');
+const katex = require('katex');
+assert.equal(require('../cloud-business-api/package.json').dependencies.katex, katex.version,
+  'The portal and desktop must ship the same KaTeX release');
+const { createKaTeXPhysicsOptions } = require('../shared/physicsKaTeX');
+const { studyMathAsset } = require('../cloud-business-api/src/studyMathAssets');
 
 const root = path.resolve(__dirname, '..');
 const site = path.join(root, 'cloud-business-api/src/studyWeb');
+// The nine Word equation samples are isolated rendering cases, not questions
+// to import. Keep them out of the full lecture's counts and answer matching.
+function symbolSamples() {
+  return [
+    String.raw`\lim\limits_{Δt→0}`,
+    String.raw`E_{感}=\left\{\begin{matrix}\frac{k}{2}r(r<a) \\ \frac{ka^{2}}{2r}(r\ge a)\end{matrix}\right.`,
+    String.raw`\boxed{\begin{array}{l}其他形式 \\ 的能量\end{array}}`,
+    String.raw`\xrightarrow{\text{克服安培力做功}}`,
+    String.raw`\boxed{电能}`,
+    String.raw`\xrightarrow{\text{电流做功}}`,
+    String.raw`\boxed{\begin{array}{l}焦耳热或其他 \\ 形式的能量\end{array}}`,
+    String.raw`\begin{cases}v_{1}＝\_\_\_\_\_\_\_\_ \\ v_{2}＝\_\_\_\_\_\_\_\_\end{cases}`,
+    String.raw`\begin{cases}a_{1}＝\_\_\_\_\_\_ \\ a_{2}＝\_\_\_\_\_\_ \\ I＝\_\_\_\_\_\_\end{cases}`,
+  ].map(canonical_latex => ({ canonical_latex }));
+}
+
 function parseDocument(file) {
+  if (file === '--symbols') return symbolSamples();
   if (file === '-' || /\.json$/i.test(file)) return JSON.parse(fs.readFileSync(file === '-' ? 0 : file, 'utf8').replace(/^\uFEFF/, ''));
-  const child = spawnSync(path.join(root, 'runtime/python/python.exe'), [
+  const bundled = path.join(root, 'runtime/python/python.exe');
+  const python = process.env.GEWU_PYTHON || (fs.existsSync(bundled) ? bundled : 'python');
+  const child = spawnSync(python, ['-B', '-X', 'utf8',
     path.join(root, 'modules/question-bank/parsers/parse_word.py'), path.resolve(file), 'lecture',
   ], {
     windowsHide: true, encoding: 'utf8', maxBuffer: 300 * 1024 * 1024, timeout: 240000,
@@ -38,29 +62,93 @@ function fixture(input) {
   });
 }
 
-// Independent text and structure expectations for the Word physics corpus.
-// An unrecognized command is a test failure, not a stripped token.
-function expected(latex) {
+// Render the source with the desktop package in Node. The page under test
+// independently uses the minified browser build via the local asset handler.
+function desktopFormula(latex) {
   assert(latex && !/[_^]\{\s*\}/.test(latex), 'Empty formula or script');
-  const symbols = { times: '×', prime: '′', sqrt: '√', ge: '≥', to: '→', vec: '\u20d7', lim: 'lim', _: '_', '{': '{', '}': '}' };
-  Object.assign(symbols, { '%': '%', '#': '#', le: '\u2264', pm: '\u00b1', infty: '\u221e', sum: '\u2211',
-    cdot: '\u00b7', cos: 'cos', sin: 'sin', tan: 'tan' });
-  const formatting = /^(?:left|right|overline|bar|overset|frown|mathrm|text|operatorname|frac|limits|boxed|xrightarrow|\\)$/;
-  const count = pattern => (latex.match(pattern) || []).length;
-  const text = latex.replace(/\\begin\{cases\}/g, '\\{').replace(/\\begin\{array\}\{[clr|]+\}/g, '')
-    .replace(/\\(?:begin|end)\{(?:cases|array|matrix|aligned)\}|\\(?:left|right)\./g, '')
-    .replace(/\\sqrt\[([^\]]+)\]/g, '$1\\sqrt')
-    .replace(/\\vec\{([^{}]*)\}/g, '$1\u20d7')
-    .replace(/\\([a-zA-Z]+|.)|[{}_^&]/g, (_, key) => {
-      if (!key || formatting.test(key)) return '';
-      assert(Object.hasOwn(symbols, key), 'No audit reference for ' + key);
-      return symbols[key];
-    });
-  return [
-    text.replace(/[ \n\t\r\u00a0]/g, ''), count(/(?<!\\)_/g), count(/\^|\\sqrt\[/g),
-    count(/\\frac/g), count(/\\sqrt/g), count(/\\overset/g), count(/\\(?:bar|overline)/g),
-    count(/\\boxed/g), count(/\\xrightarrow/g), count(/\\limits/g), count(/\\begin\{(?:array|matrix|cases|aligned)\}/g),
-  ];
+  return katex.renderToString(latex, {
+    ...createKaTeXPhysicsOptions(false), trust: false, throwOnError: true,
+  });
+}
+
+// Executed in Chromium. Normalize browser serialization of style attributes
+// before comparing glyphs, layout, SVG paths and all nested formula classes.
+async function checkPage({ desktop, expectedRows }) {
+  await document.fonts.ready;
+  const all = (node, selector) => [...node.querySelectorAll(selector)];
+  const visible = node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+    && node.getBoundingClientRect().width > 0 && node.getBoundingClientRect().height > 0;
+  const issues = new Set();
+  const signature = node => {
+    if (node.nodeType === Node.TEXT_NODE) return node.data;
+    const attrs = [...node.attributes]
+      .filter(a => !(a.name === 'class' && !a.value) && !(a.name === 'xmlns' && a.value === node.namespaceURI))
+      .map(a => [a.name, a.name === 'style' ? node.style.cssText : a.value]).sort();
+    return [node.namespaceURI, node.localName, attrs, [...node.childNodes].map(signature)];
+  };
+  const reference = new Map(desktop.map(([latex, html]) => {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const math = template.content.querySelector('.katex');
+    if (/\\overset\s*\{\s*\\frown\s*\}/.test(latex)) {
+      for (const mark of all(math, '.op-limits > .vlist-t > .vlist-r > .vlist > span:last-child')) {
+        if (mark.textContent === '⌢' && mark.querySelector(':scope > .sizing')) mark.classList.add('question-arc-mark');
+      }
+    }
+    return [latex, JSON.stringify(signature(math))];
+  }));
+  const articles = all(document, '#results article');
+  if (articles.length !== expectedRows.length) issues.add('Article count changed');
+  if (document.documentElement.scrollWidth > window.innerWidth + 1) issues.add('Viewport overflow');
+  let matched = 0, scrollable = 0;
+  articles.forEach((article, i) => {
+    const formulas = all(article, '.question-formula');
+    const sources = formulas.map(e => e.dataset.latex).sort();
+    const fail = reason => issues.add('Row ' + (i + 1) + ': ' + reason);
+    if (JSON.stringify(sources) !== JSON.stringify(expectedRows[i])) fail('formula sources or count differ');
+    for (const e of formulas) {
+      const math = e.querySelector('.katex');
+      if (!math || e.querySelectorAll('.katex').length !== 1 || e.querySelector('.katex-error')) {
+        fail('missing or broken KaTeX');
+        continue;
+      }
+      if (!visible(e) || !visible(math)) fail('invisible formula');
+      if (e.textContent !== math.textContent) fail('text outside KaTeX');
+      for (const glyph of all(math, 'svg, .fbox, span:not(:has(*))')) {
+        // The stretched arc replaces its original fixed-width glyph with a CSS curve.
+        if (glyph.closest('.question-arc-mark')) continue;
+        if (!glyph.matches('svg, .fbox') && !glyph.textContent.replace(/[\s\u200b]/g, '')) continue;
+        if (!visible(glyph)) fail('hidden formula content');
+        if (glyph.matches('.fbox') && !parseFloat(getComputedStyle(glyph).borderTopWidth)) fail('missing box');
+      }
+      // render() can create adjacent one-character nodes, e.g. for lim.
+      const copy = math.cloneNode(true);
+      copy.normalize();
+      if (JSON.stringify(signature(copy)) === reference.get(e.dataset.latex)) matched++;
+      else fail('desktop KaTeX mismatch for ' + String(e.dataset.latex).slice(0, 60));
+      for (const node of all(math, '.mathnormal')) {
+        if (!node.textContent.trim()) continue;
+        const css = getComputedStyle(node);
+        if (!visible(node) || !css.fontFamily.includes('KaTeX_Math') || css.fontStyle !== 'italic') fail('variable font');
+      }
+      for (const mark of all(math, '.question-arc-mark')) {
+        if (!parseFloat(getComputedStyle(mark, '::after').borderTopWidth)) fail('missing arc');
+      }
+      for (const rule of all(math, '.frac-line, .overline-line')) {
+        if (!parseFloat(getComputedStyle(rule).borderBottomWidth)) fail('missing rule');
+      }
+    }
+    for (const block of all(article, '.rich, .question-formula')) {
+      if (block.scrollWidth <= block.clientWidth + 1) continue;
+      const overflow = getComputedStyle(block).overflowX;
+      if (['hidden', 'clip'].includes(overflow)) fail('clipped content');
+      if (['auto', 'scroll'].includes(overflow)) scrollable++;
+    }
+  });
+  const images = all(document, '#results img').filter(img => img.complete && img.naturalWidth && visible(img)).length;
+  const fonts = [...document.fonts].filter(f => f.family.includes('KaTeX') && f.status === 'loaded');
+  if (!fonts.length) issues.add('No local KaTeX font loaded');
+  return { issues: [...issues], images, matched, scrollable, fonts: fonts.length };
 }
 
 function imageRefs(node, found) {
@@ -71,13 +159,17 @@ function imageRefs(node, found) {
 async function audit(input) {
   const questions = fixture(input);
   const assets = new Map(), refs = [], errors = [], fetched = [];
+  const desktop = new Map();
   const expectedRows = questions.map(q => {
     for (const asset of q.assets || []) {
       if (asset.mime_type.startsWith('image/')) assets.set(asset.content_hash, asset);
     }
     imageRefs(q.rich_content, refs);
     delete q.assets;
-    return (q.formulas || []).map(f => JSON.stringify(expected(f.canonical_latex))).sort();
+    return (q.formulas || []).map(({ canonical_latex: latex }) => {
+      if (!desktop.has(latex)) desktop.set(latex, desktopFormula(latex));
+      return latex;
+    }).sort();
   });
   const formulas = expectedRows.flat().length;
   assert(formulas > 0);
@@ -85,17 +177,28 @@ async function audit(input) {
   const display = fs.readFileSync(path.join(root, 'shared/studyQuestionDisplay.js'), 'utf8');
   const browser = await chromium.launch({ headless: true });
   try {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
     page.on('pageerror', e => errors.push(e.message));
-    await page.route('**/*', route => {
+    await page.context().route('**/*', async route => {
       const url = new URL(route.request().url()), name = url.pathname.slice(1);
-      if (url.origin !== 'https://lecture.invalid') return route.abort();
+      if (url.origin !== 'https://lecture.invalid') {
+        errors.push('Unexpected request to ' + url.origin);
+        return route.abort();
+      }
+      if (name.startsWith('math/')) {
+        const asset = await studyMathAsset(name);
+        if (asset) return route.fulfill(asset);
+        errors.push('Missing asset ' + name);
+        return route.abort();
+      }
       if (['', 'style.css', 'app.js'].includes(name)) return route.fulfill({ path: path.join(site, name || 'index.html') });
       if (name === 'question-display.js') return route.fulfill({
         contentType: 'application/javascript', body: '(function(){const module={exports:{}};\n' + display + '\nwindow.questionDisplay=module.exports;})();',
       });
       if (name === 'api/me') return route.fulfill({ json: { ok: true, user: { login: 'test', role: 'student' } } });
-      if (name === 'api/questions') return route.fulfill({ json: { ok: true, questions, hasMore: false } });
+      const filters = { year: [], grade: [], term: [], topic: [], kind: [], number: [] };
+      if (name === 'api/question-filters') return route.fulfill({ json: { ok: true, filters } });
+      if (name === 'api/questions') return route.fulfill({ json: { ok: true, filters, questions, hasMore: false } });
       const key = name.match(/^api\/questions\/[^/]+\/assets\/([a-f0-9]{64})$/)?.[1];
       if (!assets.has(key)) return route.abort();
       fetched.push(key);
@@ -116,42 +219,21 @@ async function audit(input) {
     });
     for (const width of [390, 1366]) {
       await page.setViewportSize({ width, height: 844 });
-      const results = await page.evaluate(() => {
-        const all = (node, selector) => [...node.querySelectorAll(selector)];
-        const visible = node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true })
-          && node.getBoundingClientRect().width > 0 && node.getBoundingClientRect().height > 0;
-        const issues = [];
-        const rows = all(document, '#results article').map((article, i) => all(article, '.question-formula').map(e => {
-          const count = sel => all(e, sel).length;
-          for (const node of [e, ...all(e, '*')]) {
-            if (!node.textContent.trim()) continue;
-            const css = getComputedStyle(node);
-            if (!visible(node) ||
-                (node.matches('.question-formula-numerator') && !parseFloat(css.borderBottomWidth)) ||
-                (node.matches('.question-formula-radicand, .question-formula-box') && !parseFloat(css.borderTopWidth)) ||
-                (node.matches('.question-formula-arc, .question-formula-overline') && !parseFloat(getComputedStyle(node, '::before').borderTopWidth)) ||
-                (node.matches('.question-formula-arrow') && !parseFloat(getComputedStyle(node, '::after').borderRightWidth))) issues.push(i + 1);
-          }
-          if (count('.question-formula-unsupported') || e.textContent.includes('\\')) issues.push(i + 1);
-          return JSON.stringify([
-            e.textContent.replace(/[ \n\t\r\u00a0]/g, ''), count('sub'), count('sup'), count('.question-formula-fraction'),
-            count('.question-formula-radicand'), count('.question-formula-arc'), count('.question-formula-overline'),
-            count('.question-formula-box'), count('.question-formula-arrow'), count('.question-formula-limit'), count('.question-formula-grid'),
-          ]);
-        }).sort());
-        const images = all(document, '#results img').filter(img => img.complete && img.naturalWidth && visible(img)).length;
-        return { rows, issues: [...new Set(issues)], images };
-      });
+      const results = await page.evaluate(checkPage, { desktop: [...desktop], expectedRows });
       assert.deepEqual(errors, []);
+      assert.deepEqual(results.issues.slice(0, 12), []);
       assert.equal(results.images, refs.length);
-      assert.deepEqual(results.issues, []);
-      for (const [i, row] of results.rows.entries()) assert.deepEqual(row, expectedRows[i], 'Formula mismatch in row ' + (i + 1));
-      console.log(JSON.stringify({ kind: Array.isArray(input) ? 'formulas' : 'lecture', width, rows: questions.length, formulas, images: results.images, issues: 0 }));
+      assert.equal(results.matched, formulas);
+      console.log(JSON.stringify({
+        kind: Array.isArray(input) ? 'formulas' : 'lecture', width, rows: questions.length, formulas,
+        images: results.images, issues: results.issues.length, matched: results.matched,
+        fonts: results.fonts, scrollable: results.scrollable,
+      }));
     }
   } finally { await browser.close(); }
 }
 
 if (require.main === module) {
-  assert(process.argv[2], 'Expected a lecture .docx, parsed .json, or stdin (-)');
+  assert(process.argv[2], 'Expected a lecture .docx, parsed .json, stdin (-), or --symbols');
   audit(parseDocument(process.argv[2])).catch(error => { console.error(error); process.exitCode = 1; });
 }

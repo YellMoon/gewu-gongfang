@@ -5,6 +5,8 @@ module.exports = {
       const scope = webpackConfig.resolve?.plugins?.find(plugin => plugin?.constructor?.name === 'ModuleScopePlugin');
       scope?.allowedFiles.add(path.resolve(__dirname, 'shared/questionImportMetadata.js'));
       scope?.allowedFiles.add(path.resolve(__dirname, 'shared/studyQuestionDisplay.js'));
+      scope?.allowedFiles.add(path.resolve(__dirname, 'shared/physicsKaTeX.js'));
+      scope?.allowedFiles.add(path.resolve(__dirname, 'shared/physicsKaTeX.css'));
       scope?.allowedFiles.add(path.resolve(__dirname, 'shared/questionDeduplication.js'));
       scope?.allowedFiles.add(path.resolve(__dirname, 'shared/questionDifficulty.js'));
       scope?.allowedFiles.add(path.resolve(__dirname, 'shared/personal-finance/ledger.js'));
