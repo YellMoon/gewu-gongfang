@@ -91,7 +91,7 @@ interface TeacherIncomeSummary {
   teacherId: string;
   teacherName: string;
   total: number;
-  courseCount: number;
+  sessionCount: number;
   studentCount: number;
   durationMinutes: number;
   durationCounts: Record<number, number>;
@@ -100,7 +100,7 @@ interface TeacherIncomeSummary {
 }
 
 interface StudentTuitionSummary extends StudentTuitionStats {
-  courseCount: number;
+  sessionCount: number;
   durationMinutes: number;
   durationCounts: Record<number, number>;
   hourlyMinutes?: number;
@@ -114,6 +114,11 @@ const roundMoney = (value: number): number => Math.round((Number(value || 0) + N
 const moneyText = (amount: number, color: string = 'green') => (
   <Tag color={color}>¥{roundMoney(amount).toFixed(2)}</Tag>
 );
+
+// Only round for display so, for example, three thirds still total one session.
+const sessionFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, useGrouping: false });
+const formatSessions = (count: number) => sessionFormatter.format(count) + ' 次';
+const sessionColumn = { title: '课次', dataIndex: 'sessionCount', key: 'sessionCount', render: formatSessions };
 
 const unitSuffix = (billingUnit: BillingUnit) => (billingUnit === BillingUnit.PER_HOUR ? '/小时' : '/次');
 
@@ -209,6 +214,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
     'studentNames',
     'studentCount',
     'durationMinutes',
+    'sessionCount',
     'billingUnitName',
     'feeUnitPrice',
     'teacherFeeModeName',
@@ -222,6 +228,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
     'courseTypeName',
     'teacherName',
     'durationMinutes',
+    'sessionCount',
     'billingUnitName',
     'tuitionUnitPrice',
     'tuitionTotal',
@@ -370,13 +377,13 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
           teacherId: row.teacherId,
           teacherName: row.teacherName,
           total: 0,
-          courseCount: 0,
+          sessionCount: 0,
           studentCount: 0,
           durationMinutes: 0,
           durationCounts: {} as Record<number, number>,
         };
         current.total = roundMoney(current.total + row.teacherFeeTotal);
-        current.courseCount += 1;
+        current.sessionCount += row.sessionCount;
         current.studentCount += row.studentCount;
         addDurationStats(current, row);
         teacherMap.set(row.teacherId, current);
@@ -389,14 +396,14 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
           studentId: row.studentId,
           studentName: row.studentName,
           total: 0,
-          courseCount: 0,
+          sessionCount: 0,
           durationMinutes: 0,
           durationCounts: {} as Record<number, number>,
           teacherFeeTotal: 0,
           byCourseTypeMap: new Map<CourseType, number>(),
         };
         current.total = roundMoney(current.total + row.tuitionTotal);
-        current.courseCount += 1;
+        current.sessionCount += row.sessionCount;
         addDurationStats(current, row);
         current.teacherFeeTotal = roundMoney(current.teacherFeeTotal + row.teacherFeeTotal);
         current.byCourseTypeMap.set(row.courseType, roundMoney((current.byCourseTypeMap.get(row.courseType) || 0) + row.tuitionTotal));
@@ -407,7 +414,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
         studentId: item.studentId,
         studentName: item.studentName,
         total: item.total,
-        courseCount: item.courseCount,
+        sessionCount: item.sessionCount,
         durationMinutes: item.durationMinutes,
         durationCounts: item.durationCounts,
         hourlyMinutes: item.hourlyMinutes,
@@ -534,6 +541,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
 
   const totalTeacherFee = roundMoney(teacherIncomeStats.reduce((sum, row) => sum + row.total, 0));
   const netIncome = roundMoney((stats?.total || 0) - totalTeacherFee);
+  const totalSessions = teacherDetails.reduce((sum, row) => sum + row.sessionCount, 0);
   const scheduleDurations = { durationMinutes: 0, durationCounts: {} as Record<number, number> };
   teacherDetails.forEach(row => addDurationStats(scheduleDurations, row));
 
@@ -577,7 +585,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
         <button className="fee-name" onClick={() => openPersonDetails('teacher', row.teacherId, name)}>{name}</button>
       ),
     },
-    { title: '节数', dataIndex: 'courseCount', key: 'courseCount', render: (value: number) => `${value} 节` },
+    sessionColumn,
     { title: '学生人次', dataIndex: 'studentCount', key: 'studentCount' },
     { title: '总时长', dataIndex: 'durationMinutes', key: 'durationMinutes', render: (_value: number, row: TeacherIncomeSummary | StudentTuitionSummary) => formatDurationSummary(row) },
     { title: '总课时费', dataIndex: 'total', align: 'right' as const, key: 'total', render: (value: number) => moneyText(value, 'orange') },
@@ -589,7 +597,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
         <button className="fee-name" onClick={() => openPersonDetails('student', row.studentId, name)}>{name}</button>
       ),
     },
-    { title: '次数', dataIndex: 'courseCount', key: 'courseCount', render: (value: number) => `${value} 次` },
+    sessionColumn,
     { title: '总时长', dataIndex: 'durationMinutes', key: 'durationMinutes', render: (_value: number, row: TeacherIncomeSummary | StudentTuitionSummary) => formatDurationSummary(row) },
     { title: '总学费', dataIndex: 'total', align: 'right' as const, key: 'total', render: (value: number) => moneyText(value) },
     { title: '对应课时费', dataIndex: 'teacherFeeTotal', align: 'right' as const, key: 'teacherFeeTotal', render: (value: number) => moneyText(value, 'orange') },
@@ -613,6 +621,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
     { title: '课程', dataIndex: 'courseName', key: 'courseName', width: 180 },
     { title: '班型', dataIndex: 'courseTypeName', key: 'courseTypeName', width: 100 },
     { title: '老师', dataIndex: 'teacherName', key: 'teacherName', width: 120 },
+    { ...sessionColumn, width: 84 },
     { title: '时长', dataIndex: 'durationMinutes', key: 'durationMinutes', width: 90, render: (_value: number, row: TeacherFeeDetail | StudentCourseFeeDetail) => formatDetailDuration(row) },
     { title: '单位', dataIndex: 'billingUnitName', key: 'billingUnitName', width: 70 },
     {
@@ -655,6 +664,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
     { title: '班型', dataIndex: 'courseTypeName', key: 'courseTypeName', width: 100 },
     { title: '学生', dataIndex: 'studentNames', key: 'studentNames', width: 220 },
     { title: '学生人数', dataIndex: 'studentCount', key: 'studentCount', width: 90 },
+    { ...sessionColumn, width: 84 },
     { title: '时长', dataIndex: 'durationMinutes', key: 'durationMinutes', width: 90, render: (_value: number, row: TeacherFeeDetail | StudentCourseFeeDetail) => formatDetailDuration(row) },
     { title: '单位', dataIndex: 'billingUnitName', key: 'billingUnitName', width: 70 },
     {
@@ -872,7 +882,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
           <Statistic title="净收入估算" value={netIncome} precision={2} prefix="¥" />
           <Statistic title="应收学费" value={stats.total} precision={2} prefix="¥" />
           <Statistic title="老师课时费" value={totalTeacherFee} precision={2} prefix="¥" />
-          <Statistic title="排课数" value={stats.totalSchedules || 0} suffix="节" />
+          <Statistic title="总课次" value={sessionFormatter.format(totalSessions)} suffix="次" />
           <Statistic title="总时长" value={formatDurationSummary(scheduleDurations)} />
         </div>
       )}
@@ -901,7 +911,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
               <div className="fee-group-heading">
                 <Space wrap>
                   <Text strong>{index + 1}. {summary.teacherName}</Text>
-                  <Tag>{summary.courseCount} 节</Tag>
+                  <Tag>{formatSessions(summary.sessionCount)}</Tag>
                   <Tag>{formatDurationSummary(summary)}</Tag>
                   <Tag>{summary.studentCount} 人次</Tag>
                   <Tag color="orange">¥{summary.total.toFixed(2)}</Tag>
@@ -937,7 +947,7 @@ const RevenueStatistics: React.FC<RevenueStatisticsProps> = ({ context }) => {
               <div className="fee-group-heading">
                 <Space wrap>
                   <Text strong>{index + 1}. {summary.studentName}</Text>
-                  <Tag>{summary.courseCount} 次</Tag>
+                  <Tag>{formatSessions(summary.sessionCount)}</Tag>
                   <Tag>{formatDurationSummary(summary)}</Tag>
                   {showGroupedStudentAmounts ? (
                     <>

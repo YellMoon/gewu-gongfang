@@ -195,6 +195,22 @@ assert.deepStrictEqual(filtered.map(row => row.key), ['mixed-inst-a', 'one-on-on
 assert.strictEqual(filtered.reduce((sum, row) => sum + row.tuitionTotal, 0), 1500);
 assert.strictEqual(filtered.reduce((sum, row) => sum + row.teacherFeeTotal, 0), 600);
 
+// One 80-minute class with two selected students and a 40-minute default.
+const double = {scheduleId:'double',teacherId:'teacher-a',durationMinutes:80,durationHours:80/60,
+  billingUnit:2,sessionCount:2,teacherFeeTotal:60};
+const rebuilt = buildTeacherDetailsFromStudentDetails([
+  {...double,studentId:'a'}, {...double,studentId:'b'},
+]);
+assert.strictEqual(rebuilt.length,1);
+assert.strictEqual(rebuilt[0].studentCount,2);
+assert.strictEqual(rebuilt[0].sessionCount,2);
+assert.strictEqual(rebuilt[0].teacherFeeTotal,120);
+assert.strictEqual(rebuilt[0].feeUnitPrice,60);
+const hourly = buildTeacherDetailsFromStudentDetails([{...double,billingUnit:1,teacherFeeTotal:80}])[0];
+assert.strictEqual(hourly.sessionCount,2);
+assert.strictEqual(hourly.feeUnitPrice,60);
+const half = buildTeacherDetailsFromStudentDetails([{...double,sessionCount:0.5,teacherFeeTotal:30}])[0];
+assert.strictEqual(half.feeUnitPrice,60);
 const teacherDetails = buildTeacherDetailsFromStudentDetails(filtered);
 assert.strictEqual(teacherDetails.length, 3);
 assert.deepStrictEqual(

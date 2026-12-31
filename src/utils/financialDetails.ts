@@ -52,6 +52,7 @@ export interface StudentCourseFeeDetail {
   teacherName: string;
   durationMinutes: number;
   durationHours: number;
+  sessionCount: number;
   billingUnit: BillingUnit;
   billingUnitName: string;
   tuitionUnitPrice: number;
@@ -97,6 +98,7 @@ export interface TeacherFeeDetail {
   studentCount: number;
   durationMinutes: number;
   durationHours: number;
+  sessionCount: number;
   billingUnit: BillingUnit;
   billingUnitName: string;
   feeUnitPrice: number;
@@ -141,11 +143,17 @@ const selectSnapshotPricings = (
   return [];
 };
 
-const billingMultiplier = (billingUnit: BillingUnit, durationMinutes: number, defaultDurationMinutes?: number): number => {
-  const base = Number(defaultDurationMinutes);
-  // Match the course editor default for older courses without a saved duration.
-  return Math.max(0, durationMinutes) / (billingUnit === BillingUnit.PER_HOUR ? 60 : (base > 0 && Number.isFinite(base) ? base : 120));
+// Count lessons by the course's duration even when its price is hourly.
+// Older courses with no valid duration use the course editor's 120-minute default.
+const courseSessionCount = (minutes: number, defaultMinutes?: number): number => {
+  const base = Number(defaultMinutes);
+  return Math.max(0, minutes) / (base > 0 && Number.isFinite(base) ? base : 120);
 };
+
+const billingMultiplier = (billingUnit: BillingUnit, durationMinutes: number, defaultDurationMinutes?: number): number =>
+  billingUnit === BillingUnit.PER_HOUR
+    ? Math.max(0, durationMinutes) / 60
+    : courseSessionCount(durationMinutes, defaultDurationMinutes);
 
 const amountByUnit = (unitPrice: number, billingUnit: BillingUnit, durationMinutes: number, defaultDurationMinutes?: number): number =>
   roundMoney(unitPrice * billingMultiplier(billingUnit, durationMinutes, defaultDurationMinutes));
@@ -326,6 +334,7 @@ export function buildFinancialDetails(
     const billingUnit = schedule.billing_unit || course?.billing_unit || BillingUnit.PER_HOUR;
     const teacherFeeMode = schedule.teacher_fee_mode || course?.teacher_fee_mode || TeacherFeeMode.PER_SESSION;
     const durationMinutes = getDurationMinutes(schedule.start_time, schedule.end_time);
+    const sessionCount = courseSessionCount(durationMinutes, course?.default_duration_minutes);
     const durationHours = durationMinutes / 60; // Compatibility for consumers using hourly unit prices.
     // UTF-8: cloud schedules are ISO instants; render the local date/clock instead of split(' ').
     const startAt = dayjs(schedule.start_time);
@@ -369,6 +378,7 @@ export function buildFinancialDetails(
         teacherName: teacher?.name || schedule.teacher_name || course?.teacher_name || '未设置老师',
         durationMinutes,
         durationHours,
+        sessionCount,
         billingUnit,
         billingUnitName: billingUnit === BillingUnit.PER_HOUR ? '小时' : '次',
         tuitionUnitPrice: roundMoney(tuitionUnitPrice),
@@ -417,6 +427,7 @@ export function buildFinancialDetails(
       studentCount: finalRows.filter(row => row.studentId !== UNBOUND_STUDENT_ID && row.studentId !== INSTITUTION_UNBOUND_STUDENT_ID).length,
       durationMinutes,
       durationHours,
+      sessionCount,
       billingUnit,
       billingUnitName: billingUnit === BillingUnit.PER_HOUR ? '小时' : '次',
       feeUnitPrice,

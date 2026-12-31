@@ -63,6 +63,8 @@ const types = loadTsModule('../types/index.ts');
     const details=financialDetails.buildFinancialDetails([schedule],[course],[],[]);
     assert.strictEqual(details.studentDetails[0].tuitionTotal,tuition);
     assert.strictEqual(details.teacherDetails[0].teacherFeeTotal,fee);
+    assert.strictEqual(details.studentDetails[0].sessionCount,minutes / 40);
+    assert.strictEqual(details.teacherDetails[0].sessionCount,minutes / 40);
     if(minutes) assert.strictEqual(details.teacherDetails[0].feeUnitPrice,60);
   }
 }
@@ -153,6 +155,14 @@ console.log('financialDetails refresh tests passed');
       assert.strictEqual(excluded.calculated_tuition,0);assert.strictEqual(excluded.calculated_teacher_fee,0);
     }
   }
+  // Lesson counts are independent of hourly pricing. Preserve saved amounts.
+  for (const [base, expected] of [[40,2],[60,80/60],[160,0.5],[null,80/120],[0,80/120],[-1,80/120]]) {
+    const detail=financialDetails.buildFinancialDetails([make(80)],[{...course,default_duration_minutes:base}],[],[]);
+    assert.strictEqual(detail.teacherDetails[0].sessionCount,expected);
+    assert.strictEqual(detail.studentDetails[0].sessionCount,expected);
+    assert.strictEqual(detail.teacherDetails[0].teacherFeeTotal,80);
+    assert.strictEqual(detail.studentDetails[0].tuitionTotal,160);
+  }
   const historical={...make(40),calculated_tuition:80.4,calculated_teacher_fee:40.2};
   const before=JSON.stringify(historical);
   const retained=financialDetails.buildFinancialDetails([historical],[course],[],[]);
@@ -170,6 +180,8 @@ console.log('financialDetails refresh tests passed');
     ts.transpileModule(source.slice(begin,end),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText)(
     details.teacherDetails,details.studentDetails,v=>Math.round((v+Number.EPSILON)*100)/100,financialDetails.courseTypeNames,
     value=>{teachers=value;},value=>{students=value;},require('./revenueSourceStats').addDurationStats);
+  assert.strictEqual(teachers[0].sessionCount,1,'sum three thirds without rounding each row');
+  assert.strictEqual(students[0].sessionCount,1);
   assert.strictEqual(teachers[0].durationMinutes,120);
   assert.strictEqual(students[0].durationMinutes,120);
   assert.deepStrictEqual(teachers[0].durationCounts,{'40':3});

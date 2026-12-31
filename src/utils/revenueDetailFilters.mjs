@@ -58,6 +58,8 @@ export function buildTeacherDetailsFromStudentDetails(rows = []) {
       studentCount: 0,
       durationMinutes: Number(row.durationMinutes ?? Math.round(Number(row.durationHours || 0) * 60)),
       durationHours: Number(row.durationHours || 0),
+      // Count each schedule once even when the filter matches several students.
+      sessionCount: row.sessionCount ?? 1,
       billingUnit: row.billingUnit,
       billingUnitName: row.billingUnitName,
       feeUnitPrice: 0,
@@ -75,14 +77,13 @@ export function buildTeacherDetailsFromStudentDetails(rows = []) {
   });
 
   return Array.from(groupMap.values())
-    .map(row => ({
-      ...row,
-      studentNames: row.studentNames.join('、'),
-      feeUnitPrice: roundMoney(
-        row.billingUnit === 1 && row.durationHours > 0
-          ? row.teacherFeeTotal / row.durationHours
-          : row.teacherFeeTotal
-      ),
-    }))
+    .map(row => {
+      const units = row.billingUnit === 1 ? row.durationHours : row.sessionCount;
+      return {
+        ...row,
+        studentNames: row.studentNames.join('、'),
+        feeUnitPrice: roundMoney(units > 0 ? row.teacherFeeTotal / units : row.teacherFeeTotal),
+      };
+    })
     .sort((a, b) => String(a.startTime || '').localeCompare(String(b.startTime || '')) || String(a.teacherName || '').localeCompare(String(b.teacherName || ''), 'zh-CN'));
 }

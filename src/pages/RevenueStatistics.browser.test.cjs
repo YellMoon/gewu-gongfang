@@ -31,7 +31,7 @@ const data={
     {id:'c-b',name:'其他课程',type:1,source_type:2,institution_id:'other',year:2025,semester:'春学期',teacher_id:'t-b',billing_unit:1,student_pricings:[{student_id:'s-b',tuition:100,teacher_fee:60}]},
   ],
   schedules:[
-    {id:'a',course_id:'c-a',teacher_id:'t-a',start_time:'2026-09-21 17:30',end_time:'2026-09-21 18:10',status:1},
+    {id:'a',course_id:'c-a',teacher_id:'t-a',start_time:'2026-09-21 17:30',end_time:'2026-09-21 18:50',status:1},
     {id:'b',course_id:'c-b',teacher_id:'t-b',start_time:'2026-10-31 17:30',end_time:'2026-10-31 18:30',status:1},
   ],
 };
@@ -78,6 +78,27 @@ const data={
       await dropdown.locator('.ant-select-item-option-content').filter({hasText:text}).click();
       await dropdown.waitFor({state:'hidden'});
     }
+    const textOf = async locator => (await locator.innerText()).replace(/\s+/g, ' ').trim();
+    async function checkMetric(label, expected) {
+      const metric = page.locator('.fee-metrics .ant-statistic').filter({
+        has:page.getByText(label, {exact:true}),
+      });
+      assert.equal(await metric.count(), 1, label);
+      assert.match(await textOf(metric.locator('.ant-statistic-content')), expected, label);
+    }
+    // Some Ant tables split the header and body when horizontal scrolling is enabled.
+    async function checkCells(table, expected, label) {
+      assert.equal(await table.count(), 1, label + '表格');
+      const headers = (await table.locator('thead th:visible').allTextContents()).map(s => s.trim());
+      const rows = table.locator('tbody tr.ant-table-row:visible');
+      assert.equal(await rows.count(), 1, label + '应保留一行排课记录');
+      const cells = rows.locator('td');
+      for (const [key, pattern] of Object.entries(expected)) {
+        const index = headers.indexOf(key);
+        assert(index >= 0, label + '缺少' + key + '列');
+        assert.match(await textOf(cells.nth(index)), pattern, label + '的' + key);
+      }
+    }
     async function date(placeholder,value) {await page.getByPlaceholder(placeholder).fill(value);await page.getByPlaceholder(placeholder).press('Enter');}
     await date('开始日期','2026-09-01');await date('结束日期','2026-10-31');
     assert.deepEqual((await options('机构')).sort(),['其他机构','建人高复'].sort());
@@ -106,7 +127,10 @@ const data={
     assert.equal(await types.getByRole('checkbox').count(),5);
     assert((await options('课程名')).every(label=>label.includes('理8班')));
     await page.getByRole('button',{name:'筛选',exact:true}).click();
-    await page.waitForFunction(()=>Array.from(document.querySelectorAll('.ant-statistic')).some(el=>el.textContent.includes('应收学费')&&el.textContent.includes('100.00')));
+    await page.waitForFunction(()=>Array.from(document.querySelectorAll('.ant-statistic')).some(el=>el.textContent.includes('应收学费')&&el.textContent.includes('200.00')));
+    await checkMetric('应收学费', /^[¥￥]\s*200\.00$/);
+    await checkMetric('老师课时费', /^[¥￥]\s*120\.00$/);
+    await checkMetric('总课次', /^2\s*次$/);
     assert.equal(await page.locator('.stats-page-layout__sticky').count(), 0);
     assert.equal(await page.getByRole('button',{name:'修改筛选'}).count(), 0);
     await page.getByRole('button',{name:'收起筛选条件'}).click();
@@ -115,12 +139,27 @@ const data={
     const summaries=page.locator('.fee-summaries');
     assert.equal(await summaries.locator('table:visible').count(),2);
     for(const [name,person] of [['机构学生甲','学生'],['教师甲','老师']]) {
+      const summary = summaries.locator('.ant-table-wrapper:visible').filter({
+        has:page.getByRole('button',{name,exact:true}),
+      });
+      await checkCells(summary, {'课次':/^2 次$/}, person + '汇总');
       await summaries.getByRole('button',{name,exact:true}).click();
       assert(await page.locator('.fee-body').getByText(name,{exact:true}).count()>0);
       await page.getByRole('button',{name:'清除姓名筛选'}).click();
       await page.getByText('按'+person+'分组',{exact:true}).click();
       assert(await page.locator('.fee-group').count()>0);
+      const groupTitle = page.locator('.fee-group .ant-tag:visible').filter({hasText:/^2\s+次$/});
+      assert.equal(await groupTitle.count(), 1, person + '分组应显示 2 次');
       await page.getByText('逐课明细',{exact:true}).click();
+      const details = page.locator('.fee-body .ant-table-wrapper:visible').filter({
+        has:page.getByText('课时费单价', {exact:true}),
+      });
+      await checkCells(details, {
+        '课次':/^2 次$/,
+        '时长':/^80 分钟$/,
+        '课时费单价':/^[¥￥]\s*60\.00\s*\/\s*次$/,
+        '总课时费':/^[¥￥]\s*120\.00$/,
+      }, person + '逐课明细');
       await page.getByRole('button',{name:'列设置'}).click();
       await page.locator('.ant-popover:visible').getByLabel('时段',{exact:true}).uncheck();
       await summaries.locator('h3').first().click();
@@ -131,7 +170,7 @@ const data={
     await date('开始日期','2026-10-01');
     assert.deepEqual(await options('机构'),['其他机构'],'date changes narrow immediately before clicking Filter');
     assert.deepEqual(errors,[]);
-    fs.writeFileSync(path.join(output,'receipt.json'),JSON.stringify({fixture:true,liveCloud:false,errors,checks:'current draft dates; all seven facet lists; changing and clearing each teacher/year/semester/course/student/type; selecting Jianren returns 100.00 fixture tuition'},null,2));
+    fs.writeFileSync(path.join(output,'receipt.json'),JSON.stringify({fixture:true,liveCloud:false,errors,checks:'current draft dates; all seven facet lists; changing and clearing each teacher/year/semester/course/student/type; Jianren 80 minutes with a 40-minute default counts as two sessions in metrics, both summaries, groups and details, 200.00 tuition, 120.00 teacher fees and 60.00 per session'},null,2));
     console.log('RevenueStatistics actual component browser checks passed; '+output);
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
