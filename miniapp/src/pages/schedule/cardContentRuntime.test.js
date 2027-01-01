@@ -24,11 +24,11 @@ function visit(node) {
 }
 visit(desktopAst);
 assert.ok(desktopCard, 'reference must be the settled desktop card, not a copied template');
-const singleLane = { index: 0, count: 1 };
+const singleLane = { index: 0, count: 1, height: 100 };
 const renderDesktop = new Function('React', 'dayjs', 'schedule', 'roomDisplay', 'textColor', 'isDragging', 'lane', 'pos', ts.transpileModule(`return (${desktopCard.getText(desktopAst)});`, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } }).outputText);
 const statuses = { PLANNED: 1, COMPLETED: 2, CANCELLED: 3, LEAVE: 4 };
 const statusStyle = new Function('ScheduleStatus', 'DEFAULT_COURSE_COLOR', ts.transpileModule(`return (${desktopStatusStyle.getText(desktopAst)});`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)(statuses, desktopColors.DEFAULT_COURSE_COLOR);
-const finalDesktopStyle = new Function('pos', 'isDragging', 'getStatusStyle', 'schedule', 'courseColor', 'dragState', 'isFlashing', 'lane', ts.transpileModule(`return (${desktopStyle.getText(desktopAst)});`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText);
+const finalDesktopStyle = new Function('pos', 'isDragging', 'getStatusStyle', 'schedule', 'courseColor', 'dragState', 'isFlashing', 'lane', 'cardHeight', ts.transpileModule(`return (${desktopStyle.getText(desktopAst)});`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText);
 const lines = element => {
   const window = new JSDOM(renderToStaticMarkup(element)).window;
   const result = [...window.document.body.firstElementChild.children].map(child => child.textContent);
@@ -117,7 +117,8 @@ if (require.main === module) (async () => {
     for (const mode of ['two-weeks']) {
       page.find('schedule-card').forEach((card, index) => {
         const schedule = schedules[index], background = colors[schedule.course_id];
-        const expected = finalDesktopStyle({ top: 0, height: 100 }, false, statusStyle, schedule, background, null, false, singleLane);
+        const expected = finalDesktopStyle({ top: 0, height: 100 }, false, statusStyle, schedule, background, null, false, singleLane, singleLane.height);
+        assert.equal(expected.height, singleLane.height, 'settled desktop card uses the actual lane height');
         assert.equal(card.props.style?.background, expected.background, role + '/' + mode + ' must use desktop location color');
         assert.equal(card.props.style?.opacity, expected.opacity, 'compare final static JSX opacity, including overrides after status style');
         assert.equal(card.props.style?.border, expected.border, 'compare final static JSX border, not a drag state');
