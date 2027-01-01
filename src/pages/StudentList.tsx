@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { hasPendingBusinessDraft } from '../services/businessDraftSubmissionGuard.mjs';
 import { 
   Button, Form, Input, InputNumber, Select as AntSelect,
-  Space, message, Popconfirm, Tag, Row, Col, Divider, Statistic
+  Space, message, Popconfirm, Tag, Statistic, Divider
 } from 'antd';
 import Table from '../components/NumberedTable';
 import './StudentList.css';
@@ -12,6 +12,7 @@ import { calculateGrade } from '../utils/helpers';
 import AutoCloseSelect from '../components/AutoCloseSelect';
 import DataPageLayout from '../layout/DataPageLayout';
 import ListToolbar from '../layout/ListToolbar';
+import './StudentEditor.css';
 import { studentContactFormValues } from '../services/studentContactDraftProjection.mjs';
 import { newestFirst } from '../utils/listOrder';
 import { StudyStudentButton, useStudyAdmin } from '../components/StudyManagement';
@@ -90,6 +91,10 @@ const StudentList: React.FC = () => {
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [form] = Form.useForm();
   const sourceTypeValue = Form.useWatch('source_type', form);
+  const studentName = String(Form.useWatch('name', form) ?? '').trim();
+  const studentLabel = studentName || '学生';
+  const fatherLabel = `${studentName}爸爸`;
+  const motherLabel = `${studentName}妈妈`;
   const dbService = (window as any).dbService;
 
   const loadData = async () => {
@@ -133,6 +138,7 @@ const StudentList: React.FC = () => {
     form.setFieldsValue({
       ...student,
       ...studentContactFormValues(student, studentContacts),
+      parent_name: student.parent_name,
       school: student.school ? [student.school] : [],
       grade_year: student.grade_year || new Date().getFullYear()
     });
@@ -430,10 +436,10 @@ const StudentList: React.FC = () => {
   const gradeYears = Array.from({ length: 6 }, (_, i) => currentYear - i);
 
   const modalFooter = (
-    <div className="data-page-layout__modal-footer">
+    <>
       <Button onClick={() => setModalVisible(false)}>取消</Button>
-      <Button type="primary" onClick={handleSubmit}>确定</Button>
-    </div>
+      <Button type="primary" onClick={handleSubmit}>保存</Button>
+    </>
   );
 
   return (
@@ -473,162 +479,151 @@ const StudentList: React.FC = () => {
       modalOpen={modalVisible}
       modalTitle={editingStudent ? '编辑学生' : '添加学生'}
       onModalCancel={() => setModalVisible(false)}
-      modalWidth={700}
+      modalWidth={560}
+      editorModal
       modalFooter={modalFooter}
       destroyOnClose
       modalContent={
-        <Form form={form} layout="vertical">
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item name="name" label="姓名" rules={[{ required: true, message: '请输入姓名' }]}>
-                <Input placeholder="请输入学生姓名" />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="phone" label="联系电话">
-                <Input placeholder="请输入联系电话" />
-              </Form.Item>
-            </Col>
-          </Row>
-          
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item name="school" label="学校">
-                <AntSelect
-                  mode="tags"
-                  maxCount={1}
-                  maxTagCount={1}
-                  placeholder="搜索或输入学校名称"
-                  allowClear
-                  showSearch
-                  listHeight={360}
-                  options={buildSchoolOptions(schools, schoolSearchText)}
-                  filterOption={(inputValue, option) =>
-                    schoolOptionMatches(inputValue, option?.value ?? option?.label)
-                  }
-                  onSearch={setSchoolSearchText}
-                  onChange={(value) => {
-                    const selected = Array.isArray(value) ? value.slice(-1)[0] : value;
-                    form.setFieldValue('school', selected ? [normalizeSchoolName(selected)] : []);
-                  }}
-                  onSelect={(value) => {
-                    form.setFieldValue('school', [normalizeSchoolName(value)]);
-                    setSchoolSearchText('');
-                  }}
-                  onBlur={() => {
-                    const raw = form.getFieldValue('school');
-                    const typed = normalizeSchoolName(Array.isArray(raw) ? raw.slice(-1)[0] : raw || schoolSearchText);
-                    form.setFieldValue('school', typed ? [typed] : []);
-                    setSchoolSearchText('');
-                  }}
-                />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="grade_year" label="入学年份" rules={[{ required: true, message: '请选择入学年份' }]}>
-                <Select placeholder="请选择入学年份">
-                  {gradeYears.map(year => (
-                    <Option key={year} value={year}>{year}级</Option>
-                  ))}
-                </Select>
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Divider>家长信息</Divider>
-
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item name="parent_name" label="家长姓名">
-                <Input placeholder="请输入家长姓名" />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="parent_wechat" label="家长微信">
-                <Input placeholder="请输入家长微信号" />
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Divider>生源信息</Divider>
-
-          <Row gutter={16}>
-            <Col span={24}>
-              <Form.Item name="student_source" label="学生来源">
-                <Input placeholder="请填写学生具体来源（例如：家长介绍、抖音、学校老师推荐等）" />
-              </Form.Item>
-            </Col>
-          </Row>
-          
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item name="source_type" label="生源类型" initialValue={StudentSource.SELF}>
-                <Select placeholder="请选择" onChange={(val) => {
-                  if (val !== StudentSource.INSTITUTION) {
-                    form.setFieldValue('institution_id', undefined);
-                  }
-                }}>
-                  <Option value={StudentSource.SELF}>自有生源</Option>
-                  <Option value={StudentSource.INSTITUTION}>机构生源</Option>
-                </Select>
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="institution_id" label="所属机构">
-                <Select
-                  placeholder={sourceTypeValue === StudentSource.INSTITUTION ? '请选择机构' : '选择机构生源后可编辑'}
-                  allowClear
-                  disabled={sourceTypeValue !== StudentSource.INSTITUTION}
-                >
-                  {(institutions || []).map(inst => (
-                    <Option key={inst.id} value={inst.id}>{inst.name}</Option>
-                  ))}
-                </Select>
-              </Form.Item>
-            </Col>
-          </Row>
-          
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item name="balance_hours" label="剩余课时" initialValue={0}>
-                <InputNumber min={0} step={0.5} style={{ width: '100%' }} />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="balance_money" label="账户余额" initialValue={0}>
-                <InputNumber min={0} step={100} style={{ width: '100%' }} prefix="¥" />
-              </Form.Item>
-            </Col>
-          </Row>
-          
-          <Form.Item name="notes" label="备注">
-            <Input.TextArea rows={3} placeholder="其他备注信息" />
+        <Form form={form} layout="vertical" className="editor-form student-editor">
+          <Form.Item name="parent_name" hidden>
+            <Input />
           </Form.Item>
-          <Divider>{'\u5b66\u751f\u4e0e\u5bb6\u957f\u8054\u7cfb\u65b9\u5f0f\uff08\u6700\u591a\u4e09\u7ec4\uff09'}</Divider>
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item name="student_wechat" label={'\u5b66\u751f\u5fae\u4fe1\u53f7'}>
-                <Input placeholder={'\u8bf7\u8f93\u5165\u5b66\u751f\u5fae\u4fe1\u53f7'} />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="parent_phone" label={'\u5bb6\u957f\u4e00\u624b\u673a\u53f7'}>
-                <Input placeholder={'\u8bf7\u8f93\u5165\u5bb6\u957f\u4e00\u624b\u673a\u53f7'} />
-              </Form.Item>
-            </Col>
-          </Row>
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item name="second_parent_phone" label={'\u5bb6\u957f\u4e8c\u624b\u673a\u53f7'}>
-                <Input placeholder={'\u8bf7\u8f93\u5165\u5bb6\u957f\u4e8c\u624b\u673a\u53f7'} />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="second_parent_wechat" label={'\u5bb6\u957f\u4e8c\u5fae\u4fe1\u53f7'}>
-                <Input placeholder={'\u8bf7\u8f93\u5165\u5bb6\u957f\u4e8c\u5fae\u4fe1\u53f7'} />
-              </Form.Item>
-            </Col>
-          </Row>
+          <section className="editor-form__details" aria-label="基本信息">
+            <div className="editor-form__fields">
+              <div>
+                <Form.Item name="name" label="姓名" rules={[{ required: true, message: '请输入姓名' }]}>
+                  <Input placeholder="输入姓名" />
+                </Form.Item>
+                <Form.Item name="school" label="学校">
+                  <AntSelect
+                    mode="tags"
+                    maxCount={1}
+                    maxTagCount={1}
+                    placeholder="搜索或输入学校"
+                    allowClear
+                    showSearch
+                    listHeight={360}
+                    popupMatchSelectWidth={false}
+                    options={buildSchoolOptions(schools, schoolSearchText)}
+                    filterOption={(inputValue, option) =>
+                      schoolOptionMatches(inputValue, option?.value ?? option?.label)
+                    }
+                    onSearch={setSchoolSearchText}
+                    onChange={(value) => {
+                      const selected = Array.isArray(value) ? value.slice(-1)[0] : value;
+                      form.setFieldValue('school', selected ? [normalizeSchoolName(selected)] : []);
+                    }}
+                    onSelect={(value) => {
+                      form.setFieldValue('school', [normalizeSchoolName(value)]);
+                      setSchoolSearchText('');
+                    }}
+                    onBlur={() => {
+                      const raw = form.getFieldValue('school');
+                      const typed = normalizeSchoolName(Array.isArray(raw) ? raw.slice(-1)[0] : raw || schoolSearchText);
+                      form.setFieldValue('school', typed ? [typed] : []);
+                      setSchoolSearchText('');
+                    }}
+                  />
+                </Form.Item>
+                <Form.Item name="grade_year" label="入学年份" rules={[{ required: true, message: '请选择入学年份' }]}>
+                  <Select placeholder="请选择入学年份">
+                    {gradeYears.map(year => (
+                      <Option key={year} value={year}>{year}级</Option>
+                    ))}
+                  </Select>
+                </Form.Item>
+                <Form.Item name="student_source" label="学生来源">
+                  <Input placeholder="如家长介绍" />
+                </Form.Item>
+              </div>
+              <div>
+                <Form.Item name="source_type" label="生源类型" initialValue={StudentSource.SELF}>
+                  <Select placeholder="请选择" onChange={(val) => {
+                    if (val !== StudentSource.INSTITUTION) {
+                      form.setFieldValue('institution_id', undefined);
+                    }
+                  }}>
+                    <Option value={StudentSource.SELF}>自有生源</Option>
+                    <Option value={StudentSource.INSTITUTION}>机构生源</Option>
+                  </Select>
+                </Form.Item>
+                <Form.Item name="institution_id" label="所属机构">
+                  <Select
+                    placeholder={sourceTypeValue === StudentSource.INSTITUTION ? '请选择机构' : '机构生源可选'}
+                    allowClear
+                    popupMatchSelectWidth={false}
+                    disabled={sourceTypeValue !== StudentSource.INSTITUTION}
+                  >
+                    {(institutions || []).map(inst => (
+                      <Option key={inst.id} value={inst.id}>{inst.name}</Option>
+                    ))}
+                  </Select>
+                </Form.Item>
+                <Form.Item name="balance_hours" label="剩余课时" initialValue={0}>
+                  <InputNumber min={0} step={0.5} suffix="小时" />
+                </Form.Item>
+                <Form.Item name="balance_money" label="账户余额" initialValue={0}>
+                  <InputNumber min={0} step={100} suffix="元" />
+                </Form.Item>
+              </div>
+            </div>
+            <Form.Item name="notes" label="详情" className="editor-form__details-row">
+              <Input.TextArea autoSize={{ minRows: 1, maxRows: 4 }} placeholder="输入详情" />
+            </Form.Item>
+          </section>
+
+          <div className="editor-form__table-wrap student-editor__contacts">
+            <table className="editor-form__table" aria-label="联系方式">
+              <thead>
+                <tr>
+                  <th scope="col">联系人</th>
+                  <th scope="col">手机号</th>
+                  <th scope="col">微信号</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">{studentLabel}</th>
+                  <td>
+                    <Form.Item name="phone">
+                      <Input inputMode="tel" aria-label={`${studentLabel}手机号`} />
+                    </Form.Item>
+                  </td>
+                  <td>
+                    <Form.Item name="student_wechat">
+                      <Input aria-label={`${studentLabel}微信号`} />
+                    </Form.Item>
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">{fatherLabel}</th>
+                  <td>
+                    <Form.Item name="parent_phone">
+                      <Input inputMode="tel" aria-label={`${fatherLabel}手机号`} />
+                    </Form.Item>
+                  </td>
+                  <td>
+                    <Form.Item name="parent_wechat">
+                      <Input aria-label={`${fatherLabel}微信号`} />
+                    </Form.Item>
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">{motherLabel}</th>
+                  <td>
+                    <Form.Item name="second_parent_phone">
+                      <Input inputMode="tel" aria-label={`${motherLabel}手机号`} />
+                    </Form.Item>
+                  </td>
+                  <td>
+                    <Form.Item name="second_parent_wechat">
+                      <Input aria-label={`${motherLabel}微信号`} />
+                    </Form.Item>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </Form>
       }
     />

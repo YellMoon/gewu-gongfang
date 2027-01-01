@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Button, Form, Input, InputNumber,
-  Space, message, Popconfirm, Row, Col, Statistic
+  Space, message, Popconfirm, Statistic
 } from 'antd';
 import Table from '../components/NumberedTable';
 import ListToolbar from '../layout/ListToolbar';
@@ -129,40 +129,40 @@ const InstitutionManager: React.FC = () => {
       )}
       modalOpen={modalVisible}
       modalTitle={editingInst ? '编辑机构' : '添加机构'}
-      modalWidth={600}
+      modalWidth={520}
+      editorModal
       onModalCancel={() => setModalVisible(false)}
       modalFooter={(
-        <div className="data-page-layout__modal-footer">
+        <>
           <Button onClick={() => setModalVisible(false)}>取消</Button>
           <Button type="primary" onClick={handleSubmit}>保存</Button>
-        </div>
+        </>
       )}
       modalContent={(
-        <Form form={form} layout="vertical">
-          <Form.Item name="name" label="机构名称" rules={[{ required: true, message: '请输入机构名称' }]}>
-            <Input placeholder="请输入机构名称" />
-          </Form.Item>
-          
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item name="contact_person" label="联系人">
-                <Input placeholder="联系人姓名" />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="contact_phone" label="联系电话">
-                <Input placeholder="联系电话" />
-              </Form.Item>
-            </Col>
-          </Row>
-          
-          <Form.Item name="revenue_share" label="分成比例（%）" initialValue={30}>
-            <InputNumber min={0} max={100} style={{ width: '100%' }} suffix="%" />
-          </Form.Item>
-          
-          <Form.Item name="notes" label="备注">
-            <Input.TextArea rows={3} placeholder="其他备注信息" />
-          </Form.Item>
+        <Form form={form} layout="vertical" className="editor-form editor-form--compact">
+          <section className="editor-form__details" aria-label="机构资料">
+            <div className="editor-form__fields">
+              <div>
+                <Form.Item name="name" label="机构名称" rules={[{ required: true, message: '请输入机构名称' }]}>
+                  <Input placeholder="输入机构名称" />
+                </Form.Item>
+                <Form.Item name="contact_person" label="联系人">
+                  <Input placeholder="输入姓名" />
+                </Form.Item>
+              </div>
+              <div>
+                <Form.Item name="contact_phone" label="联系电话">
+                  <Input inputMode="tel" placeholder="输入电话" />
+                </Form.Item>
+                <Form.Item name="revenue_share" label="分成比例" initialValue={30}>
+                  <InputNumber min={0} max={100} suffix="%" />
+                </Form.Item>
+              </div>
+            </div>
+            <Form.Item name="notes" label="详情" className="editor-form__details-row">
+              <Input.TextArea autoSize={{ minRows: 1, maxRows: 4 }} placeholder="输入详情" />
+            </Form.Item>
+          </section>
         </Form>
       )}
     />

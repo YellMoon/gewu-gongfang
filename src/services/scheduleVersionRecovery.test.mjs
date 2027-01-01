@@ -50,10 +50,16 @@ for (const status of ['awaiting_confirmation', 'confirmed', 'conflict']) {
 }
 const offline = harness(predecessor, { createdOffline: true });
 await offline.client.list();
-const controller = createDesktopSyncController({ bridge: offline.client, sessionToken: () => 'fixture', isOnline: () => true, refreshProjection: async () => {} });
+let reconnected = false;
+const controller = createDesktopSyncController({ bridge: offline.client, sessionToken: () => 'fixture', isOnline: () => reconnected, refreshProjection: async () => {} });
 await controller.tick();
-assert.equal(offline.calls.length, 0, 'recovering metadata does not authorize offline changes');
-assert.equal(controller.getState().open, true);
+assert.equal(offline.calls.length, 0, 'recovering metadata does not submit from a disconnected session');
+reconnected = true;
+await controller.tick();
+assert.equal(offline.calls.length, 1);
+assert.equal(offline.calls[0].expectedUpdatedAt, version);
+assert.equal((await offline.outbox.get('adjust')).status,'completed');
+assert.equal(controller.getState().open, false, 'a repaired offline edit syncs silently on reconnect');
 controller.stop();
 
 // Resize while the create request is still pending: submit the create first,
@@ -106,4 +112,4 @@ for (const overrides of [
   await f.client.list();
   assert.deepEqual(await f.outbox.get('adjust'), before, 'version conflicts and uncertain submitted commands stay unchanged');
 }
-console.log('real logged missing-version failure: verified receipt recovery, content preservation, retry, restart and offline confirmation passed');
+console.log('real logged missing-version failure: verified receipt recovery, content preservation, retry, restart and automatic reconnect passed');

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import '../layout/EditorModal.css';
 import { Alert, Button, Card, Empty, Modal, Tag, message } from 'antd';
 import Table from '../components/NumberedTable';
 import type { ColumnsType } from 'antd/es/table';
@@ -59,6 +60,9 @@ const IdentityDeviceCenter: React.FC<{ embedded?: boolean }> = ({ embedded = fal
 
   const confirmRevocation = (device: any) => {
     Modal.confirm({
+      className: 'editor-modal editor-modal--confirm',
+      centered: true,
+      width: 440,
       title: `\u64a4\u9500 ${device.deviceName}`,
       content: '撤销后，这台电脑需要重新登录，离线时也无法继续使用该账号。',
       okText: '\u786e\u8ba4\u64a4\u9500',

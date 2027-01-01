@@ -19,7 +19,7 @@ const { act } = React;
   window.setInterval = fn => { intervals.add(fn); return fn; }; window.clearInterval = fn => intervals.delete(fn);
   const draft = (id, createdOffline) => ({ id, type: 'student.update.v1', status: 'awaiting_confirmation', createdOffline, payload: { id, changes: { name: id } } });
   let items = [draft('offline-one', true), draft('offline-two', true), { ...draft('history', false), status: 'completed' }];
-  window.desktopAuthority = { list: async () => structuredClone(items), confirmBatch: async snapshots => { for (const snapshot of snapshots) { const item = items.find(row => row.id === snapshot.id); if (item) item.status = 'confirmed'; } }, confirmAndSubmit: async id => {
+  window.desktopAuthority = { list: async () => structuredClone(items), confirmAndSubmit: async id => {
     calls.push(id); items.find(row => row.id === id).status = 'completed'; return { receipt: { status: 'committed' } };
   } };
   window.dbService = { data: {}, refreshAuthorityProjection: async options => assert.equal(options.businessOnly, true) };
@@ -32,12 +32,13 @@ const { act } = React;
     '../services/desktopAutoSync.mjs': { sessionTokenFromStore: () => {
       if (!onlineSessionAvailable) throw new Error('DESKTOP_CLOUD_SESSION_REQUIRED');
       return 'ephemeral-token';
-    }, planDesktopAutoSync: (await import('../services/desktopAutoSync.mjs')).planDesktopAutoSync },
+    } },
     '../services/desktopIdentityClient.mjs': { desktopCloudTransportUnavailable: () => cloudUnavailable },
     '../services/desktopSyncController.mjs': await import('../services/desktopSyncController.mjs'),
     '../services/desktopSyncReview.mjs': await import('../services/desktopSyncReview.mjs'),
     '../services/desktopQuestionAssetRelay': { hasPendingQuestionAssetVerification: () => false, refreshQuestionAssetVerification: async () => {}, relayQuestionAssetsAfterReceipt: async item => relays.push(item.id) },
-    './AuthorityOutboxPanel': { PendingChangesPanel: props => { panel = props; return null; } }, './sync/DesktopSync.css': {},
+    './AuthorityOutboxPanel': { PendingChangesPanel: props => { panel = props; return null; } },
+    '../layout/EditorModal.css': {}, './sync/DesktopSync.css': {},
   };
   const compiled = ts.transpileModule(fs.readFileSync(path.join(__dirname, 'DesktopAutoSync.tsx'), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
@@ -55,11 +56,8 @@ const { act } = React;
     assert.deepEqual(calls, []);
     networkAvailable = true;
     await tick();
-    assert.equal(document.querySelectorAll('[role=dialog]').length, 1); assert.deepEqual(calls, []);
-    assert.deepEqual(panel.state.items.map(x => x.id), ['offline-one', 'offline-two']);
-    await tick(); await tick(); assert.equal(document.querySelectorAll('[role=dialog]').length, 1);
-    await act(async () => { await modal.footer.find(x => x?.key === 'confirm').props.onClick(); await flush(); });
     assert.deepEqual(calls, ['offline-one', 'offline-two']); assert.equal(modal.open, false);
+    await tick(); assert.deepEqual(calls,['offline-one','offline-two']);
     assert.deepEqual(relays, calls);
     items.push(draft('online', false));
     await act(async () => { window.dispatchEvent(new window.Event('desktop-authority-drafts-changed')); await flush(); });
@@ -71,7 +69,7 @@ const { act } = React;
     assert.equal(modal.open, false, 'an online retry failure stays silent');
     await act(async () => { window.dispatchEvent(new window.Event('desktop-sync-open')); await flush(); });
     assert.equal(modal.open, true);
-    assert(!modal.footer.some(x => x?.key === 'confirm'), 'already confirmed drafts never demand confirmation again');
+    assert.deepEqual(modal.footer.map(x=>x.key),['refresh','close'],'the sync dialog has no confirmation action');
     items.find(x => x.id === 'confirmed-online').status = 'completed';
     await act(async () => { modal.onCancel(); await flush(); });
     await act(async () => { window.dispatchEvent(new window.Event('desktop-sync-open')); await flush(); });
@@ -81,5 +79,5 @@ const { act } = React;
     window.dispatchEvent(new window.Event('desktop-authority-drafts-changed')); await flush();
     assert.equal(calls.includes('old-account'), false);
   } finally { dom.window.close(); }
-  console.log('actual desktop sync dialog, event, aggregate confirmation and identity cleanup checks passed');
+  console.log('actual desktop sync dialog, reconnect automatic submission and identity cleanup checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -248,25 +248,29 @@ const RoomManager: React.FC = () => {
       modalOpen={modalVisible}
       modalTitle={editingRoom ? '编辑上课地址' : '添加上课地址'}
       onModalCancel={() => setModalVisible(false)}
+      modalWidth={420}
+      editorModal
       destroyOnClose
       modalFooter={(
-        <div className="data-page-layout__modal-footer">
+        <>
           <Button onClick={() => setModalVisible(false)}>取消</Button>
           <Button type="primary" onClick={handleSubmit}>保存</Button>
-        </div>
+        </>
       )}
       modalContent={(
-        <Form form={form} layout="vertical">
-          <Form.Item
-            name="name"
-            label="地址名称"
-            rules={[{ required: true, message: '请输入上课地址' }]}
-          >
-            <Input placeholder="如：302教室、线上腾讯会议" />
-          </Form.Item>
-          <Form.Item name="address" label="详细地址">
-            <Input placeholder="如：教学楼3楼302室（可选）" />
-          </Form.Item>
+        <Form form={form} layout="vertical" className="editor-form editor-form--compact">
+          <section className="editor-form__details" aria-label="上课地址资料">
+            <Form.Item
+              name="name"
+              label="地址名称"
+              rules={[{ required: true, message: '请输入上课地址' }]}
+            >
+              <Input placeholder="输入名称" />
+            </Form.Item>
+            <Form.Item name="address" label="详细地址" className="editor-form__details-row">
+              <Input placeholder="选填" />
+            </Form.Item>
+          </section>
         </Form>
       )}
     />

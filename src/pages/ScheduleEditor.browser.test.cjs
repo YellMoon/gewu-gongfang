@@ -77,7 +77,7 @@ async function expectValue(locator, value) {
         'react/umd/react.production.min.js', 'react-dom/umd/react-dom.production.min.js',
         'dayjs/dayjs.min.js', 'dayjs/plugin/weekOfYear.js', 'dayjs/plugin/isoWeek.js', 'antd/dist/antd.min.js', '@ant-design/icons/dist/index.umd.min.js',
       ]) await page.addScriptTag({ path: path.join(root, 'node_modules', script) });
-      for (const style of ['src/index.css', 'src/pages/ScheduleCalendar.css', 'src/pages/ScheduleEditor.css']) {
+      for (const style of ['src/index.css', 'src/pages/ScheduleCalendar.css', 'src/layout/EditorModal.css', 'src/pages/ScheduleEditor.css']) {
         await page.addStyleTag({ path: path.join(root, style) });
       }
       await page.evaluate(({ modules, dependencies, entry, course, context }) => {
@@ -138,11 +138,28 @@ async function expectValue(locator, value) {
       });
     }
 
+    async function assertFooterLayout(dialog) {
+      const footer = dialog.locator('.ant-modal-footer');
+      const area = await footer.boundingBox();
+      const buttons = footer.getByRole('button');
+      assert.equal(await buttons.count(), 2);
+      const cancel = await buttons.nth(0).boundingBox();
+      const save = await buttons.nth(1).boundingBox();
+      assert(cancel && save && area);
+      assert.equal(cancel.width, save.width, 'both actions have the same width');
+      assert.equal(save.x - cancel.x - cancel.width, 28, 'the actions have a visible gap');
+      assert(Math.abs((cancel.x + save.x + save.width) / 2 - (area.x + area.width / 2)) < 1,
+        'the action pair is centered within the footer');
+    }
+
     async function assertMoneyUnits(dialog, unit) {
       const cells = dialog.locator('.schedule-editor__money');
       const amounts = await cells.evaluateAll(entries => entries.map(cell => {
         const input = cell.querySelector('input');
-        const unitLabel = cell.querySelector('.schedule-editor__unit');
+        const unitLabel = cell.querySelector('.editor-modal__amount-unit');
+        const box = cell.querySelector('.ant-input-number-affix-wrapper').getBoundingClientRect();
+        const inputRect = input.getBoundingClientRect();
+        const unitRect = unitLabel.getBoundingClientRect();
         const centerY = el => { const rect = el.getBoundingClientRect(); return rect.top + rect.height / 2; };
         const rowCenter = centerY(cell.parentElement);
         return {
@@ -152,7 +169,9 @@ async function expectValue(locator, value) {
           width: input.clientWidth,
           textWidth: input.scrollWidth,
           unit: unitLabel.textContent,
-          gap: unitLabel.getBoundingClientRect().left - input.getBoundingClientRect().right,
+          gap: unitRect.left - inputRect.right,
+          boxWidth: box.width,
+          groupOffset: (inputRect.left + unitRect.right - box.left - box.right) / 2,
         };
       }));
       assert.equal(amounts.length, 4);
@@ -160,6 +179,7 @@ async function expectValue(locator, value) {
         assert.equal(amount.unit, unit);
         assert(amount.gap > 0 && amount.textWidth <= amount.width, JSON.stringify(amount));
         assert(Math.abs(amount.inputOffset) < 1 && Math.abs(amount.unitOffset) < 1, JSON.stringify(amount));
+        assert(amount.boxWidth <= 106 && Math.abs(amount.groupOffset) < 1, JSON.stringify(amount));
       }
     }
 
@@ -401,14 +421,33 @@ async function expectValue(locator, value) {
       .evaluateAll(headers => headers.map(header => header.getBoundingClientRect().width));
     const createTableWidths = await getTableWidths(create);
     await assertMoneyUnits(create, '元/次');
-    await create.screenshot({ path: path.join(output, 'new-batch.png') });
+    await assertFooterLayout(create);
+    for (const date of await dateEntries.all()) {
+      const picker = date.locator('.ant-picker');
+      const remove = date.locator('.schedule-editor__date-remove');
+      const pickerBox = await picker.boundingBox();
+      const removeBox = await remove.boundingBox();
+      assert(removeBox.width >= 24 && removeBox.height >= 24, 'the cross has a 24px target');
+      assert(removeBox.x > pickerBox.x + pickerBox.width / 2 && removeBox.y < pickerBox.y, 'the cross sits on the upper-right corner');
+    }
+    assert(await create.locator('.schedule-editor__time-fields .ant-picker-suffix svg').first().isVisible(), 'the main date keeps its calendar icon');
+    assert.equal(await create.locator('.schedule-editor__time-fields .schedule-editor__date-remove').count(), 0, 'the main date stays in the form');
+    assert.equal(await dateEntries.locator('.ant-picker-suffix svg').count(), 0, 'added dates have no calendar icon');
+    await addDate.blur();
+    await create.screenshot({ path: path.join(output, 'new-batch.png'), animations: 'disabled' });
+    const lastDate = dateEntries.last().locator('input');
+    await lastDate.click();
+    const calendar = page.locator('.ant-picker-dropdown:not(.ant-picker-dropdown-hidden) .ant-picker-date-panel');
+    await calendar.locator('[title="2026-11-29"]').click();
+    await expectValue(lastDate, '2026-11-29');
+    await calendar.waitFor({ state: 'hidden' });
     await create.getByRole('button', { name: '删除第 4 个日期' }).click();
     const duplicateDate = create.getByLabel('第 3 个上课日期');
     await duplicateDate.fill('2026-11-26');
     await duplicateDate.press('Enter');
     await expectValue(duplicateDate, '2026-11-26');
     assert.match(await create.innerText(), /共 3 节课程/);
-    await create.getByRole('button', { name: '保存排课' }).click();
+    await create.getByRole('button', { name: /^保\s*存$/ }).click();
     await create.waitFor({ state: 'hidden' });
     await page.getByText(/时间重叠：2026-11-26/).waitFor();
     const created = await readSaved();
@@ -444,18 +483,18 @@ async function expectValue(locator, value) {
     await select(detail, '张同学 出勤', '请假');
     const tuition = detail.getByLabel('张同学 学费');
     const teacherFee = detail.getByLabel('李同学 课时费');
-    await tuition.fill('241.25');
+    await tuition.fill('1241.25');
     await tuition.press('Tab');
-    await expectValue(tuition, '241.25');
+    await expectValue(tuition, '1241.25');
     await teacherFee.fill('85.5');
     await teacherFee.press('Tab');
     await expectValue(teacherFee, '85.5');
     assert.equal(await detail.getByLabel('备注').count(), 0);
-    await detail.getByRole('button', { name: '保存修改' }).click();
+    await detail.getByRole('button', { name: /^保\s*存$/ }).click();
     await detail.waitFor({ state: 'hidden' });
     const [updated, other] = await readSaved();
     assert.deepEqual(updated.student_pricings, [
-      { student_id: 'a', tuition: 241.25, teacher_fee: 110, status: 4 },
+      { student_id: 'a', tuition: 1241.25, teacher_fee: 110, status: 4 },
       { student_id: 'b', tuition: 200, teacher_fee: 85.5, status: 1 },
     ]);
     assert.equal(updated.calculated_tuition, 200);
@@ -468,7 +507,7 @@ async function expectValue(locator, value) {
     await card.click({ button: 'right' });
     await page.getByRole('menuitem', { name: '查看排课明细' }).click();
     await detail.waitFor();
-    await expectValue(detail.getByLabel('张同学 学费'), '241.25');
+    await expectValue(detail.getByLabel('张同学 学费'), '1241.25');
     await expectValue(detail.getByLabel('李同学 课时费'), '85.5');
     assert.match(await detail.getByRole('row', { name: /张同学/ }).innerText(), /请假/);
     await waitForDialogMotion();
@@ -518,7 +557,7 @@ async function expectValue(locator, value) {
     assert(await detail.locator('tbody th, tbody td:nth-child(2), tbody td:nth-child(2) .ant-select-selection-item')
       .evaluateAll(cells => cells.length > 0 && cells.every(cell => getComputedStyle(cell).textAlign === 'center')));
     assert(await detail.locator('.schedule-editor__money input').evaluateAll(inputs => inputs.length > 0 &&
-      inputs.every(input => getComputedStyle(input).textAlign === 'end' && input.scrollWidth <= input.clientWidth)));
+      inputs.every(input => getComputedStyle(input).textAlign === 'center' && input.scrollWidth <= input.clientWidth)));
     const courseValue = detail.locator('.schedule-editor__course-fields .ant-select-selection-item').nth(1);
     assert.equal(await courseValue.innerText(), course.display_name);
     assert(await courseValue.evaluate(label => label.scrollWidth <= label.clientWidth));
@@ -529,11 +568,13 @@ async function expectValue(locator, value) {
         line.selectNodeContents(label);
         return line.getClientRects().length === 1;
       })), 'desktop labels stay on one line');
+    await assertFooterLayout(detail);
     await detail.screenshot({ path: path.join(output, 'saved-detail.png'), animations: 'disabled' });
     await page.setViewportSize({ width: 420, height: 700 });
     assert((await detail.boundingBox()).width <= 420);
-    const saveBox = await detail.getByRole('button', { name: '保存修改' }).boundingBox();
+    const saveBox = await detail.getByRole('button', { name: /^保\s*存$/ }).boundingBox();
     assert(saveBox.y >= 0 && saveBox.y + saveBox.height <= 700);
+    await assertFooterLayout(detail);
     const attendance = detail.locator('.schedule-editor__table tbody tr:last-child .ant-select-selection-item');
     assert(await attendance.evaluate(el => el.scrollWidth <= el.clientWidth), 'attendance text fits at 420px');
     await assertMoneyUnits(detail, '元/次');
@@ -553,19 +594,25 @@ async function expectValue(locator, value) {
     assert.equal(narrowDates.length, 3);
     assert.equal(narrowDates[0], narrowDates[1]);
     assert(narrowDates[1] < narrowDates[2], 'the third additional date wraps at 420px');
-    const nextDate = await dateEntries.first().locator('input').inputValue();
-    await create.getByRole('button', { name: '删除首个日期' }).click();
-    await expectValue(create.getByLabel('上课日期', { exact: true }), nextDate);
+    const mainDate = create.getByLabel('上课日期', { exact: true });
+    const originalDate = await mainDate.inputValue();
+    const removeAddedDate = dateEntries.locator('.schedule-editor__date-remove').first();
+    for (let i = 0; i < narrowDates.length; i++) {
+      await removeAddedDate.click();
+    }
+    assert.equal(await dateEntries.count(), 0);
+    await expectValue(mainDate, originalDate);
+    assert.match(await create.innerText(), /共 1 节课程/);
     await load({
       ...course,
       billing_unit: 1,
-      student_pricings: [{ ...course.student_pricings[0], tuition: 241.25 }, course.student_pricings[1]],
+      student_pricings: [{ ...course.student_pricings[0], tuition: 1241.25 }, course.student_pricings[1]],
     });
     await page.getByRole('button', { name: /^排\s*课$/ }).click();
     await select(create, '老师', '刘老师');
     await select(create, '课程', course.display_name);
     await waitForDialogMotion();
-    await expectValue(create.getByLabel('张同学 学费'), '241.25');
+    await expectValue(create.getByLabel('张同学 学费'), '1241.25');
     await assertMoneyUnits(create, '元/小时');
     assert.deepEqual(errors, []);
     console.log('Schedule editor: batch dates, default preview, per-lesson edit, reload and narrow layout passed.');

@@ -16,6 +16,7 @@ import { holidays2026, getUpcomingHolidays } from '../utils/helpers';
 import { buildCourseColorMap, getTextColorForBackground, DEFAULT_COURSE_COLOR } from '../utils/courseColors';
 import { buildScheduleFinancialSnapshot, buildCourseRefreshFinancialSnapshot } from '../utils/financialDetails';
 import ScheduleStudentPricingTable from './ScheduleStudentPricingTable';
+import '../layout/EditorModal.css';
 import './ScheduleEditor.css';
 import WorkbenchLayout from '../layout/WorkbenchLayout';
 import type { CourseCalendarContext } from '../navigation/navigationContext';
@@ -2287,12 +2288,12 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
         open={modalVisible}
         onCancel={() => setModalVisible(false)}
         onOk={handleSave}
-        okText={editingSchedule ? '保存修改' : '保存排课'}
+        okText="保存"
         cancelText="取消"
         width={560}
         centered
         forceRender
-        className="schedule-editor"
+        className="editor-modal schedule-editor"
       >
         <Form form={form} layout="vertical" className="schedule-editor__form">
           <section className="schedule-editor__details" aria-label="排课信息">
@@ -2354,21 +2355,12 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
               </div>
               <div className="schedule-editor__time-fields">
                 <Form.Item label="上课日期" htmlFor="schedule-first-date">
-                  <div className="schedule-editor__date-entry">
-                    <DatePicker
-                      id="schedule-first-date"
-                      allowClear={false}
-                      value={batchDates[0]}
-                      onChange={date => date && setBatchDates(previous => [date, ...previous.slice(1)])}
-                    />
-                    {batchDates.length > 1 && (
-                      <Button type="text" danger title="删除日期" aria-label="删除首个日期"
-                        onClick={() => setBatchDates(previous => previous.slice(1))}
-                      >
-                        ×
-                      </Button>
-                    )}
-                  </div>
+                  <DatePicker
+                    id="schedule-first-date"
+                    allowClear={false}
+                    value={batchDates[0]}
+                    onChange={date => date && setBatchDates(previous => [date, ...previous.slice(1)])}
+                  />
                 </Form.Item>
                 <Form.Item name="startTime" label="开始时间">
                   <TimePicker
@@ -2433,15 +2425,21 @@ const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({ context, titleHost 
                       <DatePicker
                         aria-label={`第 ${index + 2} 个上课日期`}
                         allowClear={false}
+                        suffixIcon={null}
                         value={date}
                         onChange={value => value && setBatchDates(previous =>
                           previous.map((entry, entryIndex) => entryIndex === index + 1 ? value : entry)
                         )}
                       />
-                      <Button type="text" danger title="删除日期" aria-label={`删除第 ${index + 2} 个日期`}
+                      <Button
+                        className="schedule-editor__date-remove"
+                        type="text"
+                        danger
+                        title="删除日期"
+                        aria-label={`删除第 ${index + 2} 个日期`}
                         onClick={() => setBatchDates(previous => previous.filter((_, entryIndex) => entryIndex !== index + 1))}
                       >
-                        ×
+                        <span aria-hidden="true">×</span>
                       </Button>
                     </div>
                   ))}

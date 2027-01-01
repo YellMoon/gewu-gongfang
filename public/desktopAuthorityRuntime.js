@@ -357,7 +357,7 @@ function createDesktopAuthorityRuntime({
         payload: JSON.parse(JSON.stringify(input.payload)),
         ...(input.baseDraftId && /^schedule\.(update|delete)\.v1$/.test(input.type) ? { baseDraftId: String(input.baseDraftId) } : {}),
         preview: JSON.parse(JSON.stringify(input.preview || {})),
-        // UTF-8: online edits auto-submit; drafts created while offline await an aggregate confirmation.
+        // Preserve connectivity history for drafts. The sync controller drains the queue when online.
         createdOffline: editedOffline,
         ...(input.type === 'schedule.delete.v1' && input.localUndoRecord?.id === input.payload.id
           ? { localUndo: { record: JSON.parse(JSON.stringify(input.localUndoRecord)) } } : {}),

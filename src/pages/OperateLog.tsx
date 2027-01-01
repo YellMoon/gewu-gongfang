@@ -6,6 +6,7 @@ import dayjs from 'dayjs';
 import Table from '../components/NumberedTable';
 import AutoCloseSelect from '../components/AutoCloseSelect';
 import DataPageLayout from '../layout/DataPageLayout';
+import '../layout/EditorModal.css';
 import { getRuntimeConfig } from '../services/runtimeConfigClient';
 import { readDesktopAuthorizationSession } from '../services/desktopAuthorizationSession.mjs';
 import { resolveDesktopIdentityBaseUrl } from '../services/managedSyncConfig.mjs';
@@ -82,10 +83,10 @@ const OperateLog: React.FC = () => {
         <Input.Search placeholder="搜索操作者、对象、摘要" allowClear maxLength={160} style={{ width: 250 }} size="small" value={search} onChange={event => { setSearch(event.target.value); if (!event.target.value) setFilters(previous => ({ ...previous, page: 1, q: '' })); }} onSearch={q => setFilters(previous => ({ ...previous, page: 1, q: q.trim() }))} />
         <Button size="small" loading={loading} icon={<ReloadOutlined />} onClick={() => setRevision(value => value + 1)}>刷新</Button>
       </Space>
-      <Typography.Text type="secondary">按时间从新到旧展示云端收到的操作。离线草稿在确认提交后记录；未曾留存的历史操作无法补录。</Typography.Text>
+      <Typography.Text type="secondary">按时间从新到旧展示云端收到的操作。离线更改同步到云端后记录；未曾留存的历史操作无法补录。</Typography.Text>
       {error && <Alert type="error" showIcon message={error} action={<Button size="small" onClick={() => setRevision(value => value + 1)}>重试</Button>} />}
     </Space>} table={<Table loading={loading} dataSource={snapshot.items} columns={columns} rowKey="id" size="middle" scroll={{ x: 1040 }} locale={{ emptyText: <Empty description={error ? '日志加载失败' : '暂无符合条件的云端操作记录'} /> }} pagination={{ current: filters.page, pageSize: filters.pageSize, total: snapshot.total, showSizeChanger: true, pageSizeOptions: [20, 50, 100], showTotal: total => `共 ${total} 条`, onChange: (page, pageSize) => setFilters(previous => ({ ...previous, page: pageSize === previous.pageSize ? page : 1, pageSize })) }} />} />
-    <Modal title="操作详情" open={!!selected} onCancel={() => setSelected(null)} footer={<Button onClick={() => setSelected(null)}>关闭</Button>} width={760}>
+    <Modal title="操作详情" className="editor-modal" centered open={!!selected} onCancel={() => setSelected(null)} footer={<Button onClick={() => setSelected(null)}>关闭</Button>} width={660}>
       {selected && <Space direction="vertical" style={{ width: '100%' }}>
         {selected.status === 'unknown' && <Alert showIcon type="warning" message="云端已收到操作，但尚无最终结果。请刷新日志并核对业务记录，避免重复提交。" />}
         <Descriptions size="small" column={1} bordered>

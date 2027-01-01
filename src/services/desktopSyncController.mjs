@@ -1,4 +1,3 @@
-import { draftConfirmationSnapshot } from './authorityDraftDependencies.mjs';
 import { planDesktopAutoSync, submitSequentially } from './desktopAutoSync.mjs';
 
 const signature = items => JSON.stringify(items.map(({ id, type, payload, status }) => ({ id, type, payload, status })));
@@ -8,7 +7,7 @@ function projectionModule(items) {
   return {};
 }
 
-// One owner serializes automatic work and the single manual/reconnect decision.
+// Serialize submissions and read-back for the active owner.
 /** @param {{bridge:any, sessionToken:()=>string, isOnline:()=>boolean, refreshProjection:(options?:{businessOnly:boolean,module?:string})=>any,
  * describe?:(items:any[])=>Promise<any>, pendingAssets?:(item:any)=>boolean,
  * afterCommit?:(item:any,receipt:any,shouldContinue:()=>boolean)=>Promise<any>, checkAssets?:(items:any[])=>Promise<any>, pruneCancelledImports?:(items:any[],active:()=>boolean)=>Promise<any>}} options */
@@ -16,7 +15,7 @@ export function createDesktopSyncController({ bridge, sessionToken, isOnline, re
   describe = async () => ({}), pendingAssets = () => false, afterCommit = async () => {},
   checkAssets = async () => {}, pruneCancelledImports = async () => {} }) {
   let state = { items: [], descriptions: {}, open: false, busy: false, online: isOnline(), error: '' };
-  let stopped = false, working = false, dismissed = '', shown = '';
+  let stopped = false, working = false, shown = '';
   const listeners = new Set();
   const emit = patch => {
     if (stopped) return;
@@ -43,7 +42,7 @@ export function createDesktopSyncController({ bridge, sessionToken, isOnline, re
       // Submission may have durably changed status before throwing (e.g. a
       // receipt conflict). Never leave the review showing the stale status.
       try { await read(); } catch { /* retain the original actionable error */ }
-      if (state.items.some(item => item.status === 'conflict')) prompt(state.items);
+      showBlocked(state.items);
     }
     finally { working = false; emit({ busy: false }); }
   }
@@ -68,13 +67,16 @@ export function createDesktopSyncController({ bridge, sessionToken, isOnline, re
     }
     return !failure;
   }
-  function prompt(items, force = false) {
-    const offlineIds = new Set(planDesktopAutoSync(items).offlineIds);
-    const key = signature(items.filter(item => item.status === 'conflict' || offlineIds.has(item.id)));
-    if (force || (key !== '[]' && key !== dismissed && key !== shown)) {
+  function showBlocked(items, blocked = planDesktopAutoSync(items, state.descriptions).blocked) {
+    if (!blocked.length) { shown = ''; return false; }
+    const ids = new Set(blocked.map(item => item.id));
+    const key = signature(items.filter(item => ids.has(item.id)));
+    emit({ error: blocked[0].error });
+    if (key !== shown) {
       shown = key;
       emit({ open: true });
     }
+    return true;
   }
   async function tick() {
     return exclusive(async () => {
@@ -83,66 +85,30 @@ export function createDesktopSyncController({ bridge, sessionToken, isOnline, re
       const removed = await pruneCancelledImports(items, active);
       if (removed && active()) await refreshProjection({ businessOnly: false });
       items = await read();
-      const token = sessionToken();
-      let plan = planDesktopAutoSync(items);
-      if (plan.blocked) { prompt(items); return; }
+      if (!active()) return;
+      const plan = planDesktopAutoSync(items, state.descriptions);
+      if (showBlocked(items, plan.blocked)) return;
       emit({ error: '' });
-      if (plan.onlineIds.length) {
-        const outcomes = await submitSequentially({ bridge, items, ids: plan.onlineIds, sessionToken: token, shouldContinue: active });
+      if (plan.submitIds.length) {
+        const outcomes = await submitSequentially({
+          bridge, items, ids: plan.submitIds, sessionToken: sessionToken(), shouldContinue: active,
+        });
         const ok = await acknowledge(items, outcomes);
         items = await read();
-        if (!ok || !active()) { prompt(items); return; }
-      }
-      plan = planDesktopAutoSync(items);
-      for (const id of plan.retryIds) {
-        if (!active()) return;
-        const result = await bridge.submit(id, { sessionToken: token });
-        if (!await acknowledge(items, [{ id, result, rejected: result?.receipt?.status === 'rejected' }])) {
-          await read(); prompt(state.items); return;
-        }
+        if (showBlocked(items) || !ok) return;
       }
       if (!active()) return;
       await checkAssets(items);
       items = await read();
-      plan = planDesktopAutoSync(items);
-      if (plan.blocked || plan.offlineIds.length) prompt(items.filter(item => item.status === 'conflict' || plan.offlineIds.includes(item.id)));
-    });
-  }
-  async function confirm(reviewedItems) {
-    return exclusive(async () => {
-      if (!active()) { emit({ online: false }); return; }
-      if (reviewedItems.some(item => item.status === 'conflict')) return;
-      const unidentifiable = reviewedItems.some(item => state.descriptions[item.id]?.blocked);
-      if (unidentifiable) throw new Error('AUTHORITY_DRAFT_TARGET_UNAVAILABLE');
-      emit({ error: '' });
-      const ids = reviewedItems.filter(item => item.status === 'awaiting_confirmation').map(item => item.id);
-      const token = sessionToken();
-      if (ids.length) await bridge.confirmBatch(draftConfirmationSnapshot(reviewedItems), { sessionToken: token });
-      const outcomes = await submitSequentially({ bridge, items: reviewedItems, ids, sessionToken: token, shouldContinue: active });
-      if (!await acknowledge(reviewedItems, outcomes) || !active()) { await read(); return; }
-      for (const item of reviewedItems.filter(item => ['confirmed', 'submitted'].includes(item.status))) {
-        if (!active()) return;
-        const result = await bridge.submit(item.id, { sessionToken: token });
-        if (!await acknowledge(reviewedItems, [{ id: item.id, result, rejected: result?.receipt?.status === 'rejected' }])) { await read(); return; }
-      }
-      if (active()) {
-        for (const item of reviewedItems.filter(item => item.status === 'completed' && pendingAssets(item))) {
-          if (!active()) return;
-          await afterCommit(item, item.receipt, active);
-        }
-      }
-      await read();
-      // Leave new/unreviewed work visible; never include it in the prior decision.
-      if (!state.items.length) emit({ open: false });
+      showBlocked(items);
     });
   }
   return {
     getState: () => state,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     tick,
-    confirm,
     async open() { emit({ open: true }); await exclusive(async () => { await read(); }); },
-    close() { if (working) return; dismissed = signature(state.items.filter(item => item.status === 'awaiting_confirmation' || item.status === 'conflict')); emit({ open: false }); },
+    close() { if (!working) emit({ open: false }); },
     async discard(id) {
       await exclusive(async () => {
         const item = state.items.find(row => row.id === id);

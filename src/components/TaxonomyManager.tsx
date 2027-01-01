@@ -4,6 +4,7 @@ import { BranchesOutlined, DownOutlined, DeleteOutlined, EditOutlined, PlusOutli
 import type { KnowledgeNode, TaxonomySystem } from '../types';
 import { filterTaxonomyNodes, planTaxonomyDrop } from './taxonomyTreeOperations';
 import './TaxonomyManager.css';
+import '../layout/EditorModal.css';
 
 type Props = {
   subject: string;
@@ -96,6 +97,7 @@ const TaxonomyManager: React.FC<Props> = ({ subject, compact, readOnly = false, 
     const impact = database.getTaxonomySystemDeletionImpact(system.id);
     if (!impact) return message.error('\u4f53\u7cfb\u4e0d\u5b58\u5728\u6216\u5df2\u5220\u9664');
     Modal.confirm({
+      className: 'editor-modal editor-modal--confirm', centered: true, width: 440,
       title: `${text.removeSystem}: ${system.name}`,
       content: <Space direction="vertical">
         <strong>{`\u5c06\u5f71\u54cd ${impact.affected_question_count} \u9053\u8bd5\u9898\uff0c\u5220\u9664 ${impact.deleted_node_count} \u4e2a\u8282\u70b9\u3002`}</strong>
@@ -151,6 +153,7 @@ const TaxonomyManager: React.FC<Props> = ({ subject, compact, readOnly = false, 
     const impact = database.getTaxonomyNodeDeletionImpact(system.id, node.id);
     if (!impact) return message.error('\u8282\u70b9\u4e0d\u5b58\u5728\u6216\u5df2\u5220\u9664');
     Modal.confirm({
+      className: 'editor-modal editor-modal--confirm', centered: true, width: 440,
       title: `${text.removeNode}: ${node.name}`,
       content: <Space direction="vertical">
         <strong>{`\u5c06\u5f71\u54cd ${impact.affected_question_count} \u9053\u8bd5\u9898\uff0c\u5220\u9664 ${impact.deleted_node_count} \u4e2a\u8282\u70b9\u3002`}</strong>

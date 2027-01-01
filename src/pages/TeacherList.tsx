@@ -207,10 +207,10 @@ const TeacherList: React.FC = () => {
   const subjects = [...HIGH_SCHOOL_SUBJECTS, '其他'];
 
   const modalFooter = (
-    <div className="data-page-layout__modal-footer">
+    <>
       <Button onClick={() => setModalVisible(false)}>取消</Button>
-      <Button type="primary" onClick={handleSubmit}>确定</Button>
-    </div>
+      <Button type="primary" onClick={handleSubmit}>保存</Button>
+    </>
   );
 
   return (
@@ -231,46 +231,39 @@ const TeacherList: React.FC = () => {
       modalOpen={modalVisible}
       modalTitle={editingTeacher ? '编辑老师' : '添加老师'}
       onModalCancel={() => setModalVisible(false)}
-      modalWidth={600}
+      modalWidth={520}
+      editorModal
       modalFooter={modalFooter}
       modalContent={
-        <>
-        <Form form={form} layout="vertical">
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item name="name" label="姓名" rules={[{ required: true, message: '请输入姓名' }]}>
-                <Input placeholder="请输入老师姓名" />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="phone" label="联系电话">
-                <Input placeholder="请输入联系电话" />
-              </Form.Item>
-            </Col>
-          </Row>
-          
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item name="subject" label="科目">
-                <Select placeholder="请选择科目" showSearch allowClear>
-                  {subjects.map(subject => (
-                    <Option key={subject} value={subject}>{subject}</Option>
-                  ))}
-                </Select>
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="hourly_rate" label="课时费">
-                <InputNumber min={0} step={10} style={{ width: '100%' }} prefix="¥" placeholder="元/小时" />
-              </Form.Item>
-            </Col>
-          </Row>
-          
-          <Form.Item name="notes" label="备注">
-            <Input.TextArea rows={3} placeholder="其他备注信息" />
-          </Form.Item>
+        <Form form={form} layout="vertical" className="editor-form editor-form--compact">
+          <section className="editor-form__details" aria-label="老师资料">
+            <div className="editor-form__fields">
+              <div>
+                <Form.Item name="name" label="姓名" rules={[{ required: true, message: '请输入姓名' }]}>
+                  <Input placeholder="输入姓名" />
+                </Form.Item>
+                <Form.Item name="subject" label="科目">
+                  <Select placeholder="选择科目" showSearch allowClear>
+                    {subjects.map(subject => (
+                      <Option key={subject} value={subject}>{subject}</Option>
+                    ))}
+                  </Select>
+                </Form.Item>
+              </div>
+              <div>
+                <Form.Item name="phone" label="联系电话">
+                  <Input inputMode="tel" placeholder="输入电话" />
+                </Form.Item>
+                <Form.Item name="hourly_rate" label="课时费">
+                  <InputNumber min={0} step={10} suffix="元/小时" />
+                </Form.Item>
+              </div>
+            </div>
+            <Form.Item name="notes" label="详情" className="editor-form__details-row">
+              <Input.TextArea autoSize={{ minRows: 1, maxRows: 4 }} placeholder="输入详情" />
+            </Form.Item>
+          </section>
         </Form>
-        </>
       }
     />
   );

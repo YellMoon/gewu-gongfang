@@ -21,9 +21,16 @@ const codes = Object.fromEntries(files.map(file => [file, ts.transpileModule(fs.
     await page.setContent('<html lang="zh-CN"><head><meta charset="UTF-8"></head><body><button id="sync">云同步</button><div id="root"></div></body></html>');
     for (const file of ['react/umd/react.production.min.js', 'react-dom/umd/react-dom.production.min.js', 'dayjs/dayjs.min.js', 'antd/dist/antd.min.js'])
       await page.addScriptTag({ path: path.join(root, 'node_modules', file) });
+    await page.addStyleTag({ path: path.join(root, 'src/layout/EditorModal.css') });
     await page.addStyleTag({ path: path.join(root, 'src/components/sync/DesktopSync.css') });
     await page.evaluate(codes => {
       window.calls = []; window.rows = [];
+      window.connected = true;
+      Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>window.connected});
+      window.setConnected = online => {
+        window.connected = online;
+        window.dispatchEvent(new Event(online?'online':'offline'));
+      };
       window.desktopAuthority = {
         list: async () => structuredClone(window.rows),
         confirmBatch: async snapshots => { for (const snapshot of snapshots) { const item = window.rows.find(row => row.id === snapshot.id); if (item) item.status = 'confirmed'; } }, confirmAndSubmit: async id => { window.calls.push(id); window.rows.find(x => x.id === id).status = 'completed'; return { receipt: { status: 'committed' } }; },
@@ -55,9 +62,9 @@ const codes = Object.fromEntries(files.map(file => [file, ts.transpileModule(fs.
       const Component = load('src/components/DesktopAutoSync.tsx').default;
       window.ReactDOM.createRoot(document.getElementById('root')).render(window.React.createElement(Component));
       document.getElementById('sync').onclick = () => window.dispatchEvent(new Event('desktop-sync-open'));
-      window.addDraft = (id, offline) => {
+      window.addDraft = (id, offline, roomName = '蓝海国际') => {
         window.rows.push({ id, type: 'course.update.v1', createdOffline: offline, status: 'awaiting_confirmation',
-          payload: { id, changes: { name: offline ? '物理提高课 · 蓝海国际' : '联网修改', room_name: '蓝海国际', active: true, default_duration_minutes: 90 } } });
+          payload: { id, changes: { name: offline ? '物理提高课 · 蓝海国际' : '联网修改', room_name: roomName, active: true, default_duration_minutes: 90 } } });
         window.dispatchEvent(new Event('desktop-authority-drafts-changed'));
       };
     }, codes);
@@ -91,15 +98,27 @@ const codes = Object.fromEntries(files.map(file => [file, ts.transpileModule(fs.
     await page.getByRole('button', { name: /^\u5237\s*\u65b0$/ }).click();
     await page.waitForFunction(() => window.rows.find(x => x.id === 'retry-online').status === 'completed');
     await page.getByRole('button', { name: /^\u5173\s*\u95ed$/ }).last().click();
+    await page.getByRole('dialog').waitFor({state:'hidden'});
     await page.evaluate(() => { window.calls = window.calls.filter(x => x !== 'retry-online'); });
-    await page.evaluate(() => { window.addDraft('offline-a', true); window.addDraft('offline-b', true); });
+    await page.evaluate(() => {
+      window.setConnected(false);
+      window.addDraft('offline-a', true);
+      window.addDraft('offline-b', true, 'NorthHall'.repeat(14));
+    });
+    assert.equal(await page.getByRole('dialog').count(),0,'offline edits never prompt for approval');
+    await page.locator('#sync').click();
+    await page.getByText('当前离线，更改已保存在本机，恢复联网后会自动同步。',{exact:true}).waitFor();
     await page.getByRole('dialog').waitFor();
     assert.equal(await page.getByRole('dialog').count(), 1);
     await page.waitForFunction(() => document.querySelectorAll('[role=listitem]').length === 2);
     assert.equal(await page.getByRole('listitem').count(), 2);
     assert.deepEqual(await page.evaluate(() => window.calls), ['online']);
     await page.getByText('查看更改内容', { exact: true }).first().click();
-    await page.screenshot({ path: path.join(out, 'wide-pending.png'), fullPage: true });
+    await page.waitForFunction(()=>{
+      const modal=document.querySelector('.desktop-sync-dialog');
+      return modal&&Math.abs(modal.getBoundingClientRect().width-480)<1&&getComputedStyle(modal).opacity==='1';
+    });
+    await page.locator('.desktop-sync-dialog .ant-modal-content').screenshot({ path: path.join(out, 'wide-pending.png'), animations:'disabled' });
     await page.setViewportSize({ width: 390, height: 760 });
     await page.waitForFunction(() => {
       const r = document.querySelector('[role=dialog]')?.getBoundingClientRect();
@@ -108,9 +127,16 @@ const codes = Object.fromEntries(files.map(file => [file, ts.transpileModule(fs.
     await page.screenshot({ path: path.join(out, 'narrow-pending.png'), fullPage: true });
     const bounds = await page.getByRole('dialog').boundingBox();
     assert(bounds.x >= 0 && bounds.x + bounds.width <= 391, 'narrow modal must fit the viewport');
-    const confirm = page.getByRole('button', { name: /确认并批量提交/ });
-    await confirm.focus(); await page.keyboard.press('Enter');
-    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    await page.getByText('查看更改内容',{exact:true}).last().click();
+    await page.getByText('NorthHall'.repeat(14),{exact:true}).waitFor();
+    assert(await page.locator('.desktop-sync-dialog .ant-modal-body').evaluate(body=>body.scrollWidth<=body.clientWidth+1));
+    assert.equal(await page.getByRole('button',{name:/确认并批量提交/}).count(),0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({state:'hidden'});
+    assert.deepEqual(await page.evaluate(()=>window.calls),['online'],'remaining offline must keep both edits on the device');
+    await page.evaluate(()=>window.setConnected(true));
+    await page.waitForFunction(()=>window.calls.includes('offline-b'));
+    assert.equal(await page.getByRole('dialog').count(),0,'reconnect automatically submits without a dialog');
     assert.deepEqual(await page.evaluate(() => window.calls), ['online', 'offline-a', 'offline-b']);
     await page.locator('#sync').click();
     await page.getByText('当前没有待同步的更改', { exact: true }).waitFor();
@@ -118,24 +144,27 @@ const codes = Object.fromEntries(files.map(file => [file, ts.transpileModule(fs.
     await page.screenshot({ path: path.join(out, 'empty-after-submit.png'), fullPage: true });
     await page.getByRole('button', { name: /^关\s*闭$/ }).last().focus();
     await page.keyboard.press('Escape'); await page.getByRole('dialog').waitFor({ state: 'hidden' });
-    // A legacy failed submission has no corresponding course in the live table.
+    // A durable version conflict blocks the queue until the user resolves it.
     await page.evaluate(() => {
-      window.desktopAuthority.submit = async () => { throw new Error('CLOUD_BUSINESS_DRAFT_EXPECTED_VERSION_REQUIRED'); };
-      window.rows.push({ id: 'old-failed', type: 'course.update.v1', status: 'submitted',
+      window.rows.push({ id: 'old-failed', type: 'course.update.v1', status: 'conflict',
+        conflict:{code:'CLOUD_BUSINESS_COURSE_CONFLICT'},
         payload: { id: 'absent-course', changes: { name: '已不在课程表的旧更改' } } });
+      window.addDraft('after-conflict',true);
     });
-    await page.locator('#sync').click();
-    const discard = page.getByRole('button', { name: '放弃这条更改', exact: true });
+    await page.getByRole('dialog').waitFor();
+    assert(!await page.evaluate(()=>window.calls.includes('after-conflict')));
+    const discard = page.locator('[data-row-key="old-failed"]').getByRole('button', { name: '放弃这条更改', exact: true });
     await discard.waitFor({ timeout: 3000 });
     await discard.click();
     await page.getByRole('button', { name: '继续保留', exact: true }).click();
     await page.getByText('放弃这条本地更改？', { exact: true }).waitFor({ state: 'hidden' });
-    assert.equal(await page.getByRole('listitem').count(), 1, 'cancel preserves the pending change');
+    assert.equal(await page.getByRole('listitem').count(), 2, 'cancel preserves the conflict and pending change');
     await page.screenshot({ path: path.join(out, 'legacy-failed-discard.png'), fullPage: true });
     await discard.click();
     await page.getByRole('button', { name: '放弃更改', exact: true }).click();
     await page.getByText('当前没有待同步的更改', { exact: true }).waitFor();
     assert(!await page.evaluate(() => window.rows.some(row => row.id === 'old-failed')));
+    assert(await page.evaluate(()=>window.calls.includes('after-conflict')));
     await page.getByRole('button', { name: /^关\s*闭$/ }).last().click();
     await page.locator('#sync').click();
     await page.getByText('当前没有待同步的更改', { exact: true }).waitFor();
@@ -163,7 +192,7 @@ const codes = Object.fromEntries(files.map(file => [file, ts.transpileModule(fs.
     }
     await page.screenshot({ path: path.join(out, 'early-lessons-correct-days.png'), fullPage: true });
     assert.deepEqual(errors, []);
-    fs.writeFileSync(path.join(out, 'receipt.json'), JSON.stringify({ verified: true, transport: 'controlled native bridge', actualComponents: [...files, 'src/pages/ScheduleCalendar.tsx'], screenshots: ['wide-pending.png', 'narrow-pending.png', 'empty-after-submit.png', 'legacy-failed-discard.png', 'discarded-reopen-empty.png', 'early-lessons-correct-days.png'], keyboard: ['Enter batch confirmation', 'Escape close'], pageErrors: errors }, null, 2));
-    console.log('actual Ant Design sync window wide/narrow, keyboard, silent online and aggregate offline checks passed');
+    fs.writeFileSync(path.join(out, 'receipt.json'), JSON.stringify({ verified: true, transport: 'controlled native bridge', actualComponents: [...files, 'src/pages/ScheduleCalendar.tsx'], screenshots: ['wide-pending.png', 'narrow-pending.png', 'empty-after-submit.png', 'legacy-failed-discard.png', 'discarded-reopen-empty.png', 'early-lessons-correct-days.png'], keyboard: ['Escape close'], pageErrors: errors }, null, 2));
+    console.log('actual Ant Design sync window wide/narrow, keyboard, automatic reconnect, conflict pause and retry checks passed');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

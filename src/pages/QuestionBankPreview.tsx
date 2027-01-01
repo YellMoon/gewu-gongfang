@@ -44,6 +44,8 @@ import {
   questionMetadataFilterOptions,
 } from '../services/questionLocalStore';
 import './QuestionBankPreview.css';
+import '../layout/EditorModal.css';
+import '../components/QuestionWindows.css';
 
 const legacyTaxonomyUiEnabled = () => false;
 const Select = AutoCloseSelect as typeof AntSelect;
@@ -246,7 +248,7 @@ const QuestionBankPreview: React.FC<{ context?: { questionId?: string; questionI
     try {
       const db = (window as any).dbService;
       try { await db?.refreshAuthorityProjection?.({ notifyConsumers: false }); }
-      catch { setLoadError('暂时无法更新题库，正在显示本机保存的试题。'); }
+      catch { setLoadError('暂时无法读取最新题库，显示本地已保存的试题。离线修改会在恢复联网后自动提交。'); }
       const cachedKnowledge = await getCachedQuestionTree('knowledge');
       const cachedModels = await getCachedQuestionTree('model');
       if (cachedKnowledge.length > 0) setKnowledgeNodes(cachedKnowledge);
@@ -522,6 +524,7 @@ const QuestionBankPreview: React.FC<{ context?: { questionId?: string; questionI
     } else { db.updateKnowledgeNode(dragKey, { parent_id: newParentId }); }
     setKnowledgeNodes((db.getKnowledgeTree?.() || []).map((n: any) => ({...n})));
     Modal.confirm({
+      className: 'editor-modal editor-modal--confirm', centered: true, width: 440,
       title: '确认移动', content: isSameLevel ? '确定调整该知识点的排序位置？' : '确定将选中知识点及其所有子节点移动到此位置？',
       okText: '移动', cancelText: '取消',
       onOk: () => { message.success(isSameLevel ? '顺序已调整' : '知识点已移动'); },
@@ -822,7 +825,7 @@ const QuestionBankPreview: React.FC<{ context?: { questionId?: string; questionI
       setModalVisible(false); setEditing(null); setRichDocument(null); setEditorDirty(false); setVersions([]); form.resetFields(); loadData();
     };
     if (!editorDirty) restore();
-    else modalApi.confirm({ title: '\u5f53\u524d\u4fee\u6539\u5c1a\u672a\u4fdd\u5b58', content: '\u6062\u590d\u5386\u53f2\u7248\u672c\u5c06\u4e22\u5f03\u5f53\u524d\u4fee\u6539\uff0c\u662f\u5426\u7ee7\u7eed\uff1f', onOk: restore });
+    else modalApi.confirm({ className:'editor-modal editor-modal--confirm', centered:true, width:440, title: '\u5f53\u524d\u4fee\u6539\u5c1a\u672a\u4fdd\u5b58', content: '\u6062\u590d\u5386\u53f2\u7248\u672c\u5c06\u4e22\u5f03\u5f53\u524d\u4fee\u6539\uff0c\u662f\u5426\u7ee7\u7eed\uff1f', onOk: restore });
   };
 
   const columns: any[] = [
@@ -1034,7 +1037,7 @@ const QuestionBankPreview: React.FC<{ context?: { questionId?: string; questionI
             <Text strong>批量打标</Text>
             <QuestionDifficultyField batch disabled={taggingBusy || !selectedRowKeys.length} onSave={value => saveDifficulty(value, selectedRowKeys)} />
             <Text type="secondary">系数越大越容易；简单 0.70–1.00，中等 0.40–不足 0.70，较难 0–不足 0.40。</Text>
-            <Text type="secondary">每题下方按当前学科显示全部体系，可搜索任意层级节点并多选。在线修改沿用自动同步；离线修改联网后需整体确认提交。</Text>
+            <Text type="secondary">每题下方按当前学科显示全部体系，可搜索任意层级节点并多选。联网后会自动同步更改。</Text>
             <Space wrap>
               <Checkbox disabled={taggingBusy || pageLoading || loading} checked={!!visibleFiltered.length && visibleFiltered.every(q => selectedRowKeys.includes(q.id))}
                 indeterminate={visibleFiltered.some(q => selectedRowKeys.includes(q.id)) && !visibleFiltered.every(q => selectedRowKeys.includes(q.id))}
@@ -1107,6 +1110,8 @@ const QuestionBankPreview: React.FC<{ context?: { questionId?: string; questionI
       {/* Preview Modal */}
       <Modal
         title={<span><EyeOutlined /> 查看题目</span>}
+        className="editor-modal question-preview-modal"
+        centered
         open={!!previewQuestion}
         onCancel={() => setPreviewQuestion(null)}
         footer={<Button onClick={() => setPreviewQuestion(null)}>关闭</Button>}
@@ -1114,7 +1119,7 @@ const QuestionBankPreview: React.FC<{ context?: { questionId?: string; questionI
         destroyOnClose
       >
         {previewQuestion && (
-          <div style={{ padding: '8px 0' }}>
+          <div className="question-preview-modal__content">
             <div style={{ marginBottom: 12, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <Tag color="blue">{previewQuestion.subject}</Tag>
               <Tag color="purple">{previewQuestion.type}</Tag>
@@ -1138,12 +1143,16 @@ const QuestionBankPreview: React.FC<{ context?: { questionId?: string; questionI
       <Modal
         title={editing ? '编辑题目' : '添加题目'}
         open={modalVisible}
+        className="editor-modal question-editor-modal"
+        centered
+        okText="保存"
+        cancelText="取消"
         wrapClassName="taxonomy-edit-modal"
         onOk={async () => { setSaving(true); const result = await saveGate(handleSave); if (!result.ok && result.owned) message.error(`\u4fdd\u5b58\u5931\u8d25\uff1a${(result.error as any)?.message || '\u8bf7\u91cd\u8bd5'}`); if (result.owned) setSaving(false); }}
         onCancel={() => {
           const close = () => { setModalVisible(false); setEditing(null); setRichDocument(null); setEditorDirty(false); setVersions([]); form.resetFields(); };
           if (!editorDirty) close();
-          else modalApi.confirm({ title: '\u5c1a\u6709\u672a\u4fdd\u5b58\u7684\u4fee\u6539', content: '\u786e\u5b9a\u79bb\u5f00\u5417\uff1f', onOk: close });
+          else modalApi.confirm({ className:'editor-modal editor-modal--confirm', centered:true, width:440, title: '\u5c1a\u6709\u672a\u4fdd\u5b58\u7684\u4fee\u6539', content: '\u786e\u5b9a\u79bb\u5f00\u5417\uff1f', onOk: close });
         }}
         confirmLoading={saving}
         maskClosable={!editorDirty}
@@ -1151,19 +1160,19 @@ const QuestionBankPreview: React.FC<{ context?: { questionId?: string; questionI
         width={720}
         destroyOnClose
       >
-        <Form form={form} layout="vertical" onValuesChange={markFormDirty}>
-          <Row gutter={16}>
-            <Col span={8}>
+        <Form form={form} className="question-editor-modal__form" layout="vertical" onValuesChange={markFormDirty}>
+          <Row gutter={[12, 0]} className="question-editor-modal__metadata">
+            <Col xs={12} sm={8}>
               <Form.Item name="subject" label="科目" rules={[{ required: true }]}>
                 <Select>{SUBJECTS.map(s => <Select.Option key={s} value={s}>{s}</Select.Option>)}</Select>
               </Form.Item>
             </Col>
-            <Col span={8}>
+            <Col xs={12} sm={8}>
               <Form.Item name="type" label="题型" rules={[{ required: true }]}>
                 <Select>{QUESTION_TYPES.map(t => <Select.Option key={t} value={t}>{t}</Select.Option>)}</Select>
               </Form.Item>
             </Col>
-            <Col span={4}>
+            <Col xs={12} sm={6}>
               <Form.Item name="difficulty_coefficient" label="难度系数" rules={[{ validator: (_rule, value) => validDifficultyCoefficient(value ?? null) ? Promise.resolve() : Promise.reject(new Error('系数必须在 0 到 1 之间')) }]}>
                 <InputNumber min={0} max={1} step={0.01} placeholder="0 ~ 1" style={{ width: '100%' }} />
               </Form.Item>
@@ -1175,31 +1184,31 @@ const QuestionBankPreview: React.FC<{ context?: { questionId?: string; questionI
 
           <Divider orientation="left" style={{ fontSize: 12 }}>扩展信息</Divider>
 
-          <Row gutter={16}>
-            <Col span={8}>
+          <Row gutter={[12, 0]} className="question-editor-modal__metadata">
+            <Col xs={12} sm={8}>
               <Form.Item name="exam_type" label="考试类型">
                 <Select allowClear>{EXAM_TYPES.map(t => <Select.Option key={t} value={t}>{t}</Select.Option>)}</Select>
               </Form.Item>
             </Col>
-            <Col span={8}>
+            <Col xs={12} sm={8}>
               <Form.Item name="organization_type" label="考试组织方式"><Select allowClear options={ORGANIZATION_TYPES.map((value: string) => ({value,label:value}))} /></Form.Item>
               <Form.Item name="regions" label="覆盖地区" extra="可填写多个市，也可留空；不从联盟成员推定范围。"><AntSelect mode="tags" options={metadataOptions.regions.map(value => ({value,label:value}))} /></Form.Item>
             </Col>
-            <Col span={8}>
+            <Col xs={24} sm={8}>
               <Form.Item name="school_ids" label="学校或联盟"><AntSelect mode="multiple" showSearch optionFilterProp="label" options={((window as any).dbService?.getAllSchools?.() || []).map((resource: any) => ({value: resource.id, label: resource.name}))} /></Form.Item>
             </Col>
           </Row>
 
-          <Row gutter={16}>
-            <Col span={8}>
+          <Row gutter={[12, 0]} className="question-editor-modal__metadata">
+            <Col xs={12} sm={7}>
               <Form.Item name="grade" label="年级">
                 <Select allowClear>{['高一', '高二', '高三', '复习'].map(g => <Select.Option key={g} value={g}>{g}</Select.Option>)}</Select>
               </Form.Item>
             </Col>
-            <Col span={4}>
+            <Col xs={12} sm={5}>
               <Form.Item name="year" label="年份"><Input placeholder="2026" /></Form.Item>
             </Col>
-            <Col span={4}>
+            <Col xs={12} sm={5}>
               <Form.Item name="semester" label="学期">
                 <Select allowClear>{['上学期', '下学期'].map(s => <Select.Option key={s} value={s}>{s}</Select.Option>)}</Select>
               </Form.Item>

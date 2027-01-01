@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Button, Form, Input, InputNumber, Select as AntSelect,
-  Space, message, Popconfirm, Tag, Row, Col, DatePicker, Statistic
+  Space, message, Popconfirm, Tag, DatePicker, Statistic
 } from 'antd';
 import Table from '../components/NumberedTable';
 import ListToolbar from '../layout/ListToolbar';
@@ -21,6 +21,8 @@ const PaymentList: React.FC = () => {
   const [modalVisible, setModalVisible] = useState(false);
   const [editingPayment, setEditingPayment] = useState<Payment | null>(null);
   const [form] = Form.useForm();
+  const isHoursPayment = Number(Form.useWatch('payment_type', form)) === PaymentType.HOURS;
+  const quantityLabel = isHoursPayment ? '课时数' : '缴费金额';
   const dbService = (window as any).dbService;
 
   const loadData = async () => {
@@ -49,7 +51,13 @@ const PaymentList: React.FC = () => {
 
   const handleEdit = (payment: Payment) => {
     setEditingPayment(payment);
-    form.setFieldsValue({ ...payment, payment_date: payment.payment_date ? dayjs(payment.payment_date) : null });
+    const date = payment.payment_date ? dayjs(payment.payment_date) : null;
+    form.setFieldsValue({
+      ...payment,
+      payment_date: date?.isValid() ? date : null,
+      payment_method: payment.payment_method,
+      notes: payment.notes,
+    });
     setModalVisible(true);
   };
 
@@ -181,79 +189,51 @@ const PaymentList: React.FC = () => {
       )}
       modalOpen={modalVisible}
       modalTitle={editingPayment ? '编辑缴费记录' : '添加缴费记录'}
-      modalWidth={600}
+      modalWidth={520}
+      editorModal
       onModalCancel={() => setModalVisible(false)}
       modalFooter={(
-        <div className="data-page-layout__modal-footer">
+        <>
           <Button onClick={() => setModalVisible(false)}>取消</Button>
           <Button type="primary" onClick={handleSubmit}>保存</Button>
-        </div>
+        </>
       )}
       modalContent={(
-        <Form form={form} layout="vertical">
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item 
-                name="student_id" 
-                label="学生" 
-                rules={[{ required: true, message: '请选择学生' }]}
-              >
-                <Select placeholder="请选择学生" showSearch>
-                  {students.map(student => (
-                    <Option key={student.id} value={student.id}>
-                      {student.name}
-                    </Option>
-                  ))}
-                </Select>
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item 
-                name="amount" 
-                label="缴费金额" 
-                rules={[{ required: true, message: '请输入缴费金额' }]}
-              >
-                <InputNumber min={0} style={{ width: '100%' }} prefix="¥" />
-              </Form.Item>
-            </Col>
-          </Row>
-          
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item 
-                name="payment_type" 
-                label="缴费类型" 
-                initialValue={PaymentType.TUITION}
-                rules={[{ required: true, message: '请选择缴费类型' }]}
-              >
-                <Select placeholder="请选择">
-                  <Option value={PaymentType.TUITION}>学费</Option>
-                  <Option value={PaymentType.HOURS}>课时</Option>
-                </Select>
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item 
-                name="payment_date" 
-                label="缴费日期" 
-                rules={[{ required: true, message: '请选择缴费日期' }]}
-              >
-                <DatePicker style={{ width: '100%' }} />
-              </Form.Item>
-            </Col>
-          </Row>
-          
-          <Form.Item name="payment_method" label="缴费方式">
-            <Select placeholder="请选择缴费方式" allowClear>
-              {paymentMethods.map(method => (
-                <Option key={method} value={method}>{method}</Option>
-              ))}
-            </Select>
-          </Form.Item>
-          
-          <Form.Item name="notes" label="备注">
-            <Input.TextArea rows={3} placeholder="其他备注信息" />
-          </Form.Item>
+        <Form form={form} layout="vertical" className="editor-form editor-form--compact">
+          <section className="editor-form__details" aria-label="缴费资料">
+            <div className="editor-form__fields">
+              <div>
+                <Form.Item name="student_id" label="学生" rules={[{ required: true, message: '请选择学生' }]}>
+                  <Select placeholder="选择学生" showSearch optionFilterProp="label"
+                    options={students.map(student => ({ value: student.id, label: student.name }))} />
+                </Form.Item>
+                <Form.Item name="payment_type" label="缴费类型" initialValue={PaymentType.TUITION}
+                  rules={[{ required: true, message: '请选择缴费类型' }]}
+                >
+                  <Select>
+                    <Option value={PaymentType.TUITION}>学费</Option>
+                    <Option value={PaymentType.HOURS}>课时</Option>
+                  </Select>
+                </Form.Item>
+                <Form.Item name="payment_method" label="缴费方式">
+                  <Select placeholder="选择方式" allowClear>
+                    {paymentMethods.map(method => <Option key={method} value={method}>{method}</Option>)}
+                  </Select>
+                </Form.Item>
+              </div>
+              <div>
+                <Form.Item name="payment_date" label="缴费日期" rules={[{ required: true, message: '请选择缴费日期' }]}>
+                  <DatePicker placeholder="选择日期" format="YYYY-MM-DD" />
+                </Form.Item>
+                <Form.Item name="amount" label={quantityLabel} rules={[{ required: true, message: `请输入${quantityLabel}` }]}>
+                  <InputNumber min={0} suffix={isHoursPayment ? '小时' : '元'} />
+                </Form.Item>
+              </div>
+            </div>
+            <Form.Item name="notes" label="详情" className="editor-form__details-row">
+              <Input.TextArea autoSize={{ minRows: 1, maxRows: 4 }} placeholder="输入详情" />
+            </Form.Item>
+          </section>
         </Form>
       )}
     />

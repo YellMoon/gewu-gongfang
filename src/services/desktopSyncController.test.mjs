@@ -2,18 +2,11 @@ import assert from 'node:assert/strict';
 import { createDesktopSyncController } from './desktopSyncController.mjs';
 const draft = (id, offline = true) => ({ id, type: 'student.update.v1', createdOffline: offline,
   status: 'awaiting_confirmation', payload: { id, changes: { name: id } } });
-function fixture(initial) {
+function fixture(initial, describe) {
   let items = structuredClone(initial), online = true, refreshes = 0;
   const calls = [], assets = [];
   const bridge = {
     list: async () => structuredClone(items),
-    confirmBatch: async snapshots => {
-      for (const snapshot of snapshots) {
-        const item = items.find(row => row.id === snapshot.id);
-        if (!item || item.type !== snapshot.type || JSON.stringify(item.payload) !== JSON.stringify(snapshot.payload)) throw new Error('AUTHORITY_DRAFT_CONFIRMATION_CHANGED');
-      }
-      for (const snapshot of snapshots) { const item = items.find(row => row.id === snapshot.id); if (item.status === 'awaiting_confirmation') item.status = 'confirmed'; }
-    },
     confirmAndSubmit: async (id, input, confirmation) => {
       calls.push({ id, input, confirmation });
       const item = items.find(row => row.id === id);
@@ -25,52 +18,64 @@ function fixture(initial) {
   };
   const controller = createDesktopSyncController({ bridge, sessionToken: () => 'ephemeral-token', isOnline: () => online,
     refreshProjection: async () => { refreshes++; }, afterCommit: async item => assets.push(item.id),
-    pendingAssets: item => item.needsAsset === true });
+    pendingAssets: item => item.needsAsset === true, describe });
   return { controller, bridge, calls, assets, get items() { return items; }, set items(value) { items = value; },
     set online(value) { online = value; }, get refreshes() { return refreshes; } };
 }
 {
   const f = fixture([draft('online', false), draft('offline'), { ...draft('history'), status: 'completed' }]);
   await f.controller.tick();
-  assert.deepEqual(f.calls.map(x => x.id), ['online']);
-  assert.deepEqual(f.assets, ['online'], 'silent commits must also start attachment handling');
-  assert.deepEqual(f.controller.getState().items.map(x => x.id), ['offline'], 'completed history is excluded');
-  assert.equal(f.controller.getState().open, true);
-  f.controller.close(); await f.controller.tick();
-  assert.equal(f.controller.getState().open, false, 'unchanged postponed drafts must not repeatedly interrupt');
-  await f.controller.open();
-  const reviewed = f.controller.getState().items;
-  f.items.push(draft('later'));
-  await f.controller.confirm(reviewed);
-  assert.deepEqual(f.calls.map(x => x.id), ['online', 'offline'], 'confirmation cannot include unseen later work');
-  assert.deepEqual(f.controller.getState().items.map(x => x.id), ['later']);
+  assert.deepEqual(f.calls.map(x => x.id), ['online', 'offline']);
+  assert.deepEqual(f.assets, ['online','offline'], 'silent commits must also start attachment handling');
+  assert.deepEqual(f.controller.getState().items, [], 'completed history is excluded');
+  assert.equal(f.controller.getState().open, false);
 }
 {
   const f = fixture([draft('one'), draft('two')]);
   f.online = false; await f.controller.tick(); assert.equal(f.controller.getState().open, false);
-  f.online = true; await f.controller.tick(); assert.equal(f.calls.length, 0);
+  assert.equal(f.calls.length,0);
   let release; const submit = f.bridge.confirmAndSubmit;
   f.bridge.confirmAndSubmit = async (...args) => { if (args[0] === 'one') await new Promise(resolve => { release = resolve; }); return submit(...args); };
-  const pending = f.controller.confirm(f.controller.getState().items);
+  f.online = true;
+  const pending = f.controller.tick();
   await new Promise(resolve => setImmediate(resolve));
-  await f.controller.tick(); await f.controller.confirm(f.controller.getState().items);
+  f.items.push(draft('later'));
+  await f.controller.tick();
   release(); await pending;
-  assert.deepEqual(f.calls.map(x => x.id), ['one', 'two'], 'one click submits the batch exactly once despite ticks/double clicks');
+  assert.deepEqual(f.calls.map(x => x.id), ['one', 'two'], 'parallel ticks do not replay or extend an in-flight pass');
+  await f.controller.tick();
+  assert.deepEqual(f.calls.map(x => x.id), ['one', 'two','later']);
   assert.equal(f.controller.getState().open, false);
 }
 {
-  const f = fixture([draft('one'), draft('two')]); await f.controller.open();
-  const reviewed = f.controller.getState().items;
-  f.items[0].payload.changes.name = 'changed after review';
-  await f.controller.confirm(reviewed);
-  assert.equal(f.calls.length, 0, 'changed payload must require a new review');
+  const f = fixture([draft('one'), draft('two')]);
+  let reads=0;const list=f.bridge.list;
+  f.bridge.list=()=>{
+    if(++reads===3)f.items[0].payload.changes.name='changed during dispatch';
+    return list();
+  };
+  await f.controller.tick();
+  assert.equal(f.calls.length, 0, 'a changed payload must wait for a fresh automatic pass');
   assert.equal(f.controller.getState().error, 'AUTHORITY_DRAFT_CONFIRMATION_CHANGED');
+  await f.controller.tick();
+  assert.deepEqual(f.calls.map(x => x.id),['one','two']);
+  assert.equal(f.calls[0].confirmation.items[0].payload.changes.name,'changed during dispatch');
 }
 {
-  const f = fixture([{ ...draft('conflict'), status: 'conflict' }, draft('online', false)]);
+  const f = fixture([{ ...draft('conflict'), status: 'conflict' }, draft('offline')]);
   await f.controller.tick(); assert.equal(f.calls.length, 0);
+  assert.equal(f.controller.getState().open,true);
+  f.controller.close();await f.controller.tick();
+  assert.equal(f.controller.getState().open,false,'an unchanged conflict does not interrupt repeatedly');
   await f.controller.discard('conflict');
-  assert.deepEqual(f.calls.map(x => x.id), ['online'], 'resolving a conflict must resume automatically');
+  assert.deepEqual(f.calls.map(x => x.id), ['offline'], 'resolving a conflict must resume automatically');
+}
+{
+  const f=fixture([draft('unidentified'),draft('later')],async()=>({unidentified:{blocked:true}}));
+  await f.controller.tick();
+  assert.equal(f.calls.length,0);
+  assert.equal(f.controller.getState().open,true);
+  assert.equal(f.controller.getState().error,'AUTHORITY_DRAFT_TARGET_UNAVAILABLE');
 }
 {
   const f = fixture(['one', 'two'].map(id => ({ ...draft(id), status: 'submitted' })));
@@ -130,15 +135,15 @@ console.log('unified desktop sync batch, reconnect, conflict, race and history c
 
 {
   const f = fixture([draft('one'), draft('two')]);
-  await f.controller.tick();
   let first = true;
   const normal = f.bridge.confirmAndSubmit;
   f.bridge.confirmAndSubmit = async (...args) => {
     if (first) { first = false; f.items[0].status = 'submitted'; throw new Error('ECONNRESET'); }
     return normal(...args);
   };
-  await f.controller.confirm(f.controller.getState().items);
-  assert.deepEqual(f.items.map(item => item.status), ['submitted', 'confirmed'], 'one whole-batch decision must survive the first failed send');
   await f.controller.tick();
-  assert.deepEqual(f.items.map(item => item.status), ['completed', 'completed'], 'recovery must not require a second confirmation');
+  assert.deepEqual(f.items.map(item => item.status), ['submitted', 'awaiting_confirmation'], 'failed send and unsent work stay queued');
+  await f.controller.tick();
+  assert.deepEqual(f.calls.map(item=>item.id),['one','two'],'retry the in-flight command before the unsent work');
+  assert.deepEqual(f.items.map(item => item.status), ['completed', 'completed'], 'recovery is automatic');
 }

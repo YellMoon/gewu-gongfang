@@ -826,7 +826,7 @@ const DesktopIdentityGate: React.FC = () => {
             type="warning"
             banner
             showIcon
-            message={'\u79bb\u7ebf\u65f6\u53ef\u7ee7\u7eed\u7f16\u8f91\u672c\u5730\u8349\u7a3f\uff0c\u8fde\u63a5\u7f51\u7edc\u540e\u7531\u4f60\u786e\u8ba4\u63d0\u4ea4\u4e91\u7aef\u3002'}
+            message={'\u79bb\u7ebf\u65f6\u53ef\u7ee7\u7eed\u7f16\u8f91\u672c\u5730\u8349\u7a3f\uff0c\u6062\u590d\u8054\u7f51\u540e\u81ea\u52a8\u63d0\u4ea4\u4e91\u7aef\u3002'}
           />
         )}
         {error && <Alert className="desktop-identity-runtime-error" type="error" showIcon message={error} closable onClose={() => setError('')} />}

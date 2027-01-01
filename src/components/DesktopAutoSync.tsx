@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Modal } from 'antd';
-import { planDesktopAutoSync, sessionTokenFromStore } from '../services/desktopAutoSync.mjs';
+import { sessionTokenFromStore } from '../services/desktopAutoSync.mjs';
 import { desktopCloudTransportUnavailable } from '../services/desktopIdentityClient.mjs';
 import { createDesktopSyncController } from '../services/desktopSyncController.mjs';
 import { describePendingChanges } from '../services/desktopSyncReview.mjs';
 import { hasPendingQuestionAssetVerification, refreshQuestionAssetVerification, relayQuestionAssetsAfterReceipt } from '../services/desktopQuestionAssetRelay';
 import { PendingChangesPanel } from './AuthorityOutboxPanel';
+import '../layout/EditorModal.css';
 import './sync/DesktopSync.css';
 import { discardCancelledQuestionImportDrafts } from '../services/cancelledQuestionImportDrafts.mjs';
 import { getRuntimeConfig } from '../services/runtimeConfigClient';
@@ -44,7 +45,7 @@ const DesktopAutoSync: React.FC = () => {
       if (tickPromise) return tickPromise;
       tickPromise = (async () => {
         if (navigator.onLine !== false && (desktopCloudTransportUnavailable() || !sessionAvailable())) {
-          try { await (window as any).desktopIdentitySessionProvider?.ensureOnline?.(); } catch { /* Keep offline drafts unconfirmed. */ }
+          try { await (window as any).desktopIdentitySessionProvider?.ensureOnline?.(); } catch { /* Keep drafts queued until the verified session returns. */ }
         }
         if (active) await controller.tick();
       })().finally(() => { tickPromise = null; });
@@ -69,16 +70,12 @@ const DesktopAutoSync: React.FC = () => {
       window.removeEventListener('offline', tick);
     };
   }, []);
-  const blocked = state.items.some((item: any) => item.status === 'conflict' || state.descriptions[item.id]?.blocked);
-  const confirmationIds = planDesktopAutoSync(state.items).offlineIds;
-  return <Modal title={'\u4e91\u540c\u6b65'} open={state.open} width="min(760px, calc(100vw - 32px))"
-    className="desktop-sync-dialog" onCancel={() => controllerRef.current?.close()}
+  return <Modal title={'\u4e91\u540c\u6b65'} open={state.open} centered width={480}
+    className="editor-modal desktop-sync-dialog" onCancel={() => controllerRef.current?.close()}
     maskClosable={!state.busy} closable={!state.busy} keyboard={!state.busy} destroyOnHidden
     footer={[
       <Button key="refresh" disabled={state.busy} onClick={() => controllerRef.current?.tick()}>{'\u5237\u65b0'}</Button>,
-      <Button key="close" disabled={state.busy} onClick={() => controllerRef.current?.close()}>{state.items.length ? '\u7a0d\u540e\u518d\u8bf4' : '\u5173\u95ed'}</Button>,
-      confirmationIds.length > 0 && <Button key="confirm" type="primary" loading={state.busy} disabled={!state.online || blocked}
-        onClick={() => controllerRef.current?.confirm(state.items)}>{'\u786e\u8ba4\u5e76\u6279\u91cf\u63d0\u4ea4'} ({confirmationIds.length})</Button>,
+      <Button key="close" disabled={state.busy} onClick={() => controllerRef.current?.close()}>{'\u5173\u95ed'}</Button>,
     ]}>
     <PendingChangesPanel state={state} onDiscard={id => { void controllerRef.current?.discard(id); }} />
   </Modal>;

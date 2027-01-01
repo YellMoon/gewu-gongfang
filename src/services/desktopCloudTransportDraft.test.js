@@ -70,8 +70,7 @@ const { createDesktopAuthorityRuntime } = require('../../public/desktopAuthority
     assert.equal(offline.length, 2);
     assert(offline.every(d => d.createdOffline === true && d.status === 'awaiting_confirmation'));
     const plan = planDesktopAutoSync(offline);
-    assert.equal(plan.onlineIds.length, 0, 'reconnect must not silently submit either offline draft');
-    assert.equal(plan.offlineIds.length, 2, 'both drafts belong to one reviewed batch');
+    assert.equal(plan.submitIds.length, 2, 'both persisted offline drafts are eligible after reconnect');
 
     const onlineClient = identity.createDesktopIdentityClient({ desktopIdentity: configuration.vault,
       fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, room: { id: 'third', updatedAt: '2026-09-30T00:00:00Z' } }) }),
@@ -83,7 +82,7 @@ const { createDesktopAuthorityRuntime } = require('../../public/desktopAuthority
     const all = await native.list();
     assert.equal(all.find(d => d.payload.record?.id === 'fourth').createdOffline, false, 'fresh online edits keep automatic submission');
     assert(all.filter(d => ['first', 'second'].includes(d.payload.record?.id)).every(d => d.createdOffline === true),
-      'a later successful cloud request must not clear the durable confirmation requirement');
+      'a later successful cloud request does not erase draft connectivity history');
     const partition = await import('./desktopIdentityPartition.mjs');
     partition.setCurrentDesktopIdentityContext({ userId: 'user-test', activeRole: 'teacher', partitionKey: 'test-partition', offline: true });
     const sessionOffline = native.appendDraftSync(identity.captureDesktopCloudDraftConnectivity({
@@ -91,17 +90,18 @@ const { createDesktopAuthorityRuntime } = require('../../public/desktopAuthority
     assert.equal(sessionOffline.createdOffline, true, 'effective offline session must reach the native boundary even after transport recovery');
     partition.clearCurrentDesktopIdentityPartition();
     const { createDesktopSyncController } = await import('./desktopSyncController.mjs');
+    let online = false;
     const controller = createDesktopSyncController({ bridge: native, sessionToken: () => 'fake-token',
-      isOnline: () => true, refreshProjection: async () => {} });
+      isOnline: () => online, refreshProjection: async () => {} });
     await controller.tick();
-    assert.equal(submitted.length, 1, 'recovery may auto-submit the fresh online edit only');
-    assert.equal(controller.getState().open, true);
-    assert.equal(controller.getState().items.length, 4, 'offline edits appear in one aggregate review');
-    await controller.confirm(controller.getState().items);
-    assert.equal(submitted.length, 5, 'one confirmation submits the entire reviewed offline batch');
+    assert.equal(submitted.length, 0, 'a disconnected desktop must not submit');
+    online = true;
+    await controller.tick();
+    assert.equal(submitted.length, 5, 'reconnect automatically submits the persisted queue');
+    assert.equal(controller.getState().open, false);
     assert((await native.list()).every(item => item.status === 'completed'));
     await controller.tick();
-    assert.equal(submitted.length, 5, 'later ticks must not resubmit a confirmed batch');
+    assert.equal(submitted.length, 5, 'later ticks must not replay committed drafts');
     console.log('desktop cloud transport draft capture passed');
   } finally {
     assert.equal(path.dirname(path.resolve(directory)), path.resolve(os.tmpdir()));

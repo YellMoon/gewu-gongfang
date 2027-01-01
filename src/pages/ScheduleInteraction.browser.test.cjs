@@ -194,14 +194,14 @@ const schedule = declarations('src/pages/ScheduleCalendar.tsx'), course = declar
       }
       window.fixtureRoot.render(React.createElement(App));
     }, { submit: compile('return (' + course.handleSubmit + ');'), footer: compile('return (' + course.modalFooter + ');') });
-    await page.getByRole('button', { name: /^确\s*定$/ }).click();
+    await page.getByRole('button', { name: /^保\s*存$/ }).click();
     await page.waitForFunction(() => window.saves === 1);
     await page.evaluate(() => { window.submit(); window.submit(); window.submit(); });
     assert.equal(await page.evaluate(() => window.saves), 1, 'same-tick/programmatic double clicks remain single-flight');
     assert.equal(await page.getByRole('button', { name: '保存中' }).count(), 1);
     await page.screenshot({ path: path.join(out, 'course-save-in-progress.png') });
     await page.evaluate(() => window.finishSave());
-    await page.getByRole('button', { name: /^确\s*定$/ }).waitFor();
+    await page.getByRole('button', { name: /^保\s*存$/ }).waitFor();
     assert.equal(await page.evaluate(() => window.fixtureClosed), 1);
     assert.deepEqual(errors, []);
     fs.writeFileSync(path.join(out, 'checks.json'), JSON.stringify({ browser: 'Chrome/Playwright', reason: 'Browser plugin not available', url: 'http://regression.test/', viewport: '1280x900',

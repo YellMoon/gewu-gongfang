@@ -1,4 +1,7 @@
 import { HIGH_SCHOOL_SUBJECTS } from '../constants/subjects';
+import '../layout/EditorDrawer.css';
+import '../layout/EditorModal.css';
+import '../components/QuestionWindows.css';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Card, Button, Modal, Form, Input, Select as AntSelect, Space, Tag, message,
@@ -618,7 +621,7 @@ const QuestionBankImport: React.FC = () => {
       setCommitResult({ id: prepared.taskId, imported: created, failed: validationSummary.failed, warning: validationSummary.warning, created_at: new Date().toISOString(), source_type: wordSourceType, file_name: selectedWordFile?.name || task.sourceFileName });
       loadData();
       window.dispatchEvent(new Event('desktop-authority-drafts-changed'));
-      message.success('已准备 ' + created + ' 道题目，在线时会静默提交；离线修改联网后才需整体确认。');
+      message.success('已准备 ' + created + ' 道题目，联网后会自动提交。');
     } catch (error: any) {
       if (error.task) setCloudImportTask(error.task);
       const detail = error.code === 'CLOUD_BUSINESS_INPUT_INVALID' || error.message === 'CLOUD_BUSINESS_INPUT_INVALID'
@@ -1028,7 +1031,7 @@ const QuestionBankImport: React.FC = () => {
                   type="success"
                   showIcon
                   message={cloudImportTask?.status === 'submitted' || recentImportTasks.some(task => task.id === commitResult.id && task.status === 'submitted') ? `已入库：${commitResult.imported} 题` : `正在自动提交：${commitResult.imported} 题`}
-                  description={`${commitResult.file_name ? `文件：${commitResult.file_name}。` : ''}在线时静默提交云端题库，入库后可在题库和编辑打标页面查看；只有离线修改在恢复联网后需整体确认一次。`}
+                  description={`${commitResult.file_name ? `文件：${commitResult.file_name}。` : ''}联网后会自动提交云端题库，入库后可在题库和编辑打标页面查看。`}
                 />
               )}
             </div>
@@ -1069,6 +1072,7 @@ const QuestionBankImport: React.FC = () => {
       {/* 试卷格式导入 — 需填写试卷元信息 */}
 
       <Drawer
+        rootClassName="editor-drawer question-import-detail"
         title="导入任务详情"
         placement="right"
         width={620}
@@ -1077,7 +1081,7 @@ const QuestionBankImport: React.FC = () => {
       >
         {importTaskDetail ? (
           <Space direction="vertical" style={{ width: '100%' }} size={12}>
-            <Card size="small">
+            <section className="editor-drawer__section">
               <Space wrap>
                 <Tag color={statusColor(importTaskDetail.status)}>{importTaskStatusText(importTaskDetail.status)}</Tag>
                 <span>文件：{importTaskDetail.file_name || '-'}</span>
@@ -1085,8 +1089,9 @@ const QuestionBankImport: React.FC = () => {
                 <span>警告：{importTaskDetail.warning_items}</span>
                 <span>失败：{importTaskDetail.failed_items}</span>
               </Space>
-            </Card>
+            </section>
             <Table
+              className="editor-drawer__table"
               size="small"
               rowKey="id"
               dataSource={importTaskDetail.items || []}
@@ -1121,12 +1126,16 @@ const QuestionBankImport: React.FC = () => {
       <Modal
         title={editingImportKey ? '校对录入试题' : editing ? '编辑题目' : '添加题目'}
         open={modalVisible}
+        className="editor-modal question-editor-modal"
+        centered
+        okText="保存"
+        cancelText="取消"
         wrapClassName="taxonomy-edit-modal"
         onOk={async () => { setSaving(true); const result = await saveGate(handleSave); if (!result.ok && result.owned) message.error(`\u4fdd\u5b58\u5931\u8d25\uff1a${(result.error as any)?.message || '\u8bf7\u91cd\u8bd5'}`); if (result.owned) setSaving(false); }}
         onCancel={() => {
           const close = () => { setModalVisible(false); setEditing(null); setEditingImportKey(null); setRichDocument(createQuestionRichDocument()); setEditorDirty(false); form.resetFields(); };
           if (!editorDirty) close();
-          else Modal.confirm({ title: '\u5c1a\u6709\u672a\u4fdd\u5b58\u7684\u4fee\u6539', content: '\u786e\u5b9a\u79bb\u5f00\u5417\uff1f', onOk: close });
+          else Modal.confirm({ className:'editor-modal editor-modal--confirm', centered:true, width:440, title: '\u5c1a\u6709\u672a\u4fdd\u5b58\u7684\u4fee\u6539', content: '\u786e\u5b9a\u79bb\u5f00\u5417\uff1f', onOk: close });
         }}
         confirmLoading={saving}
         maskClosable={!editorDirty}
@@ -1134,19 +1143,19 @@ const QuestionBankImport: React.FC = () => {
         width={720}
         destroyOnClose
       >
-        <Form form={form} layout="vertical" onValuesChange={markFormDirty}>
-          <Row gutter={16}>
-            <Col span={8}>
+        <Form form={form} className="question-editor-modal__form" layout="vertical" onValuesChange={markFormDirty}>
+          <Row gutter={[12, 0]} className="question-editor-modal__metadata">
+            <Col xs={12} sm={8}>
               <Form.Item name="subject" label="科目" rules={[{ required: true }]}>
                 <Select>{SUBJECTS.map(s => <Select.Option key={s} value={s}>{s}</Select.Option>)}</Select>
               </Form.Item>
             </Col>
-            <Col span={8}>
+            <Col xs={12} sm={8}>
               <Form.Item name="type" label="题型" rules={[{ required: true }]}>
                 <Select>{QUESTION_TYPES.map(t => <Select.Option key={t} value={t}>{t}</Select.Option>)}</Select>
               </Form.Item>
             </Col>
-            <Col span={4}>
+            <Col xs={12} sm={6}>
               <Form.Item name="difficulty_coefficient" label="难度系数" rules={[{ validator: (_rule, value) => validDifficultyCoefficient(value ?? null) ? Promise.resolve() : Promise.reject(new Error('系数必须在 0 到 1 之间')) }]}>
                 <InputNumber min={0} max={1} step={0.01} placeholder="0 ~ 1" style={{ width: '100%' }} />
               </Form.Item>
@@ -1158,21 +1167,21 @@ const QuestionBankImport: React.FC = () => {
 
           <Divider orientation="left" style={{ fontSize: 12 }}>扩展信息</Divider>
 
-          <Row gutter={16}>
-            <Col span={8}>
+          <Row gutter={[12, 0]} className="question-editor-modal__metadata">
+            <Col xs={12} sm={8}>
               <Form.Item name="exam_type" label="考试类型">
                 <Select allowClear>{EXAM_TYPES.map(t => <Select.Option key={t} value={t}>{t}</Select.Option>)}</Select>
               </Form.Item>
             </Col>
-            <Col span={8}>
+            <Col xs={12} sm={6}>
               <Form.Item name="grade" label="年级">
                 <Select allowClear>{GRADES.map(g => <Select.Option key={g} value={g}>{g}</Select.Option>)}</Select>
               </Form.Item>
             </Col>
-            <Col span={4}>
+            <Col xs={12} sm={5}>
               <Form.Item name="year" label="学年"><Input placeholder="2025-2026" /></Form.Item>
             </Col>
-            <Col span={4}>
+            <Col xs={12} sm={5}>
               <Form.Item name="semester" label="学期">
                 <Select allowClear>{SEMESTERS.map(s => <Select.Option key={s} value={s}>{s}</Select.Option>)}</Select>
               </Form.Item>

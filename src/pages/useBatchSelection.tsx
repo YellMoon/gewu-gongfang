@@ -1,4 +1,5 @@
 ﻿import React, { useRef, useCallback, useEffect, useState } from 'react';
+import '../layout/EditorModal.css';
 import { message, Modal, Dropdown } from 'antd';
 import { ScheduleStatus, Course } from '../types';
 import dayjs, { Dayjs } from 'dayjs';
@@ -822,6 +823,9 @@ export default function useBatchSelection(
         {/* 批量删除确认弹窗 */}
         <Modal
           open={deleteConfirmVisible}
+          className="editor-modal"
+          centered
+          width={406}
           title="确认批量删除"
           okText="确认删除"
           cancelText="取消"

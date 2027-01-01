@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   Button, Form, Input, InputNumber, Modal, Select as AntSelect,
-  Space, message, Popconfirm, Tag, Row, Col, Divider
+  Space, message, Popconfirm, Tag
 } from 'antd';
 import './CourseList.css';
 import Table from '../components/NumberedTable';
 import { newestFirst } from '../utils/listOrder';
-import { PlusCircleOutlined, MinusCircleOutlined } from '@ant-design/icons';
+import { PlusOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { Course, CourseType, CourseSourceType, Institution, BillingUnit, TeacherFeeMode, ServiceType, Teacher, StudentCoursePricing, Student } from '../types';
 import AutoCloseSelect from '../components/AutoCloseSelect';
@@ -15,6 +15,10 @@ import { getColorForRoom } from '../utils/courseColors';
 import { filterCourses } from '../utils/courseFilters';
 import DataPageLayout from '../layout/DataPageLayout';
 import ListToolbar from '../layout/ListToolbar';
+import EditorAmountInput from '../layout/EditorAmountInput';
+import '../layout/EditorModal.css';
+import '../layout/EditorForm.css';
+import './CourseEditor.css';
 import { readSchedulesFromPrimaryStore, replaceSchedulesInPrimaryStore } from '../utils/scheduleStorage.mjs';
 import { getEligibleCourseStudents, sanitizeCourseStudentPricings } from '../utils/coursePricingRules.mjs';
 
@@ -73,11 +77,19 @@ const CourseList: React.FC = () => {
   const [filterActive, setFilterActive] = useState<boolean | undefined>(true);
   const [filterTeacher, setFilterTeacher] = useState<string | undefined>();
   const [form] = Form.useForm();
-  const billingUnit = Form.useWatch('billing_unit', form) ?? BillingUnit.PER_HOUR;
+  const billingUnit = Number(Form.useWatch('billing_unit', form)) === BillingUnit.PER_SESSION
+    ? BillingUnit.PER_SESSION : BillingUnit.PER_HOUR;
   const sourceType = Form.useWatch('source_type', form) as CourseSourceType | undefined;
   const institutionId = Form.useWatch('institution_id', form) as string | undefined;
+  const totalTuition = Form.useWatch('price_tuition', { form, preserve: true }) ?? 0;
+  const totalTeacherFee = Form.useWatch('price_teacher', { form, preserve: true }) ?? 0;
   const eligibleStudents = getEligibleCourseStudents(students, sourceType, institutionId);
-  const isPureInstitutionCourseDraft = false;
+  const unit = billingUnitMap[billingUnit];
+  const nextBillingUnit = billingUnit === BillingUnit.PER_HOUR ? BillingUnit.PER_SESSION : BillingUnit.PER_HOUR;
+  const unitAction = {
+    label: `${unit}，切换学费和课时费为 ${billingUnitMap[nextBillingUnit]}`,
+    onClick: () => form.setFieldValue('billing_unit', nextBillingUnit),
+  };
   const dbService = (window as any).dbService;
 
   const loadData = async () => {
@@ -488,10 +500,10 @@ const CourseList: React.FC = () => {
   ];
 
   const modalFooter = (
-    <div className="data-page-layout__modal-footer">
+    <>
       <Button disabled={saving} onClick={() => setModalVisible(false)}>取消</Button>
-      <Button type="primary" loading={saving} onClick={handleSubmit}>{saving ? '保存中' : '确定'}</Button>
-    </div>
+      <Button type="primary" loading={saving} onClick={handleSubmit}>{saving ? '保存中' : '保存'}</Button>
+    </>
   );
 
   return (
@@ -564,51 +576,82 @@ const CourseList: React.FC = () => {
       maskClosable={!saving}
       keyboard={!saving}
       footer={modalFooter}
-      width={920}
-      destroyOnClose
+      width={660}
+      className="editor-modal editor-modal--form course-editor"
+      destroyOnHidden
       centered
     >
-        <Form form={form} layout="vertical">
-          <Divider>基本信息</Divider>
-
-          <Row gutter={16}>
-            <Col span={6}>
-              <Form.Item name="teacher_id" label="选择老师" 
+      <Form
+        form={form}
+        layout="vertical"
+        className="editor-form"
+        initialValues={{ price_tuition: 0, price_teacher: 0 }}
+        onValuesChange={(changedValues, { student_pricings }) => {
+          if (changedValues.student_pricings === undefined) return;
+          const pricings: StudentCoursePricing[] = student_pricings ?? [];
+          form.setFieldsValue({
+            price_tuition: pricings.reduce((sum, pricing) => sum + Number(pricing?.tuition || 0), 0),
+            price_teacher: pricings.reduce((sum, pricing) => sum + Number(pricing?.teacher_fee || 0), 0),
+          });
+        }}
+      >
+        <Form.Item name="billing_unit" hidden initialValue={BillingUnit.PER_HOUR}>
+          <InputNumber />
+        </Form.Item>
+        <Form.Item name="teacher_fee_mode" hidden initialValue={TeacherFeeMode.PER_SESSION}>
+          <InputNumber />
+        </Form.Item>
+        <section className="editor-form__details" aria-label="基本信息">
+          <div className="editor-form__fields">
+            <div>
+              <Form.Item name="teacher_id" label="老师"
                 initialValue={teachers.length > 0 ? teachers[0].id : undefined}
               >
-                <Select placeholder="选择老师" showSearch allowClear
+                <Select placeholder="选择老师" showSearch allowClear optionLabelProp="label" popupMatchSelectWidth={false}
                   filterOption={(input, option) =>
                     String(option?.children ?? '').toLowerCase().includes(input.toLowerCase())
                   }>
                   {teachers.map(teacher => (
-                    <Option key={teacher.id} value={teacher.id}>
+                    <Option key={teacher.id} value={teacher.id} label={teacher.name}>
                       {teacher.name} {teacher.subject && `(${teacher.subject})`}
                     </Option>
                   ))}
                 </Select>
               </Form.Item>
-            </Col>
-            <Col span={4}>
-              <Form.Item name="year" label="年份">
-                <InputNumber min={2020} max={2100} style={{ width: '100%' }} />
+              <Form.Item name="display_name" label="课程名称">
+                <Input placeholder="请输入课程名称" />
               </Form.Item>
-            </Col>
-            <Col span={4}>
+              <Form.Item name="type" label="课程类型">
+                <Select placeholder="请选择">
+                  <Option value={CourseType.ONE_ON_ONE}>一对一</Option>
+                  <Option value={CourseType.ONE_ON_TWO}>一对二</Option>
+                  <Option value={CourseType.GROUP}>小组课</Option>
+                  <Option value={CourseType.LARGE_CLASS}>大班课</Option>
+                </Select>
+              </Form.Item>
+              <Form.Item name="default_duration_minutes" label="默认时长" initialValue={120}>
+                <Select placeholder="选择时长">
+                  {[30,40,60,80,90,120,150,180,210,240].map(minutes => (
+                    <Option key={minutes} value={minutes}>{minutes === 40 || minutes === 80 ? `${minutes} 分钟` : `${minutes / 60} 小时`}</Option>
+                  ))}
+                </Select>
+              </Form.Item>
+              <Form.Item name="active" label="课程状态" initialValue={true}>
+                <Select optionLabelProp="label" popupMatchSelectWidth={false}>
+                  <Option value={true} label="未结课">未结课（出现在排课选择中）</Option>
+                  <Option value={false} label="已结课">已结课（不会出现在排课中）</Option>
+                </Select>
+              </Form.Item>
+            </div>
+            <div>
+              <Form.Item name="year" label="年份">
+                <InputNumber min={2020} max={2100} />
+              </Form.Item>
               <Form.Item name="semester" label="学期">
                 <Select placeholder="请选择学期">
                   {semesterOptions.map(s => <Option key={s} value={s}>{s}</Option>)}
                 </Select>
               </Form.Item>
-            </Col>
-            <Col span={10}>
-              <Form.Item name="display_name" label="课程名称">
-                <Input placeholder="请输入课程名称" />
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Row gutter={16}>
-            <Col span={8}>
               <Form.Item name="source_type" label="课程来源">
                 <Select placeholder="请选择">
                   <Option value={CourseSourceType.SELF}>自有课程</Option>
@@ -616,11 +659,10 @@ const CourseList: React.FC = () => {
                   <Option value={CourseSourceType.MIXED}>混合班</Option>
                 </Select>
               </Form.Item>
-            </Col>
-            <Col span={8}>
               <Form.Item name="institution_id" label="所属机构">
-                <Select placeholder={sourceType === CourseSourceType.INSTITUTION || sourceType === CourseSourceType.MIXED ? '请选择机构' : '选择机构排课或混合班后可编辑'}
+                <Select placeholder={sourceType === CourseSourceType.INSTITUTION || sourceType === CourseSourceType.MIXED ? '请选择机构' : '机构课或混合班可选'}
                   allowClear
+                  popupMatchSelectWidth={false}
                   disabled={sourceType !== CourseSourceType.INSTITUTION && sourceType !== CourseSourceType.MIXED}
                 >
                   {institutions.map(inst => (
@@ -628,15 +670,18 @@ const CourseList: React.FC = () => {
                   ))}
                 </Select>
               </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item name="room_id" label="上课地址">
+              <Form.Item
+                name="room_id"
+                label="上课地址"
+                getValueProps={value => ({ value: typeof value === 'string' ? [value] : value })}
+              >
                 <Select
                   mode="tags"
                   maxTagCount={1}
                   showSearch
+                  popupMatchSelectWidth={false}
                   allowClear
-                  placeholder="选择或输入上课地址"
+                  placeholder="选择或输入地址"
                   onChange={(values: string[]) => {
                     if (values.length > 1) {
                       const lastVal = values[values.length - 1];
@@ -671,171 +716,114 @@ const CourseList: React.FC = () => {
                   })()}
                 />
               </Form.Item>
-            </Col>
-          </Row>
-
-          <Row gutter={16}>
-            <Col span={8}>
-              <Form.Item name="type" label="课程类型">
-                <Select placeholder="请选择">
-                  <Option value={CourseType.ONE_ON_ONE}>一对一</Option>
-                  <Option value={CourseType.ONE_ON_TWO}>一对二</Option>
-                  <Option value={CourseType.GROUP}>小组课</Option>
-                  <Option value={CourseType.LARGE_CLASS}>大班课</Option>
-                </Select>
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item name="default_duration_minutes" label="默认时长" initialValue={120}>
-                <Select style={{ width: '100%' }} placeholder="拖拽排课时默认使用">
-                  {[30,40,60,80,90,120,150,180,210,240].map(minutes => (
-                    <Option key={minutes} value={minutes}>{minutes === 40 || minutes === 80 ? `${minutes}分钟` : `${minutes / 60}小时`}</Option>
-                  ))}
-                </Select>
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item name="active" label="课程状态" initialValue={true}>
-                <Select>
-                  <Option value={true}>未结课（出现在排课选择中）</Option>
-                  <Option value={false}>已结课（不会出现在排课中）</Option>
-                </Select>
-              </Form.Item>
-            </Col>
-          </Row>
-          <Divider>学生绑定</Divider>
-          <div style={{ marginBottom: 8, fontSize: 12, color: '#666' }}>
-            根据课程类型自动限制学生人数：一对一=1，一对二=2，小组课=最多10，大班课无限制
+            </div>
           </div>
+        </section>
 
-          <Form.List name="student_pricings">
-            {(fields, { add, remove }) => (
-              <>
-                {fields.map(({ key, name, ...restField }) => (
-                  <Row gutter={16} key={key} style={{ alignItems: 'center' }}>
-                    <Col span={1}><span>{name + 1}.</span></Col>
-                    <Col span={9}>
-                      <Item
-                        {...restField}
-                        name={[name, 'student_id']}
-                        rules={[{ required: true, message: '请选择学生' }]}
-                      >
-                        <Select placeholder="选择学生" showSearch allowClear
-                          filterOption={(input, option) =>
-                            String(option?.children ?? '').toLowerCase().includes(input.toLowerCase())
-                          }>
-                          {eligibleStudents.map((s: Student) => (
-                            <Option key={s.id} value={s.id}>{s.name}</Option>
-                          ))}
-                        </Select>
-                      </Item>
-                    </Col>
-                    <Col span={6}>
-                      <Item
-                        {...restField}
-                        name={[name, 'tuition']}
-                        rules={[{ required: true, message: '请输入学费' }]} 
-                        initialValue={form.getFieldValue('price_tuition') || 0}
-                      >
-                        <InputNumber min={0} prefix={billingUnit === BillingUnit.PER_HOUR ? '¥/h' : '¥/次'} style={{ width: '100%' }} 
-                          onChange={() => {
-                            // 延迟计算，等表单值更新后再汇总
-                            setTimeout(() => {
-                              const pricings = form.getFieldValue('student_pricings') || [];
-                              const totalTuition = pricings.reduce((sum: number, p: any) => sum + (p?.tuition || 0), 0);
-                              form.setFieldValue('price_tuition', totalTuition);
-                            }, 0);
+        <Form.List name="student_pricings">
+          {(fields, { add, remove }) => (
+            <section className="course-editor__students" aria-label="学生与费用">
+              <div className="editor-form__table-wrap">
+                <table className="editor-form__table course-editor__table" aria-label="学生费用" data-billing-unit={billingUnit === BillingUnit.PER_HOUR ? 'hour' : 'session'}>
+                  <thead>
+                    <tr>
+                      <th scope="col">学生</th>
+                      <th scope="col">学费</th>
+                      <th scope="col">课时费</th>
+                      <th scope="col">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {fields.map(({ key, name, ...restField }) => (
+                      <tr key={key}>
+                        <td>
+                          <Item
+                            {...restField}
+                            name={[name, 'student_id']}
+                            rules={[{ required: true, message: '请选择学生' }]}
+                          >
+                            <Select aria-label={`第 ${name + 1} 名学生`} placeholder="选择学生" showSearch allowClear popupMatchSelectWidth={false}
+                              filterOption={(input, option) =>
+                                String(option?.children ?? '').toLowerCase().includes(input.toLowerCase())
+                              }>
+                              {eligibleStudents.map((student: Student) => (
+                                <Option key={student.id} value={student.id}>{student.name}</Option>
+                              ))}
+                            </Select>
+                          </Item>
+                        </td>
+                        <td>
+                          <Item {...restField} name={[name, 'tuition']} rules={[{ required: true, message: '请输入学费' }]}>
+                            <EditorAmountInput min={0} unit={unit} unitAction={unitAction} aria-label={`第 ${name + 1} 名学生学费（${unit}）`} />
+                          </Item>
+                        </td>
+                        <td>
+                          <Item {...restField} name={[name, 'teacher_fee']}>
+                            <EditorAmountInput min={0} unit={unit} unitAction={unitAction} aria-label={`第 ${name + 1} 名学生课时费（${unit}）`} />
+                          </Item>
+                        </td>
+                        <td>
+                          <Button
+                            className="editor-form__row-action editor-form__row-action--remove"
+                            type="text"
+                            danger
+                            title="移除学生"
+                            aria-label={`移除第 ${name + 1} 名学生`}
+                            onClick={() => remove(name)}
+                          >
+                            <span aria-hidden="true">×</span>
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                    <tr className="course-editor__add-row">
+                      <td>
+                        <Button
+                          className="editor-form__row-action editor-form__row-action--add"
+                          type="text"
+                          icon={<PlusOutlined aria-hidden="true" />}
+                          title="添加学生"
+                          aria-label="添加学生"
+                          onClick={() => {
+                            const type = form.getFieldValue('type');
+                            const maxCount =
+                              type === CourseType.ONE_ON_ONE ? 1 :
+                              type === CourseType.ONE_ON_TWO ? 2 :
+                              type === CourseType.GROUP ? 10 : 999;
+                            if (fields.length >= maxCount) {
+                              message.warning(`课程类型最多容纳 ${maxCount} 名学生`);
+                              return;
+                            }
+                            add({
+                              tuition: form.getFieldValue('price_tuition') || 0,
+                              teacher_fee: form.getFieldValue('price_teacher') || 0,
+                            });
                           }}
                         />
-                      </Item>
-                    </Col>
-                    <Col span={6}>
-                      <Item
-                        {...restField}
-                        name={[name, 'teacher_fee']}
-                        initialValue={form.getFieldValue('price_teacher') || 0}
-                      >
-                        <InputNumber min={0} prefix={billingUnit === BillingUnit.PER_HOUR ? '¥/h' : '¥/次'} style={{ width: '100%' }} 
-                          onChange={() => {
-                            setTimeout(() => {
-                              const pricings = form.getFieldValue('student_pricings') || [];
-                              const totalTeacherFee = pricings.reduce((sum: number, p: any) => sum + (p?.teacher_fee || 0), 0);
-                              form.setFieldValue('price_teacher', totalTeacherFee);
-                            }, 0);
-                          }}
-                        />
-                      </Item>
-                    </Col>
-                    <Col span={2}>
-                      <MinusCircleOutlined onClick={() => remove(name)} />
-                    </Col>
-                  </Row>
-                ))}
-                <Row>
-                  <Col span={24}>
-                    <Button type="dashed" onClick={() => {
-                      const type = form.getFieldValue('type');
-                      const maxCount = 
-                        type === CourseType.ONE_ON_ONE ? 1 :
-                        type === CourseType.ONE_ON_TWO ? 2 :
-                        type === CourseType.GROUP ? 10 : 999;
-                      const currentCount = (form.getFieldValue('student_pricings') || []).length;
-                      if (currentCount >= maxCount) {
-                        message.warning(`课程类型最多容纳 ${maxCount} 名学生`);
-                        return;
-                      }
-                      add();
-                    }} icon={<PlusCircleOutlined />}>
-                      添加学生
-                    </Button>
-                  </Col>
-                </Row>
-              </>
-            )}
-          </Form.List>
-
-          <Divider>费用设置</Divider>
-          
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item name="billing_unit" label="计费单位" initialValue={BillingUnit.PER_HOUR}>
-                <Select placeholder="请选择">
-                  <Option value={BillingUnit.PER_HOUR}>按小时计费</Option>
-                  <Option value={BillingUnit.PER_SESSION}>按次课计费</Option>
-                </Select>
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="teacher_fee_mode" label="课时费计算方式" initialValue={TeacherFeeMode.PER_SESSION}>
-                <Select placeholder="请选择">
-                  <Option value={TeacherFeeMode.PER_SESSION}>按一次课计算</Option>
-                  <Option value={TeacherFeeMode.PER_STUDENT}>按学生分摊</Option>
-                </Select>
-              </Form.Item>
-            </Col>
-          </Row>
-          
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item
-                name="price_tuition"
-                label={`学费/${billingUnit === BillingUnit.PER_HOUR ? '小时' : '次'}（自动汇总）${isPureInstitutionCourseDraft ? ' / 纯机构可手填' : ''}`}
-                initialValue={0}
-              >
-                <InputNumber min={0} style={{ width: '100%' }} prefix="¥" readOnly />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item
-                name="price_teacher"
-                label={`课时费/${billingUnit === BillingUnit.PER_HOUR ? '小时' : '次'}（自动汇总）${isPureInstitutionCourseDraft ? ' / 纯机构可手填' : ''}`}
-                initialValue={0}
-              >
-                <InputNumber min={0} style={{ width: '100%' }} prefix="¥" readOnly />
-              </Form.Item>
-            </Col>
-          </Row>
-        </Form>
+                      </td>
+                      <td />
+                      <td />
+                      <td />
+                    </tr>
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <th scope="row">合计</th>
+                      <td>
+                        <EditorAmountInput value={totalTuition} unit={unit} unitAction={unitAction} readOnly aria-label={`学费合计（${unit}）`} />
+                      </td>
+                      <td>
+                        <EditorAmountInput value={totalTeacherFee} unit={unit} unitAction={unitAction} readOnly aria-label={`课时费合计（${unit}）`} />
+                      </td>
+                      <td />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </section>
+          )}
+        </Form.List>
+      </Form>
     </Modal>
     </>
   );

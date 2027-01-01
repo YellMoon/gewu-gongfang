@@ -308,7 +308,7 @@ export function StudyLectureImport({disabled=false}: {disabled?:boolean}) {
     } catch(e) { message.error(problemText(e)); }
   };
   return <>
-    <Button disabled={disabled} icon={<FolderOpenOutlined />} onClick={open}>讲义入库</Button>
+    <Button disabled={disabled} aria-label="讲义入库" icon={<FolderOpenOutlined />} onClick={open}>讲义入库</Button>
     {owner && <LectureDialog close={()=>setOwner(undefined)} checkOwner={owner} />}
   </>;
 }

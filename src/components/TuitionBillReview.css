@@ -1,0 +1,258 @@
+.tuition-review__toolbar,
+.tuition-review__footer,
+.tuition-editor__summary,
+.tuition-editor__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.tuition-review__toolbar .ant-input-search {
+  width: min(100%, 265px);
+}
+
+.tuition-review__toolbar .ant-select {
+  width: 124px;
+}
+
+.tuition-review__help {
+  margin: 8px 0 12px;
+  color: var(--editor-muted);
+  font-size: 13px;
+}
+
+.tuition-review__help summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.tuition-review__help p {
+  margin: 4px 0;
+}
+
+.tuition-review__footer,
+.tuition-editor__summary {
+  justify-content: space-between;
+}
+
+.tuition-review__footer > .ant-btn {
+  min-height: 38px;
+  border-radius: 10px;
+}
+
+.tuition-review__error {
+  margin-bottom: 10px;
+}
+
+.tuition-review__table .ant-table {
+  border: 1px solid var(--editor-line, #e0e6ef);
+  border-radius: 12px;
+}
+
+.tuition-review__table .ant-table-thead > tr > th {
+  padding: 9px 8px;
+  text-align: center !important;
+  background: var(--editor-fill, #edf1f7);
+  color: var(--editor-ink, #182439);
+}
+
+.tuition-review__table .ant-table-tbody > tr > td {
+  vertical-align: top;
+  padding: 9px 10px;
+  overflow-wrap: anywhere;
+}
+
+.tuition-review__table .ant-table-expanded-row > td {
+  padding: 8px;
+}
+
+.tuition-review__table .ant-table-pagination {
+  margin-block: 8px;
+}
+
+.tuition-review__number,
+.tuition-review-confirm__summary,
+.tuition-allocation__amount input {
+  font-variant-numeric: tabular-nums;
+}
+
+.tuition-review__muted,
+.tuition-review-confirm__note {
+  color: var(--editor-muted, #4e5b6e);
+  font-size: 13px;
+}
+
+.tuition-review__evidence {
+  display: grid;
+  gap: 2px;
+}
+
+.tuition-review__evidence .ant-tag {
+  margin-inline-end: 0;
+  white-space: normal;
+}
+
+.tuition-review__warning {
+  color: #875100;
+}
+
+.tuition-editor {
+  position: sticky;
+  inset-inline-start: 0;
+  max-width: min(100%, calc(100vw - 66px));
+  padding: 0 12px;
+  border: 1px solid var(--editor-line);
+  border-radius: 12px;
+  background: #fff;
+  container-type: inline-size;
+}
+
+.tuition-editor__summary {
+  padding-block: 8px;
+  color: var(--editor-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.tuition-editor__summary strong {
+  color: var(--editor-ink);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tuition-allocation,
+.tuition-editor__actions {
+  padding-block: 8px;
+  border-top: 1px solid var(--editor-line);
+}
+
+.tuition-allocation__fields {
+  display: grid;
+  grid-template-columns: minmax(0, 236px) minmax(98px, 120px) minmax(0, 236px) 28px;
+  gap: 8px 10px;
+  align-items: end;
+}
+
+.tuition-allocation__field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  min-width: 0;
+  color: var(--editor-muted);
+  font-size: 12px;
+}
+
+.tuition-allocation__student-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 5px;
+}
+
+.tuition-allocation__student-label > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tuition-allocation__field :is(.ant-select, .ant-input-affix-wrapper) {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+}
+
+.tuition-allocation__field :is(.ant-select-selector, .ant-input-affix-wrapper) {
+  border-radius: 9px;
+}
+
+.tuition-allocation__field .ant-select:not(.ant-select-focused) .ant-select-selector,
+.tuition-allocation__field .ant-input-affix-wrapper:not(.ant-input-affix-wrapper-focused) {
+  border-color: transparent;
+  background: var(--editor-fill);
+}
+
+.tuition-allocation__amount input {
+  text-align: right;
+}
+
+.tuition-allocation__remove.ant-btn {
+  width: 26px;
+  height: 26px;
+  margin-block-end: 4px;
+  padding: 0;
+  border-radius: 50%;
+  background: #fcebed;
+  font-size: 18px;
+}
+
+.tuition-allocation > .ant-checkbox-wrapper {
+  margin-top: 6px;
+  color: var(--editor-muted);
+  font-size: 13px;
+}
+
+.tuition-editor__confirm {
+  margin-inline-start: auto;
+}
+
+.tuition-review-confirm__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--editor-line);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--editor-muted);
+}
+
+.tuition-review-confirm__summary strong {
+  color: var(--editor-ink);
+}
+
+.tuition-review-confirm__note {
+  margin: 10px 0 0;
+}
+
+.tuition-review-close .ant-modal-body {
+  padding: 0;
+}
+
+.tuition-review-close .ant-modal-confirm-body {
+  padding: 15px 18px;
+}
+
+.tuition-review-close .ant-modal-confirm-btns .ant-btn-dangerous {
+  background: #b9343c;
+}
+
+.tuition-review-close .ant-modal-confirm-btns .ant-btn-dangerous:hover {
+  background: #a82a32;
+}
+
+@container (max-width: 475px) {
+  .tuition-allocation__fields {
+    grid-template-columns: minmax(0, 1fr) minmax(96px, 112px) 28px;
+  }
+
+  .tuition-allocation__field:nth-child(3) {
+    grid-column: 1 / 3;
+  }
+
+  .tuition-allocation__remove {
+    grid-column: 3;
+    grid-row: 1;
+  }
+}
+
+@media (max-width: 575px) {
+  .tuition-review :is(.ant-drawer-body, .ant-drawer-footer) {
+    padding-inline: 12px;
+  }
+
+  .tuition-editor__confirm {
+    margin-inline-start: 0;
+  }
+}

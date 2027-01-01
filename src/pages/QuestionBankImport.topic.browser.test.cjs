@@ -20,7 +20,13 @@ import Import from ${JSON.stringify(path.join(root, 'src/pages/QuestionBankImpor
 import AppShell from ${JSON.stringify(path.join(root, 'src/layout/AppShell.tsx'))};
 import ${JSON.stringify(path.join(root, 'src/index.css'))};
 window.dbService={getKnowledgeTree:()=>[],getModelTree:()=>[],getTaxonomySystems:()=>[],getTaxonomyNodes:()=>[]};
-window.desktopIdentitySessionProvider={listCloudQuestions:async()=>[]};
+import {saveDesktopAuthorizationSession} from ${JSON.stringify(path.join(root,'src/services/desktopAuthorizationSession.mjs'))};
+window.desktopIdentitySessionProvider={listCloudQuestions:async()=>[],manageStudy:async()=>{}};
+window.studyLan={localFolders:async()=>[],localClear:async()=>{},cancel:async()=>{}};
+window.setFixtureRole=async activeRole=>{
+ await saveDesktopAuthorizationSession({token:'fixture',userId:'tester',deviceId:'desktop',activeRole});
+ window.dispatchEvent(new Event('desktop-identity-session-ready'));
+};
 window.questionImportRelay={parseSource:async input=>{
  const digest=await crypto.subtle.digest('SHA-256',input.bytes);
  const result=await window.parseFixture({sourceType:input.sourceType,sourceFileName:input.sourceFileName,bytes:input.bytes.length,sha256:Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')});
@@ -51,6 +57,26 @@ function compile() {return new Promise((resolve,reject)=>webpack({mode:'developm
   });
   page.on('pageerror',error=>errors.push(error.message));page.on('console',msg=>{if(msg.type()==='error'&&!msg.text().startsWith('Warning: [antd:'))consoleErrors.push(msg.text());});
   await page.route('https://**/*',route=>{throw new Error('local preview contacted an external service: '+route.request().url());});
+  const preview=fs.readFileSync(path.join(root,'src/pages/QuestionBankPreview.tsx'),'utf8');
+  assert(!/<Study(?:LectureImport|BatchVideos)\b/.test(preview),'folder tools belong on the import page only');
+  await page.goto(url);
+  await page.locator('.ant-radio-button-wrapper').first().waitFor();
+  const folderTools=page.getByText('按文件夹导入',{exact:true});
+  await page.evaluate(()=>window.setFixtureRole('student'));
+  assert.equal(await folderTools.count(),0);
+  await page.evaluate(()=>window.setFixtureRole('super_admin'));
+  await folderTools.waitFor();
+  await page.screenshot({path:path.join(output,'folder-entry.png'),clip:{x:0,y:0,width:1440,height:226}});
+  for(const [button,inside] of [['讲义入库','选择资料文件夹'],['批量绑定讲解','选择讲义目录']]){
+   await page.getByRole('button',{name:button,exact:true}).click();
+   const dialog=page.getByRole('dialog');
+   await dialog.getByRole('button',{name:new RegExp(inside+'$')}).waitFor({timeout:6000});
+   await dialog.locator('.ant-modal-close').click();
+   await dialog.waitFor({state:'hidden'});
+  }
+  await page.evaluate(()=>window.setFixtureRole('student'));
+  await folderTools.waitFor({state:'detached'});
+  assert.equal(await page.getByRole('button',{name:/讲义入库|批量绑定讲解/}).count(),0);
   for(const [index,file] of [...files,emptyFile].entries()){
    await page.goto(url);await page.locator('.ant-radio-button-wrapper').filter({hasText:'\u4e13\u9898\u9898\u96c6'}).click();
    assert(await page.getByText('\u5f00\u59cb\u89e3\u6790\u5728\u672c\u673a\u8bfb\u53d6\u6587\u6863', {exact:false}).isVisible(), 'import instructions are expanded by default');
@@ -82,7 +108,10 @@ function compile() {return new Promise((resolve,reject)=>webpack({mode:'developm
    if(result.editorIndex>0){await page.getByRole('tab',{name:/^\u5c0f\u9898/}).click();assert.equal(await page.getByText('\u5c0f\u9898\u7b54\u6848',{exact:true}).count(),0);}
    await page.getByRole('tab',{name:'\u89e3\u6790',exact:true}).click();
    await page.waitForFunction(()=>document.querySelector('.question-structure-editor .katex'));
-   await page.screenshot({path:path.join(output,index+'-rich-editor.png'),fullPage:false});
+   const dialog=page.locator('.question-editor-modal');
+   await page.locator('.ant-message-notice').first().waitFor({state:'hidden'});
+   await dialog.getByRole('button',{name:/^保\s*存$/}).waitFor();
+   await dialog.locator('.ant-modal-content').screenshot({path:path.join(output,index+'-rich-editor.png'),animations:'disabled'});
    result.renderedFormulas=await page.locator('.question-structure-editor .katex').count();result.renderedImages=await page.locator('.question-structure-editor img').count();
   }
   assert.deepEqual(errors,[]);assert.deepEqual(consoleErrors,[]);

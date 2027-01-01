@@ -1,4 +1,6 @@
 // encoding: utf-8
+import '../layout/EditorModal.css';
+import './QuestionWindows.css';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, ColorPicker, Input, InputNumber, Modal, Select, Space, Tooltip, Upload, message } from 'antd';
 import { AlignCenterOutlined, AlignLeftOutlined, AlignRightOutlined, BoldOutlined, FileImageOutlined, FontColorsOutlined, FunctionOutlined, ItalicOutlined, OrderedListOutlined, RedoOutlined, StrikethroughOutlined, UnderlineOutlined, UndoOutlined, UnorderedListOutlined } from '@ant-design/icons';
@@ -59,7 +61,7 @@ const FormulaView: React.FC<NodeViewProps> = ({ node, selected, updateAttributes
   const [draft, setDraft] = useState(latex);
   return <NodeViewWrapper as={node.type.name === 'formulaBlock' ? 'div' : 'span'} className={`rich-formula-node${selected ? ' is-selected' : ''}`} data-latex={latex} onDoubleClick={() => { if (editor.isEditable) { setDraft(latex); setEditing(true); } }}>
     <QuestionFormulaContent latex={latex} block={node.type.name === 'formulaBlock' || node.attrs.displayMode === 'block'} />
-    <Modal open={editing} title={t('\u7f16\u8f91 LaTeX \u516c\u5f0f')} onCancel={() => setEditing(false)} onOk={() => { const canonicalLatex = draft.trim().replace(/^\$+|\$+$/g, ''); if (editor.isEditable && canonicalLatex) updateAttributes({ canonicalLatex }); setEditing(false); }} okButtonProps={{ disabled: !editor.isEditable }} okText={t('\u66f4\u65b0\u516c\u5f0f')} cancelText={t('\u53d6\u6d88')}>
+    <Modal open={editing} className="editor-modal question-formula-modal" centered width={500} title={t('\u7f16\u8f91 LaTeX \u516c\u5f0f')} onCancel={() => setEditing(false)} onOk={() => { const canonicalLatex = draft.trim().replace(/^\$+|\$+$/g, ''); if (editor.isEditable && canonicalLatex) updateAttributes({ canonicalLatex }); setEditing(false); }} okButtonProps={{ disabled: !editor.isEditable }} okText={t('\u66f4\u65b0\u516c\u5f0f')} cancelText={t('\u53d6\u6d88')}>
       <Input.TextArea disabled={!editor.isEditable} aria-label={t('LaTeX \u516c\u5f0f')} rows={3} value={draft} onChange={event => setDraft(event.target.value)} />
       <div className="rich-question-editor__formula-preview" role="status" aria-live="polite"><QuestionFormulaContent latex={draft.trim() || '\\square'} block={node.attrs.displayMode === 'block'} /></div>
     </Modal>
@@ -205,7 +207,7 @@ const RichQuestionEditor: React.FC<RichQuestionEditorProps> = ({ value = '', onC
       </Space>}
     </Space></div>}
     <div style={{ minHeight }}><EditorContent editor={editor} /></div>
-    <Modal open={formulaOpen} title={t('\u63d2\u5165 LaTeX \u516c\u5f0f')} onOk={insertFormula} onCancel={() => setFormulaOpen(false)} okText={t('\u63d2\u5165\u5e76\u663e\u793a')} cancelText={t('\u53d6\u6d88')}>
+    <Modal open={formulaOpen} className="editor-modal question-formula-modal" centered width={500} title={t('\u63d2\u5165 LaTeX \u516c\u5f0f')} onOk={insertFormula} onCancel={() => setFormulaOpen(false)} okText={t('\u63d2\u5165\u5e76\u663e\u793a')} cancelText={t('\u53d6\u6d88')}>
       <Input.TextArea aria-label={t('LaTeX \u516c\u5f0f')} autoFocus rows={3} value={formulaText} onChange={event => setFormulaText(event.target.value)} placeholder={'\\frac{a}{b}  /  \\sqrt{x}'} />
       <Space style={{ marginTop: 12 }}><Button aria-pressed={!blockFormula} size="small" type={!blockFormula ? 'primary' : 'default'} onClick={() => setBlockFormula(false)}>{t('\u884c\u5185\u516c\u5f0f')}</Button><Button aria-pressed={blockFormula} size="small" type={blockFormula ? 'primary' : 'default'} onClick={() => setBlockFormula(true)}>{t('\u72ec\u7acb\u516c\u5f0f')}</Button></Space>
       <div className="rich-question-editor__formula-preview" role="status" aria-live="polite">{formulaText.trim() ? <QuestionFormulaContent latex={formulaText.trim().replace(/^\$+|\$+$/g, '')} block={blockFormula} /> : t('\u516c\u5f0f\u9884\u89c8\u533a')}</div>

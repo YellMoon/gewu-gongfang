@@ -7,7 +7,7 @@ const code=ts.transpileModule(fs.readFileSync(path.join(__dirname,'TuitionBillRe
 (async()=>{fs.mkdirSync(out,{recursive:true});const server=http.createServer((_q,r)=>{r.setHeader('Content-Type','text/html; charset=utf-8');r.end('<!doctype html><html lang="zh-CN"><title>生活账单 · 学费核对验证</title><body><div id="root"></div></body></html>');});await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({channel:'chrome',headless:true});
  try{const page=await browser.newPage({viewport:{width:1360,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});await page.goto('http://127.0.0.1:'+server.address().port);
   for(const p of ['react/umd/react.production.min.js','react-dom/umd/react-dom.production.min.js','dayjs/dayjs.min.js','antd/dist/antd.min.js'])await page.addScriptTag({path:path.join(root,'node_modules',p)});
-  await page.addStyleTag({path:path.join(root,'node_modules/antd/dist/reset.css')});await page.addStyleTag({path:path.join(__dirname,'PersonalFinancePanel.css')});
+  await page.addStyleTag({path:path.join(root,'node_modules/antd/dist/reset.css')});for(const sheet of ['../layout/EditorModal.css','../layout/EditorDrawer.css','TuitionBillReview.css'])await page.addStyleTag({path:path.join(__dirname,sheet)});
   const finance=await import('../services/personalFinanceClient.mjs');
   await page.evaluate(({code,shared,format})=>{
    const sharedModule={exports:{}};new Function('module','exports',shared)(sharedModule,sharedModule.exports);
@@ -25,11 +25,33 @@ const code=ts.transpileModule(fs.readFileSync(path.join(__dirname,'TuitionBillRe
   await row.getByRole('button',{name:'核对 / 修改',exact:true}).click();
   const select=async(index,id)=>{const input=page.getByRole('combobox',{name:'第'+index+'项学生',exact:true});await input.click();const listId=await input.getAttribute('aria-controls');await page.locator('.ant-select-dropdown').filter({has:page.locator('[id="'+listId+'"]')}).locator('.ant-select-item-option').filter({hasText:'编号：'+id}).click();};
   await select(1,'s2');await page.getByLabel('第1项缴费金额',{exact:true}).fill('1000');await page.getByRole('button',{name:'拆分给另一位学生',exact:true}).click();await select(2,'s3');await page.getByLabel('第2项缴费金额',{exact:true}).fill('2000');
-  await page.screenshot({path:path.join(out,'tuition-review-desktop.png'),fullPage:false});await page.setViewportSize({width:960,height:780});await page.screenshot({path:path.join(out,'tuition-review-narrow-draft.png'),fullPage:false});await page.setViewportSize({width:1360,height:900});
+  const drawer=page.getByRole('dialog',{name:'账单学费核对'});
+  const editor=drawer.getByRole('region',{name:'收款分配'});
+  const firstFields=editor.locator('.tuition-allocation').first();
+  const student=await firstFields.locator('.ant-select').first().boundingBox();
+  const method=await firstFields.locator('.ant-select').last().boundingBox();
+  const amount=await firstFields.locator('.ant-input-affix-wrapper').boundingBox();
+  assert.equal(student.width,method.width);assert.equal(student.y,amount.y);assert(amount.width<student.width);
+  assert.equal(await drawer.getByRole('columnheader',{name:'到账金额（元）'}).evaluate(node=>getComputedStyle(node).textAlign),'center');
+  await drawer.screenshot({path:path.join(out,'tuition-review-desktop.png'),animations:'disabled'});
+  await page.setViewportSize({width:720,height:780});
+  await page.waitForFunction(()=>{
+   const content=document.querySelector('.tuition-review .ant-table-content');
+   return content&&content.scrollWidth<=content.clientWidth+1;
+  });
+  const narrowFooter=await drawer.getByRole('button',{name:'预览并提交已确认记录',exact:true}).boundingBox();
+  assert(narrowFooter&&narrowFooter.y+narrowFooter.height<=780);
+  const narrowEditor=await editor.boundingBox();
+  assert(narrowEditor&&narrowEditor.x+narrowEditor.width<=720);
+  await drawer.screenshot({path:path.join(out,'tuition-review-narrow-draft.png'),animations:'disabled'});
+  await page.setViewportSize({width:1360,height:900});
   await page.getByRole('button',{name:'确认此笔并加入提交',exact:true}).click();assert.equal(await page.evaluate(()=>window.submissions.length),0);
   await page.getByRole('button',{name:'预览并提交已确认记录',exact:true}).click();await page.getByRole('dialog').filter({hasText:'确认缴费记录'}).waitFor();assert.equal(await page.evaluate(()=>window.submissions.length),0);
+  const confirmation=page.getByRole('dialog',{name:'确认缴费记录'});
+  await confirmation.getByText('3000.00',{exact:true}).waitFor();
+  await confirmation.locator('.ant-modal-content').screenshot({path:path.join(out,'tuition-confirm.png'),animations:'disabled'});
   await page.getByRole('button',{name:'返回修改',exact:true}).click();await page.getByRole('dialog').filter({hasText:'确认缴费记录'}).waitFor({state:'hidden'});assert.equal(await page.evaluate(()=>window.submissions.length),0);
-  await page.getByRole('button',{name:'预览并提交已确认记录',exact:true}).click();await page.evaluate(()=>{window.failNext=true;});await page.getByRole('button',{name:'登记缴费',exact:true}).click();await page.waitForFunction(()=>window.submissions.length===1);await page.getByText('暂未收到登记结果。可再次提交本批记录，不会重复登记。',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'预览并提交已确认记录',exact:true}).click();await page.evaluate(()=>{window.failNext=true;});await page.getByRole('button',{name:'登记缴费',exact:true}).click();await page.waitForFunction(()=>window.submissions.length===1);await confirmation.getByRole('alert').getByText('暂未收到登记结果。可再次提交本批记录，不会重复登记。',{exact:true}).waitFor();
   await page.screenshot({path:path.join(out,'retry-state.png')});fs.writeFileSync(path.join(out,'retry-state.html'),await page.content(),'utf8');await page.getByRole('button',{name:'登记缴费',exact:true}).click();await page.waitForFunction(()=>window.submissions.length===2);const calls=await page.evaluate(()=>window.submissions);assert.equal(calls[0].key,calls[1].key);assert.deepEqual(calls[1].input.rows[0].allocations.map(a=>[a.studentId,a.amountMinor]),[['s2','100000'],['s3','200000']]);
   await page.getByText('已确认 0 笔（每批最多50笔）',{exact:true}).waitFor();const second=page.locator('tr').filter({has:page.getByText('合成家长乙（昵称乙）',{exact:true})});await second.getByRole('button',{name:'核对 / 修改',exact:true}).click();await page.getByRole('button',{name:'确认此笔并加入提交',exact:true}).click();await page.getByRole('button',{name:'预览并提交已确认记录',exact:true}).click();await page.getByRole('button',{name:'登记缴费',exact:true}).click();await page.waitForFunction(()=>window.submissions.length===3);assert.equal((await page.evaluate(()=>window.submissions[2])).input.rows[0].allocations[0].existingPaymentId,'existing');
   await page.getByText('已确认 0 笔（每批最多50笔）',{exact:true}).waitFor();await page.setViewportSize({width:960,height:780});await page.screenshot({path:path.join(out,'tuition-review-narrow.png'),fullPage:false});assert.deepEqual(errors,[]);
