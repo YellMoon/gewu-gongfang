@@ -31,7 +31,7 @@ async function run() {
 
     // Execute the actual component, planner, submission loop and progress bridge.
     // Only OS dialogs, parser, cloud transport and NAS are fixtures.
-    await page.evaluate(([management, service, ui]) => {
+    await page.evaluate(([management, service, ui, local]) => {
       const events = window.events = [];
       const questions = [
         ['example', 1, '有视频的新例题'],
@@ -49,6 +49,14 @@ async function run() {
       const titles=['2025年秋季高二同步讲义 · 动量专题','2026届选考复习讲义 · 动量专题'];
       window.receipts=[];
       window.studyLan = {
+        localFolders:async()=>({folders:[{id:'root',folder:'资料/物理',documents:['力学.docx'],videos:[]}],
+          tools:{codexVersion:'',loggedIn:false,ffmpeg:false},warnings:[]}),
+        localPlan:async()=>({id:'analysis',review:['普通处理记录'],books:[{
+          lecture:titles[0],folder:'资料/物理',sourceFileName:'力学.docx',clips:[],
+        }],taxonomyNotes:['题型分析 · 1 份讲义',...Array.from({length:30},(_,i)=>'动量 · 碰撞 · '+i+' 题')],
+        tagNotes:['逐题打标预览 · 61 题',...Array.from({length:61},(_,i)=>'例'+(i+1)+' · 动量 · 碰撞模型 · 整体法')]}),
+        localClear:async()=>{},
+        localApply:async()=>({books:[{id:'book0',folder:'资料/物理',sourceFileName:'力学.docx',lecture:titles[0],videoCount:0}],warnings:[]}),
         lectureFolders:async()=>({books:titles.map((lecture,i)=>({lecture,id:'book'+i,folder:'目录'+i,sourceFileName:'动量.docx',videoCount:0})),warnings:[]}),
         lecture: async id => ({
           ...(id ? {lecture:titles[+id.slice(-1)]} : {}),
@@ -130,9 +138,10 @@ async function run() {
         return values;
       };
       modules['./StudyManagement'] = load(management);
+      modules['./StudyLocalLecture'] = load(local);
       modules['../services/studyLecture.mjs'] = load(service);
       ReactDOM.createRoot(document.querySelector('#root')).render(React.createElement(load(ui).StudyLectureImport));
-    }, [compile('StudyManagement.tsx'),compile('../services/studyLecture.mjs'),compile('StudyLectureImport.tsx')]);
+    }, [compile('StudyManagement.tsx'),compile('../services/studyLecture.mjs'),compile('StudyLectureImport.tsx'),compile('StudyLocalLecture.tsx')]);
 
     const click = name => page.getByRole('button',{name:new RegExp(name+'$')}).click();
     const see = text => page.getByText(text,{exact:true}).waitFor();
@@ -216,6 +225,38 @@ async function run() {
     assert.deepEqual((await receipts()).slice(1).map(rows=>rows[0].placements[0].lecture),
       ['2025年秋季高二同步讲义 · 动量专题','2026届选考复习讲义 · 动量专题']);
     await layout();
+    await page.locator('.ant-modal-close').click();
+    await click('讲义入库');
+    await click('本机 Codex 自动处理');
+    await click('选择一个或多个文件夹');
+    await page.getByRole('checkbox',{name:'力学.docx'}).check();
+    await click('开始自动处理');
+    await see('题型分析 · 1 份讲义');
+    await page.getByText(/本次分析未修改分类树/).waitFor();
+    const summary=page.getByText('查看题型与分类建议（30 条）');
+    assert.equal(await page.getByText('动量 · 碰撞 · 1 题',{exact:true}).isVisible(),false);
+    await summary.click();
+    await see('动量 · 碰撞 · 1 题');
+    assert.ok(await summary.evaluate(el=>el.nextElementSibling.scrollHeight>el.nextElementSibling.clientHeight));
+    await see('处理记录与文件提示（1）');
+    await see('逐题打标预览 · 61 题');
+    const candidates=page.locator('details').filter({hasText:'查看逐题候选标签（61 条）'});
+    const tag=n=>page.getByText('例'+n+' · 动量 · 碰撞模型 · 整体法',{exact:true});
+    assert.equal(await tag(1).isVisible(),false);
+    await candidates.locator('summary').click();
+    await tag(1).waitFor();
+    assert.equal(await tag(21).count(),0);
+    await candidates.locator('.ant-pagination-next').click();
+    await tag(21).waitFor();
+    assert.equal(await tag(1).count(),0);
+    await see('动量 · 碰撞 · 1 题');
+    await layout();
+    await click('移除');
+    await click('选择批量清单文件夹');
+    await see('2026届选考复习讲义 · 动量专题');
+    assert.equal(await page.getByText('题型分析 · 1 份讲义').count(),0);
+    assert.equal(await page.getByText('逐题打标预览 · 61 题').count(),0);
+    await click('清空清单');
     await page.locator('.ant-modal-close').click();
     assert.deepEqual(errors,[]);
     console.log('Lecture import passed: preview, confirmation, media alignment, conflict filtering, existing video protection, cancellation, retry, pagination and layout');

@@ -262,7 +262,7 @@ def key(doc, q):
 
 
 def process_folder(folder, binary, deadline, review):
-    batch.schema(folder, ("folder", "documents", "videos"))
+    batch.schema(folder, ("folder", "documents", "videos"), ("protectedDocuments",))
     directory = folder["folder"]
     batch.ensure(isinstance(directory, str) and Path(directory).is_absolute(), "目录无效。")
     root = Path(directory)
@@ -349,7 +349,7 @@ def process_folder(folder, binary, deadline, review):
     return group
 
 
-def proofread(folders, binary, deadline):
+def proofread(folders, binary, deadline, preview=None):
     """Keep proofreading outside the import plan, candidate content and video decisions."""
     from study_proofread import Proofreader
     from study_solution_source import read_questions
@@ -380,13 +380,15 @@ def proofread(folders, binary, deadline):
                 rows = read_questions(path, book.get("sourceType", "lecture"))
                 require(rows and video.identity(path) == before)
                 checker.check(book["file"], rows)
+                if preview:
+                    preview.add(book, rows)
             except (Review, *batch.ERRORS, subprocess.SubprocessError, TypeError, RecursionError):
                 checker.report["truncated"] = True
     return checker.report
 
 
 def plan(data):
-    batch.schema(data, ("folders",), ("codex", "proofread"))
+    batch.schema(data, ("folders",), ("codex", "proofread", "taxonomy"))
     batch.ensure(type(data.get("proofread", False)) is bool, "校对设置无效。")
     binary = Path(data["codex"]) if data.get("codex") else None
     deadline = time.monotonic() + 117 * 60
@@ -398,16 +400,45 @@ def plan(data):
         else:
             messages[-1] = "另有未处理项目，建议缩小范围分批处理。"
 
+    skip, expected, versions = batch.select_versions(data["folders"])
+    for item in versions:
+        path = Path(item["file"])
+        review(path, path.parent.name + " · " + item["reason"])
     for folder in data["folders"]:
         try:
-            group = process_folder(folder, binary, deadline, review)
+            root = Path(folder["folder"])
+            selected = [name for name in folder["documents"] if root / name not in skip]
+            if not selected:
+                continue
+            group = process_folder(dict(folder, documents=selected), binary, deadline, review)
             if group and group["folder"] not in seen:
+                batch.check_selection(group, expected)
                 folders.append(group)
                 seen.add(group["folder"])
         except (*batch.ERRORS, subprocess.SubprocessError):
             review(folder["folder"], "讲义、视频或旧清单校验未通过，本目录已跳过。")
-    proof = proofread(folders, binary if data.get("proofread") else None, deadline)
-    return dict(plan=dict(version=1, folders=folders), review=messages, proofreading=proof)
+    preview = None
+    notes = []
+    if "taxonomy" in data:
+        try:
+            import study_taxonomy
+            def infer(prompt, schema):
+                try:
+                    require(time.monotonic() < deadline)
+                    with scratch() as tmp:
+                        require(signed_in(binary, tmp))
+                        return execute(binary, tmp, [], prompt, deadline, schema=schema)
+                except (Review, *batch.ERRORS, subprocess.SubprocessError, RecursionError):
+                    return None
+            ask = infer if binary and data.get("proofread") else None
+            report = study_taxonomy.analyze_plan(folders, data["taxonomy"], ask)
+            notes = study_taxonomy.notes(report)
+            preview = study_taxonomy.TagPreview(data["taxonomy"], report)
+        except (ImportError, TypeError, AttributeError, *batch.ERRORS):
+            notes = ["题型分析 · 体系信息或标题读取失败，未修改体系。"]
+    proof = proofread(folders, binary if data.get("proofread") else None, deadline, preview)
+    return dict(plan=dict(version=1, folders=folders), review=messages, proofreading=proof, taxonomyNotes=notes,
+                tagNotes=preview.notes() if preview else [])
 
 
 if __name__ == "__main__":

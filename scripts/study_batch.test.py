@@ -67,6 +67,73 @@ class Batch(unittest.TestCase):
             return batch.main(["build", str(self.a), str(self.b), "--plan", str(path)]
                               + (["--apply"] if apply else []))
 
+    def test_recursive_versions_and_authorized_roots(self):
+        base = self.root / "课程资料"
+        one = base / "讲义" / "动量"
+        second = base / "备份" / "副本"
+        changed = base / "更新" / "动量"
+        for folder in (one, second, changed):
+            folder.mkdir(parents=True)
+        first = make_book(one, "动量.docx")
+        duplicate = second / "动量 - 副本.docx"
+        duplicate.write_bytes(first.read_bytes())
+        revised = make_book(changed, "动量（修订版）.docx", repeat=True)
+        (one / "动量.pdf").write_bytes(b"never parse")
+        (base / "only.PDF").write_bytes(b"never parse")
+        (base / "~$test.docx").write_bytes(b"ignored")
+        self.assertEqual(batch.main(["scan", str(base), "--no-recursive"])["draft"]["folders"], [])
+        result = batch.main(["scan", str(base), str(one), "--questions"])
+        self.assertEqual(result["discovery"]["ignoredPDF"], 2)
+        self.assertEqual(result["proofreading"]["checked"], 7)
+        reports = {i["kind"]: i for i in result["versions"]}
+        self.assertEqual(Path(reports["duplicate"]["file"]), duplicate)
+        self.assertIn("正文与公式", reports["version"]["differences"])
+        self.assertEqual({Path(f["folder"]) for f in result["draft"]["folders"]}, {one, changed})
+        path = self.root / "draft.json"
+        path.write_bytes(batch.encoded(result["draft"]))
+        args = ["build", str(base), "--recursive", "--plan", str(path)]
+        self.assertEqual(len(batch.main(args)["folders"]), 2)
+        self.assertFalse((one / batch.MANIFEST).exists())
+        before = result["draft"]["folders"][0]["folder"]
+        result["draft"]["folders"][0]["folder"] = str(self.a)
+        path.write_bytes(batch.encoded(result["draft"]))
+        with self.assertRaisesRegex(ValueError, "扫描范围"):
+            batch.main(args)
+        self.assertNotEqual(str(self.a), before)
+        self.assertEqual(first.read_bytes(), duplicate.read_bytes())
+        self.assertTrue(revised.exists())
+
+    def test_desktop_protects_video_placements_and_keeps_changed_versions(self):
+        import study_codex
+        dirs = [self.root / name for name in ("资料甲", "资料乙", "资料丙")]
+        for root in dirs:
+            root.mkdir()
+        first = make_book(dirs[0], "专题.docx")
+        (dirs[1] / "专题-副本.docx").write_bytes(first.read_bytes())
+        make_book(dirs[2], "专题-新版.docx", repeat=True)
+        specs = [dict(folder=str(root), documents=[next(root.glob("*.docx")).name], videos=[]) for root in dirs]
+        result = study_codex.plan(dict(folders=specs))
+        self.assertEqual(len(result["plan"]["folders"]), 2)
+        self.assertEqual(result["proofreading"]["checked"], 7)
+        self.assertTrue(any("内容重复" in s for s in result["review"]))
+        self.assertTrue(any("不同版本" in s for s in result["review"]))
+        for spec in specs[:2]:
+            spec["protectedDocuments"] = spec["documents"]
+        protected = study_codex.plan(dict(folders=specs))
+        self.assertEqual(len(protected["plan"]["folders"]), 3)
+        for spec in specs[:2]:
+            del spec["protectedDocuments"]
+            spec["videos"] = ["1.mp4"]
+        skip, _, notices = batch.select_versions(specs)
+        self.assertFalse(skip)
+        self.assertIn("placement", {n["kind"] for n in notices})
+        specs[0]["videos"] = []
+        self.assertEqual(batch.select_versions(specs)[0], {first})
+        _, expected, _ = batch.select_versions(specs)
+        make_book(dirs[2], "专题-新版.docx", repeat=False)
+        with self.assertRaisesRegex(ValueError, "版本比对后"):
+            batch.check_selection(batch.scan(dirs[2])[0], expected)
+
     def test_scan_filters_unrelated_and_ambiguous_files(self):
         make_book(self.a, "讲义（参考答案）.docx")
         make_book(self.a, "随笔.docx", empty=True)
@@ -88,7 +155,11 @@ class Batch(unittest.TestCase):
         self.assertEqual(a["lectures"][0]["videos"][0]["group"], 2)
         self.assertEqual(len(b["lectures"]), 1)
         self.assertEqual(b["lectures"][0]["lecture"], "2026 届 · 动量")
-        self.assertEqual(len(result["details"][0]["review"]), 10)
+        # The answer appendix in this fixture is a byte-for-byte copy.
+        # It is now accounted for as a duplicate rather than an unreadable source.
+        self.assertEqual(len(result["details"][0]["review"]), 9)
+        self.assertTrue(any(v["kind"] == "duplicate" and Path(v["file"]).name == "讲义（参考答案）.docx"
+                            for v in result["versions"]))
         self.assertEqual(result["details"][0]["ignored"], 1)
         self.assertEqual(result["details"][0]["lectures"][0]["items"][-1]["group"], 2)
         self.assertFalse((self.a / batch.MANIFEST).exists())

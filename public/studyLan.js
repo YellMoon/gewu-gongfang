@@ -53,7 +53,7 @@ function createStudyLan({appRoot,configFile,choose,request=cloud,share=locateSha
       if(file?.id===id) file=null;
       if(folder?.view.batchId===id) folder=null;
     },
-    localFolders(){return exclusive((_,signal)=>local.folders(signal));},
+    localFolders(options){return exclusive((_,signal)=>local.folders(signal,options));},
     localPlan(input){return exclusive((_,signal)=>local.plan(input,signal));},
     localClear(){local.clear();},
     localApply(input){

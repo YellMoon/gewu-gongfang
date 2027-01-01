@@ -93,7 +93,7 @@ contextBridge.exposeInMainWorld('questionDraftProvenance', {
   verifyDraft: (questionId, authorization) => ipcRenderer.invoke('verify-question-draft-provenance', { questionId, authorization }),
 });
 contextBridge.exposeInMainWorld('studyLan', Object.freeze({
-  localFolders: () => ipcRenderer.invoke('study-lan:localFolders'),
+  localFolders: options => ipcRenderer.invoke('study-lan:localFolders',options),
   localPlan: input => ipcRenderer.invoke('study-lan:localPlan',input),
   localApply: input => ipcRenderer.invoke('study-lan:localApply',input),
   localClear: () => ipcRenderer.invoke('study-lan:localClear'),

@@ -68,7 +68,7 @@ const selected=(input,known)=>{
   return input;
 };
 const clipLabel=v=>(v.group>1?'第'+v.group+'组 · ':'')+v.label;
-function describe(plan,folders){
+function describe(plan,folders,labels){
   const books=[],visited=new Set();
   if(plan?.version!==1 || !Array.isArray(plan.folders)) throw changed();
   for(const collection of plan.folders){
@@ -89,29 +89,138 @@ function describe(plan,folders){
         for(const c of v.clips) clips.push(v.file+' '+c.ranges.map(r=>r.join('–')+' 秒').join('、')+' → '+clipLabel(c));
       }
       if(clips.length>500) throw changed();
-      books.push({...(book.sourceType ? {sourceType:book.sourceType} : {}),lecture:book.lecture,folder:path.basename(source.folder),sourceFileName:book.file,clips});
+      books.push({...(book.sourceType ? {sourceType:book.sourceType} : {}),lecture:book.lecture,folder:labels.get(source.folder),sourceFileName:book.file,clips});
     }
   }
   if(books.length>512) throw changed();
   return books;
 }
 
-async function entries(dir){
-  const info=await fs.lstat(dir);
-  if(!info.isDirectory() || info.isSymbolicLink() || path.relative(dir,await fs.realpath(dir))) throw changed();
-  const list=await fs.readdir(dir,{withFileTypes:true});
-  const documents=[],videos=[];
-  for(const e of list){
-    if(/^(?:~\$|\.)/.test(e.name) || e.isSymbolicLink())continue;
-    if(e.isFile() && /\.docx$/i.test(e.name))documents.push(e.name);
-    if(e.isFile() && /\.mp4$/i.test(e.name))videos.push(e.name);
-    if(e.isDirectory() && /(?:^逐题|[（(]逐题[）)])$/u.test(e.name)){
-      for(const part of await fs.readdir(path.join(dir,e.name),{withFileTypes:true}))
-        if(part.isFile() && !part.name.startsWith('.') && /\.mp4$/i.test(part.name)) videos.push(e.name+'/'+part.name);
+// Discovery may cover a much larger tree than a single 64-folder import.
+// Only keep file names and opaque IDs. Do not retain partial results on cancel.
+const locationKey=dir=>process.platform==='win32'?dir.toLowerCase():dir;
+const clipsDir=/(?:^逐题|[（(]逐题[）)])$/u;
+const excludedDir=/^(?:__pycache__|node_modules|\$RECYCLE\.BIN|System Volume Information)$/i;
+const hidden=/^(?:~\$|\.)/;
+async function scanFolders(picked,recursive,locations,signal) {
+  const folders=[],warnings=[],added=[],known=new Map(),labels=new Set();
+  let totalFiles=0,traversed=0,entries=0,pdfs=0,legacy=0,ignored=0,repeated=0,omitted=0;
+  for(const {dir,view} of locations.values()){
+    known.set(locationKey(dir),view.folder);
+    labels.add(view.folder.split('/')[0]);
+    totalFiles+=view.documents.length+view.videos.length;
+  }
+  const warn=message=>{if(warnings.length<100)warnings.push(message);else omitted++;};
+  const seen=new Set(),queue=[];
+  const enqueue=(dir,label)=>{
+    const key=locationKey(dir);
+    if(seen.has(key))return;
+    if(queue.length>=10000) throw fail('STUDY_LOCAL_SCAN_FULL');
+    seen.add(key);
+    queue.push({dir,label});
+  };
+  for(const dir of new Set(picked)){
+    const prior=known.get(locationKey(dir));
+    if(prior){enqueue(dir,prior);continue;}
+    const name=path.basename(dir)||'根目录';
+    let label=name;
+    for(let n=2;labels.has(label);n++)label=name+'（'+n+'）';
+    labels.add(label);
+    enqueue(dir,label);
+  }
+  async function* read(dir) {
+    check(signal);
+    const stat=await fs.lstat(dir);
+    if(!stat.isDirectory() || stat.isSymbolicLink() || path.relative(dir,await fs.realpath(dir)))throw changed();
+    if(++traversed>10000)throw fail('STUDY_LOCAL_SCAN_FULL');
+    for await(const e of await fs.opendir(dir)){
+      check(signal);
+      if(++entries>200000)throw fail('STUDY_LOCAL_SCAN_FULL');
+      if(e.isSymbolicLink() || hidden.test(e.name) || (e.isDirectory() && excludedDir.test(e.name))){
+        if(e.isDirectory() || e.isSymbolicLink())ignored++;
+        continue;
+      }
+      yield e;
     }
   }
-  if(documents.length>128 || videos.length>2500) throw changed();
-  return {folder:path.basename(dir),documents:documents.sort(),videos:videos.sort()};
+  function handleError(error,label){
+    check(signal);
+    if(error.code==='STUDY_LOCAL_SCAN_FULL') throw error;
+    warn(label+' 无法读取或为链接，已跳过。');
+  }
+  for(const {dir,label} of queue){
+    const documents=[],videos=[],nested=[],clips=[];
+    const existing=known.has(locationKey(dir));
+    if(existing)repeated++;
+    try{
+      for await(const e of read(dir)){
+        if(e.isDirectory()){
+          if(clipsDir.test(e.name))clips.push(e.name);
+          else if(recursive)nested.push(e.name);
+        } else if(!existing && e.isFile()){
+          if(/\.docx$/i.test(e.name))documents.push(e.name);
+          else if(/\.mp4$/i.test(e.name))videos.push(e.name);
+          else if(/\.pdf$/i.test(e.name))pdfs++;
+          else if(/\.doc$/i.test(e.name))legacy++;
+        }
+      }
+    }catch(error){handleError(error,label);continue;}
+    for(const name of nested.sort()){
+      const child=label+'/'+name;
+      if(child.length>1024){warn(label+' 下有路径过长的子文件夹，已跳过。');continue;}
+      enqueue(path.join(dir,name),child);
+    }
+    if(existing)continue;
+    for(const name of clips){
+      try{
+        for await(const part of read(path.join(dir,name))){
+          if(part.isFile() && /\.mp4$/i.test(part.name))videos.push(name+'/'+part.name);
+        }
+      }catch(error){handleError(error,label+'/'+name);}
+    }
+    if(!documents.length){
+      if(videos.length)warn(label+' 中没有 DOCX，已跳过 '+videos.length+' 个视频。');
+      continue;
+    }
+    if(documents.length>128 || videos.length>2500){
+      warn(label+' 超过单目录上限（128 份 DOCX、2500 个视频），已跳过，请拆分目录。');
+      continue;
+    }
+    totalFiles+=documents.length+videos.length;
+    if(totalFiles>30000 || locations.size+added.length>=2048)throw fail('STUDY_LOCAL_SCAN_FULL');
+    const id=randomUUID(),view={folder:label,documents:documents.sort(),videos:videos.sort()};
+    folders.push({id,...view});
+    added.push([id,{dir,view}]);
+  }
+  check(signal);
+  if(!folders.length)warnings.unshift(repeated?'没有新的资料文件夹。':'未找到可选的 DOCX 文件。');
+  if(omitted)warnings.push('另有 '+omitted+' 条目录提示未列出，请缩小范围检查。');
+  if(pdfs)warnings.push('已忽略 '+pdfs+' 份 PDF，只读取 Word 文档和 MP4 视频。');
+  if(legacy)warnings.push('跳过 '+legacy+' 份旧版 DOC，请另存为 DOCX 后重试。');
+  if(ignored)warnings.push('已跳过 '+ignored+' 个链接、隐藏或系统目录。');
+  if(repeated)warnings.push(repeated+' 个目录已添加，无需重复选择。');
+  return {folders,warnings,added};
+}
+// Only project the physics knowledge, model and method trees, even for untrusted IPC.
+// A missing or oversized local projection must not block ordinary import.
+function taxonomySnapshot(value){
+  const systems=value?.taxonomy_systems,nodes=value?.taxonomy_nodes;
+  if(!Array.isArray(systems) || !systems.length || systems.length>3 || !Array.isArray(nodes) || nodes.length>20000)return {};
+  const valid=text=>typeof text==='string' && text.length<=512 && !!text.trim();
+  const ids=new Set(),names=new Set();
+  const safe={taxonomy_systems:[],taxonomy_nodes:[]};
+  for(const system of systems){
+    if(!valid(system?.id) || system.subject!=='物理' || !['知识点','模型','解题方法'].includes(system.name) ||
+      ids.has(system.id) || names.has(system.name))return {};
+    ids.add(system.id);names.add(system.name);
+    safe.taxonomy_systems.push({id:system.id,name:system.name,subject:system.subject});
+  }
+  for(const node of nodes){
+    if(!valid(node?.id) || !valid(node.name) || !ids.has(node.system_id) ||
+      (node.parent_id!=null && !valid(node.parent_id)))return {};
+    safe.taxonomy_nodes.push({id:node.id,system_id:node.system_id,parent_id:node.parent_id??null,name:node.name});
+  }
+  return Buffer.byteLength(JSON.stringify(safe))<=2*1024**2?safe:{};
 }
 function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
   const locations=new Map();
@@ -120,41 +229,44 @@ function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
   const clear=()=>{pending=null;locations.clear();};
   return {
     clear,
-    async folders(signal){
+    async folders(signal,options={}){
+      if(options?.recursive!==undefined && typeof options.recursive!=='boolean')throw changed();
       const picked=await choose('localFolders');
       if(!picked?.length)return null;
+      check(signal);
       const tools=await detect(appRoot);
-      const warnings=[],folders=[];
-      for(const dir of new Set(picked)){
-        check(signal);
-        try{
-          if(locations.size>=64)throw changed();
-          if([...locations.values()].some(l=>!path.relative(l.dir,dir)))continue;
-          const view=await entries(dir);
-          if(!view.documents.length){warnings.push(view.folder+' 中没有 DOCX 讲义，已跳过。');continue;}
-          const id=randomUUID();
-          locations.set(id,{dir,view,expires:Date.now()+ttl});
-          folders.push({id,...view});
-        }catch{warnings.push(path.basename(dir)+' 无法读取或超出单批容量，已跳过。');}
-      }
+      const {folders,warnings,added}=await scanFolders(picked,options?.recursive!==false,locations,signal);
+      const expires=Date.now()+ttl;
+      for(const [id,record] of added)locations.set(id,{...record,expires});
       return {folders,warnings,tools:{codexVersion:tools.codex?tools.codexVersion:'',loggedIn:!!tools.loggedIn,ffmpeg:!!tools.ffmpeg}};
     },
     async plan(input,signal){
       pending=null;
       if(!Array.isArray(input?.folders) || !input.folders.length || input.folders.length>64) throw changed();
+      const labels=new Map();
       const folders=input.folders.map(f=>{
         const e=locations.get(f?.id);
         if(!e || e.expires<Date.now() || !f.documents?.length) throw changed();
-        return {folder:e.dir,documents:selected(f.documents,e.view.documents),videos:selected(f.videos,e.view.videos)};
+        labels.set(e.dir,e.view.folder);
+        const documents=selected(f.documents,e.view.documents);
+        const protectedDocuments=selected(f.protectedDocuments??[],documents);
+        return {folder:e.dir,documents,videos:selected(f.videos,e.view.videos),
+          ...(protectedDocuments.length?{protectedDocuments}:{})};
       });
       if(new Set(folders.map(f=>f.folder)).size!==folders.length)throw changed();
+      if(folders.reduce((sum,f)=>sum+f.documents.length,0)>512)throw fail('STUDY_LECTURE_BATCH_FULL');
       const tools=await detect(appRoot);
       if(folders.some(f=>f.videos.length) && !tools.ffmpeg)throw fail('STUDY_LOCAL_FFMPEG_MISSING');
-      const {plan,review,proofreading}=await run(appRoot,'plan',{folders,proofread:input.proofread===true,codex:tools.loggedIn?tools.codex:null},tools,signal);
+      const taxonomy=taxonomySnapshot(input.taxonomy);
+      const {plan,review,proofreading,taxonomyNotes,tagNotes}=await run(appRoot,'plan',
+        {folders,proofread:input.proofread===true,codex:tools.loggedIn?tools.codex:null,taxonomy},tools,signal);
       check(signal);
-      const books=describe(plan,folders),id=randomUUID();
-      pending={id,plan,tools,expires:Date.now()+ttl};
-      return {id,books,proofreading,review:Array.isArray(review)?review.filter(r=>typeof r==='string').slice(0,500):[]};
+      const books=describe(plan,folders,labels),id=randomUUID();
+      pending={id,plan,labels,tools,expires:Date.now()+ttl};
+      const notes=Array.isArray(review)?review.filter(r=>typeof r==='string'):[];
+      if(notes.length>500)notes.splice(500,notes.length-500,'另有 '+(notes.length-500)+' 条提示未列出，请分批核对。');
+      const lines=values=>Array.isArray(values)?values.filter(line=>typeof line==='string' && line.trim()):[];
+      return {id,books,proofreading,review:notes,taxonomyNotes:lines(taxonomyNotes),tagNotes:lines(tagNotes)};
     },
     async apply(input,signal){
       const job=pending;
@@ -178,6 +290,7 @@ function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
           const expected=group.lectures[i], target=built.targets[i];
           if(item.book.sourceType!==expected.sourceType || item.book.file!==expected.file || item.book.sha256!==expected.sha256 || item.book.lecture!==expected.lecture ||
             target.file!==expected.file || JSON.stringify(target.videos)!==JSON.stringify(item.book.videos.map(v=>v.file))) throw changed();
+          item.view.folder=job.labels.get(group.folder);
           items.push(item);
         }
       }

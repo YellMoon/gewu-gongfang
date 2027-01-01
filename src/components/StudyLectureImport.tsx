@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Input, Modal, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Input, Modal, Pagination, Space, Table, Tag, Typography } from 'antd';
 import { StudyLocalLecture } from './StudyLocalLecture';
 import { FolderOpenOutlined } from '@ant-design/icons';
 import { describeError, StudyVideoProgress, StudyVideoStatus, uploadStudyVideo } from './StudyManagement';
@@ -41,6 +41,25 @@ function problemText(e: unknown) {
   return describeError(e);
 }
 
+function PreviewList({notes,title}:{notes:string[];title:string}){
+  const [page,setPage]=useState(1);
+  const pageSize=20;
+  const start=1+(page-1)*pageSize;
+  const count=notes.length-1;
+  if(!notes.length)return null;
+  return <div style={{overflowWrap:'anywhere'}}>
+    <Typography.Text>{notes[0]}</Typography.Text>
+    {count>0 && <details>
+      <summary style={{cursor:'pointer'}}>{title}（{count} 条）</summary>
+      <div key={page} style={{maxHeight:180,overflowY:'auto'}}>
+        {notes.slice(start,start+pageSize).map((note,i)=><div key={i}>{note}</div>)}
+      </div>
+      {count>pageSize && <Pagination current={page} pageSize={pageSize} total={count}
+        size="small" simple={{readOnly:true}} showSizeChanger={false} onChange={setPage}/>}
+    </details>}
+  </div>;
+}
+
 function LectureDialog({ close }: { close: () => void }) {
   const job = useRef<Job>();
   const handle = useRef<string>();
@@ -61,6 +80,7 @@ function LectureDialog({ close }: { close: () => void }) {
   const [books,setBooks] = useState<Book[]>([]);
   const [title,setTitle] = useState('');
   const [tagReport,setTagReport]=useState('');
+  const [analysis,setAnalysis]=useState<{taxonomyNotes:string[];tagNotes:string[]}>();
   const batchIds=useRef(new Set<string>());
   const releaseBook = (id:string) => {
     batchIds.current.delete(id);
@@ -69,6 +89,7 @@ function LectureDialog({ close }: { close: () => void }) {
   const clearBooks=()=>{
     batchIds.current.forEach(releaseBook);
     setBooks([]);
+    setAnalysis(undefined);
   };
   const addFolders=async()=>{
     if(active.current || !window.studyLan?.lectureFolders) return;
@@ -83,6 +104,7 @@ function LectureDialog({ close }: { close: () => void }) {
       await discard();
       setRows([]);setName('');setReport('');setTagReport('');
       result.books.forEach(book=>batchIds.current.add(book.id));
+      if(!books.length)setAnalysis(undefined);
       setBooks(old=>[...old,...result.books]);
     } catch(e){setError(problemText(e));}
     finally{active.current=undefined;setStage('');}
@@ -174,7 +196,8 @@ function LectureDialog({ close }: { close: () => void }) {
       setLocal(true);
     } catch(e){setError(problemText(e));}
   };
-  const ready=(incoming:Book[],notes:string[])=>{
+  const ready=(incoming:Book[],notes:string[],taxonomyNotes:string[],tagNotes:string[])=>{
+    setAnalysis({taxonomyNotes,tagNotes});
     setLocal(false);setRows([]);setName('');setReport('');setTagReport('');setRetry(false);
     setWarnings(notes);setBooks(incoming);
     incoming.forEach(b=>batchIds.current.add(b.id));
@@ -183,6 +206,7 @@ function LectureDialog({ close }: { close: () => void }) {
   };
   const choose = async () => {
     if (active.current) return;
+    setAnalysis(undefined);
     const controller = new AbortController();
     active.current = controller;
     setRows([]); setWarnings([]); setError(''); setReport(''); setName(''); setTagReport(''); setReviewOnly(false); setRetry(false);
@@ -267,6 +291,11 @@ function LectureDialog({ close }: { close: () => void }) {
       {progress && <StudyVideoStatus value={progress} />}
       {error && <Alert type="error" message={error} showIcon />}
       {warnings.some(w=>w.startsWith('文字校对 ·')) && <Typography.Text>{warnings.find(w=>w.startsWith('文字校对 ·'))}</Typography.Text>}
+      {analysis && !!books.length && !!(analysis.taxonomyNotes.length || analysis.tagNotes.length) && <>
+        <PreviewList notes={analysis.taxonomyNotes} title="查看题型与分类建议"/>
+        <PreviewList notes={analysis.tagNotes} title="查看逐题候选标签"/>
+        <Typography.Text type="secondary">本次分析未修改分类树，也未写入知识点、模型或解题方法标签。需要执行时，请在格物工坊题库 Skill 中明确要求补充分类或逐题打标。</Typography.Text>
+      </>}
       {warnings.length>0 && <details><summary>处理记录与文件提示（{warnings.length}）</summary>
         <div style={{maxHeight:110,overflowY:'auto'}}>{warnings.map((w,i)=><div key={i}>{w}</div>)}</div></details>}
       {report && <Alert showIcon type={retry?'warning':'success'} message={report} description={tagReport} />}

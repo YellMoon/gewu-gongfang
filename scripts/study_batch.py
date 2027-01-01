@@ -202,7 +202,150 @@ def title_for(path):
     return title
 
 
-def scan(root, questions=False):
+
+# Compare only the selected Word documents. The folder picker and the CLI
+# share this pass so neither can discard a revision based on its file name.
+def _scope(path):
+    return tuple(re.findall(r"20[0-9]{2}|高[一二三123]|初[一二三123]|[春秋夏冬暑寒](?:季|学期|假|期)?|选考|同步|一轮|二轮",
+                            path.parent.name + " " + path.stem))
+
+
+def _location(path, roots):
+    # Distinguish identical names under different branches without printing drive paths.
+    return f"目录{roots[path.parent]} · {path.parent.name}/{path.name}"
+
+
+def select_versions(folders):
+    from study_word_identity import identify
+    groups, families, notices = defaultdict(list), {}, []
+    expected, skip = {}, set()
+    roots = {Path(f["folder"]): i for i, f in enumerate(folders, 1)}
+    for folder in folders:
+        root = Path(folder["folder"])
+        ensure(root.is_absolute() and root.resolve() == root and root.is_dir(), "目录无效。")
+        previous = {}
+        try:
+            if current_digest(root):
+                previous = {v["file"]: v for v in read_json(root / MANIFEST)["lectures"]}
+        except ERRORS:
+            pass  # The normal scan will report/reject an invalid manifest.
+        protected = set(folder.get("protectedDocuments", []))
+        videos = [Path(v) for v in folder["videos"]]
+        for name in dict.fromkeys(folder["documents"]):
+            try:
+                ensure("/" not in name and not name.startswith(("~$", ".")), "非正文")
+                path = file_in(root, name, ".docx")
+            except ERRORS:
+                continue  # Leave validation and the reason to the normal parser.
+            result = identify(path)
+            if not result["contentKey"]:
+                continue
+            expected[path] = result["sha256"]
+            saved = previous.get(name)
+            known = bool(saved and saved.get("sha256") == result["sha256"])
+            targeted = any(fold(SUFFIX.sub("", p.parent.name)) == fold(path.stem)
+                           or (fold(p.stem).startswith(fold(path.stem)) and
+                               SEPARATOR.match(fold(p.stem)[len(fold(path.stem)):])) for p in videos)
+            groups[result["contentKey"]].append((path, name in protected or known, targeted, bool(videos), result))
+
+    for key, copies in groups.items():
+        # Prefer an eligible original over an answer-only appendix or a renamed copy.
+        copies.sort(key=lambda x: (bool(SUPPLEMENT.search(x[0].stem)), not x[1], not x[2], not x[3],
+                                   len(x[0].name), str(x[0]).casefold()))
+        retained = []
+        for path, protected, targeted, videos, result in copies:
+            if retained:
+                first = retained[0]
+                reasons = []
+                if protected:
+                    reasons.append("自定义归属或已有清单")
+                if _scope(path) and all(_scope(other) and _scope(other) != _scope(path) for other in retained):
+                    reasons.append("年份、学期或年级不同")
+                if targeted or (videos and all(other.parent != path.parent for other in retained)):
+                    reasons.append("另有本目录视频需要匹配")
+                if not reasons:
+                    skip.add(path)
+                    notices.append(dict(file=str(path), other=str(first), kind="duplicate",
+                                        reason="内容重复，已跳过，保留" + _location(first, roots)))
+                    continue
+                notices.append(dict(file=str(path), other=str(first), kind="placement",
+                                    reason="内容相同，因" + "、".join(reasons) + "分别保留，与" + _location(first, roots) + "共用同题"))
+            retained.append(path)
+            family = result.get("familyKey")
+            if not family:
+                continue
+            other, old = families.setdefault(family, (path, result))
+            if old["contentKey"] == key:
+                continue
+            before, after = old.get("parts", {}), result.get("parts", {})
+            diff = [part for part in sorted(set(before) | set(after)) if before.get(part) != after.get(part)]
+            why = "、".join(diff) + "有变化" if diff and before and after else "未能确认完全相同"
+            notices.append(dict(file=str(path), other=str(other), kind="version", differences=diff,
+                                reason="不同版本，分别保留。与" + _location(other, roots) + "相比，" + why))
+    return skip, expected, notices
+
+
+def check_selection(group, expected):
+    for doc in group["lectures"]:
+        path = Path(group["folder"]) / doc["file"]
+        ensure(path not in expected or expected[path] == doc["sha256"], "版本比对后 Word 已变化，请重新扫描。")
+
+
+def _link(path):
+    return path.is_symlink() or bool(getattr(path.lstat(), "st_file_attributes", 0) & 0x400)
+
+
+def discover(roots, recursive=True):
+    """Bounded iterative walk. A generated clip directory is owned by its parent."""
+    pending, seen, folders, warnings = list(reversed(roots)), set(), [], []
+    pdfs = entries = skipped = 0
+    while pending:
+        root = pending.pop()
+        if root in seen:
+            continue
+        seen.add(root)
+        ensure(len(seen) <= 20000, "子目录过多，请分批扫描。")
+        children, documents, movies = [], [], []
+        try:
+            if _link(root) or root.resolve() != root:
+                skipped += 1
+                continue
+            for path in root.iterdir():
+                entries += 1
+                ensure(entries <= 250000, "目录项目过多，请分批扫描。")
+                if path.name.startswith(("~$", ".")):
+                    continue
+                if _link(path):
+                    skipped += 1
+                    continue
+                if path.is_dir():
+                    if path.name == "逐题" or SUFFIX.search(path.name):
+                        for clip in path.iterdir():
+                            entries += 1
+                            ensure(entries <= 250000, "目录项目过多，请分批扫描。")
+                            if clip.suffix.lower() == ".mp4" and not _link(clip) and clip.is_file():
+                                movies.append(clip.relative_to(root).as_posix())
+                    elif recursive and path.name.casefold() not in {
+                            "__pycache__", "node_modules", "$recycle.bin", "system volume information"}:
+                        children.append(path)
+                elif path.suffix.lower() == ".docx" and path.is_file():
+                    documents.append(path.name)
+                elif path.suffix.lower() == ".pdf":
+                    pdfs += 1
+                elif path.suffix.lower() == ".mp4" and path.is_file():
+                    movies.append(path.name)
+        except OSError:
+            warnings.append(dict(folder=str(root), reason="目录无法完整读取，已跳过"))
+            continue
+        pending.extend(sorted(children, key=lambda p: fold(p.name), reverse=True))
+        if documents:
+            ensure(len(documents) <= 128 and len(movies) <= 2500, "单个目录文件过多，请分批处理。")
+            folders.append(dict(folder=str(root), documents=sorted(documents, key=fold), videos=movies))
+            ensure(len(folders) <= 512 and sum(len(f["documents"]) for f in folders) <= 2048,
+                   "本次资料较多，请按子目录分批扫描。")
+    return folders, dict(directories=len(seen), ignoredPDF=pdfs, skippedLinks=skipped, warnings=warnings)
+
+def scan(root, questions=False, skip=()):
     drafts, docs, names, review, summaries = {}, {}, [], [], []
     movies, ignored = [], 0
     previous = {}
@@ -215,6 +358,8 @@ def scan(root, questions=False):
         if path.name.startswith(("~$", ".")):
             continue
         if path.suffix.lower() == ".docx":
+            if path in skip:
+                continue
             try:
                 kind = source_type(root, path.name)
                 if kind in ("topic", "exam"):
@@ -485,6 +630,8 @@ def main(argv=None):
     actions = parser.add_subparsers(dest="command", required=True)
     inspect = actions.add_parser("scan")
     inspect.add_argument("folders", nargs="+", type=Path)
+    inspect.add_argument("--taxonomy", type=Path, help="物理模型和解题方法的只读 JSON 快照")
+    inspect.add_argument("--no-recursive", action="store_true", help="仅清点当前目录")
     view = inspect.add_mutually_exclusive_group()
     view.add_argument("--draft", action="store_true")
     view.add_argument("--questions", action="store_true")
@@ -492,15 +639,28 @@ def main(argv=None):
     prepare_batch.add_argument("folders", nargs="+", type=Path)
     prepare_batch.add_argument("--plan", required=True, type=Path)
     prepare_batch.add_argument("--apply", action="store_true")
+    prepare_batch.add_argument("--recursive", action="store_true", help="核对清单中的子目录属于指定根目录")
     args = parser.parse_args(argv)
+    ensure(all(root.is_dir() and not _link(root) for root in args.folders), "请检查指定文件夹是否可用，不能选择链接。")
     roots = list(dict.fromkeys(root.resolve() for root in args.folders))
-    ensure(all(root.is_dir() for root in roots), "请检查指定的文件夹是否可用。")
     if args.command == "build":
-        return build(roots, read_json(args.plan), args.apply)
+        plan = read_json(args.plan)
+        if args.recursive:
+            candidates, _ = discover(roots)
+            allowed = {Path(f["folder"]) for f in candidates}
+            roots = [Path(f["folder"]) for f in plan["folders"]]
+            ensure(roots and all(r in allowed and r.resolve() == r for r in roots),
+                   "清单目录不在本轮递归扫描范围内。")
+        return build(roots, plan, args.apply)
+    selected, discovery = discover(roots, not args.no_recursive)
+    skip, expected, versions = select_versions(selected)
     draft, details = dict(version=1, folders=[]), []
-    for root in roots:
-        folder, report = scan(root, args.questions)
-        draft["folders"].append(folder)
+    for spec in selected:
+        root = Path(spec["folder"])
+        folder, report = scan(root, args.questions, skip)
+        check_selection(folder, expected)
+        if folder["lectures"]:
+            draft["folders"].append(folder)
         details.append(report)
     if args.draft:
         return draft
@@ -517,7 +677,10 @@ def main(argv=None):
                 checker.check(document["file"], rows)
             except ERRORS:
                 checker.report["truncated"] = True
-    return dict(draft=draft, details=details, proofreading=checker.report)
+    import study_taxonomy
+    catalog = read_json(args.taxonomy, 8*1024**2) if args.taxonomy else {}
+    return dict(draft=draft, details=details, discovery=discovery, versions=versions, proofreading=checker.report,
+                taxonomy=study_taxonomy.analyze_plan(draft["folders"], catalog))
 
 
 if __name__ == "__main__":
