@@ -10,6 +10,7 @@ for directory in (HERE, HERE.parent / 'modules/question-bank/parsers'):
         sys.path.insert(0, str(directory))
 
 import parse_study_lecture as lecture
+import study_combinations as combos
 
 W = lecture.W
 NUM = r'[一二三四五六七八九十百〇零\d、]+'
@@ -137,6 +138,12 @@ def extract_headings(path):
             headings = [] if theory_level else list(dict.fromkeys(outline.values()))
             item = dict(label=('例' if kind == 'example' else 'T') + str(number),
                         group=group, paragraph=ordinal, stem=' '.join(q['stem'].split())[:100])
+            # Classify before the 100-character heading preview cuts off later stages.
+            mix = combos.classify(q['stem'])
+            if mix:
+                item['combination'] = mix
+            if combos.named(headings):
+                item['combination_excerpt'] = q['stem'][:500]
             if not groups or headings != groups[-1]['headings']:
                 groups.append(dict(headings=headings, items=[]))
             groups[-1]['items'].append(item)

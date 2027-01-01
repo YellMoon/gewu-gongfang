@@ -4,9 +4,14 @@ No network or writes. A heading alone never assigns its category to a question.
 from collections import Counter, defaultdict
 import json
 from html import unescape
+from pathlib import Path
 import re
 import sys
 import unicodedata
+# The portable skill invokes this file with Python's isolated (-I) mode.
+if __name__ == '__main__' and sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import study_combinations as combos
 
 
 KNOW, MODEL, METHOD = '知识点', '模型', '解题方法'
@@ -324,6 +329,7 @@ def suggest_batch(taxonomy, items):
         raise ValueError('单批最多 2000 题')
     rules = _catalog(taxonomy)
     advisory = _dynamic_index(rules)
+    catalog_rules = rules
     fixed = {(k, _key(t)) for k, labels in CUSTOM.items() for t in labels}
     rules = {(k,t): rows for (k,t),rows in rules.items() if t in COMPILED[k] or (k,t) in fixed}
     proposals = []
@@ -361,6 +367,19 @@ def suggest_batch(taxonomy, items):
                 if node['id'] is None:
                     result[-1]['missing'] = True
         result.extend(_advisory(advisory, fields))
+        # Composite evidence is a cross-reference, never a new write rule.
+        mix = combos.classify(fields[0][1])
+        if mix:
+            seen = {(r['system_id'], r['node_id']) for r in result}
+            for name in combos.terms(mix):
+                for kind in (MODEL, KNOW):
+                    for sid, node, _ in catalog_rules.get((kind, _key(name)), [])[:3]:
+                        if not node['id'] or (sid, node['id']) in seen:
+                            continue
+                        seen.add((sid, node['id']))
+                        result.append(dict(system_id=sid, node_id=node['id'], kind=kind,
+                                           name=node['name'], eligible=False,
+                                           evidence=['涉及模型 ' + '、'.join(mix)]))
         counts = Counter(r['kind'] for r in result if r['eligible'] and r['name'] not in TARGETS)
         for row in result:
             if counts[row['kind']] > 6:
