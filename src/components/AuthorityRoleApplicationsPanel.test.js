@@ -3,6 +3,8 @@ const fs = require('fs');
 
 const source = fs.readFileSync('src/components/AuthorityRoleApplicationsPanel.tsx', 'utf8');
 const page = fs.readFileSync('src/pages/IdentityDeviceCenter.tsx', 'utf8');
+const app = fs.readFileSync('src/App.tsx', 'utf8');
+const shell = fs.readFileSync('src/layout/AppShell.tsx', 'utf8');
 // UTF-8: Read TS string literals so escaped CJK and literal CJK are equivalent.
 const ts = require('typescript');
 function literals(content) {
@@ -38,9 +40,9 @@ assert.ok(!source.includes('existingUserId'), 'retired ordinary-admin grant inpu
 assert.ok(!source.includes('buildRoleReviewDraft'), 'role approval must not create a legacy relay draft');
 assert.ok(!source.includes('appendDraft('), 'role approval must not enter the offline command outbox');
 assert.ok(!source.includes('AuthorityOutboxPanel'), 'role approval must not be coupled to the legacy relay queue');
-assert.ok(
-  page.includes('snapshot?.access?.canReview && <div'),
-  'role review must mount only for a cloud-approved reviewer'
-);
+assert.ok(app.includes("case 'account-review': return <AuthorityRoleApplicationsPanel embedded />"),
+  'role review uses its own account management route');
+assert.match(shell, /item\.key\s*!==\s*'account-review'\s*\|\|\s*account\.activeRole\s*===\s*'super_admin'/,
+  'role review navigation is visible only to the active super admin');
 
 console.log('authority role applications panel checks passed');

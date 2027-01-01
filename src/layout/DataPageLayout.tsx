@@ -1,5 +1,7 @@
 import React from 'react';
 import { Card, Modal } from 'antd';
+import './EditorModal.css';
+import './EditorForm.css';
 
 interface DataPageLayoutProps {
   children?: React.ReactNode;
@@ -12,6 +14,7 @@ interface DataPageLayoutProps {
   modalWidth?: number | string;
   modalFooter?: React.ReactNode;
   destroyOnClose?: boolean;
+  editorModal?: boolean;
 }
 
 const DataPageLayout: React.FC<DataPageLayoutProps> = ({
@@ -25,6 +28,7 @@ const DataPageLayout: React.FC<DataPageLayoutProps> = ({
   modalWidth = 520,
   modalFooter,
   destroyOnClose,
+  editorModal = false,
 }) => {
   // UTF-8: retain each resource's original modal width, bounded on small screens.
   const responsiveModalWidth =
@@ -48,7 +52,9 @@ const DataPageLayout: React.FC<DataPageLayoutProps> = ({
           onCancel={onModalCancel}
           width={responsiveModalWidth}
           footer={modalFooter}
-          destroyOnClose={destroyOnClose}
+          destroyOnHidden={destroyOnClose}
+          centered={editorModal}
+          className={editorModal ? 'editor-modal editor-modal--form' : undefined}
         >
           {modalContent}
         </Modal>

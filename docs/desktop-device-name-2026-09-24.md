@@ -69,3 +69,27 @@ Full frozen-source cloud lifecycle, production backup/migration/deployment, new
 packaged desktop real-session smoke and OSS publication have NOT been performed
 for this candidate. No production success is claimed. Existing unrelated dirty
 files and protected output directories are excluded from this change.
+
+## Subsequent frozen verification and release execution
+
+- Frozen `e0043a6db52e6ca02e0a307b2dff71dfb3f2d7fe` completed all 186 lifecycle
+  commands with exit 0: `gewu-frozen-cloud-bundled-tests-20260920-q3kkvny2`.
+- Candidate `7ac3e379ee9b8d7735a6ed0d0ef07a8f6ab57cef` differs only in version
+  metadata, this report, and the stricter M29 constraint gate/test. Package
+  contents excluding version were compared for equality. Its frozen M29 upgrade,
+  named-registration and Python applier tests passed; 56 deployment tests also
+  passed with deployment script bytes checked against the candidate commit.
+- `gewu-cloud-8120-release-20260924-4hw265oa` holds the candidate checks and live
+  backup/restore-gated deployment log. Deployment success is not yet recorded.
+
+Test-harness incident: an attempted inherited `GIT_DIR` caused the deployment
+suite's disposable-repository fixture to change the parent Git worktree setting,
+local test identity and autocrlf setting. The process was stopped before any
+deployment. Restored the repository worktree, effective prior commit identity and
+inherited autocrlf=true. The Git index SHA256 stayed
+`3c2d9709b4d1db7777b967492458bd2d085414f62e5df52a292ae25a528cb91d`;
+staging remained empty and the same six protected modifications remained.
+The zero-byte lock from the stopped test was moved into the recovery evidence
+directory, not discarded. Config and index copies are retained locally in
+`gewu-git-test-isolation-recovery-20260924`. The corrected harness never injects
+parent Git environment variables and checks config/index hashes before release.

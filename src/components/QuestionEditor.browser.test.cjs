@@ -121,6 +121,14 @@ async function verify(page, carrier) {
     await editor.locator('.rich-formula-node').first().dblclick();
     const modal = page.locator('.ant-modal-content:visible');
     await modal.getByLabel('LaTeX 公式', { exact: true }).fill('\\frac{a}{b}');
+    if (editor===stem) {
+      await modal.locator('.rich-question-editor__formula-preview .katex').waitFor();
+      await page.waitForFunction(()=>{
+        const dialog=document.querySelector('.question-formula-modal');
+        return dialog&&dialog.getBoundingClientRect().width>=499&&getComputedStyle(dialog).opacity==='1';
+      });
+      await modal.screenshot({path:path.join(output,carrier+'-formula-window.png'),animations:'disabled'});
+    }
     await modal.getByRole('button', { name: '更新公式', exact: true }).click();
     await modal.waitFor({ state: 'hidden' });
     assert.equal(await editor.locator('.rich-formula-node').first().getAttribute('data-latex'), '\\frac{a}{b}');

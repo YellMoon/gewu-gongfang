@@ -31,8 +31,8 @@ for (const pageSource of [syncSettings, cloudSync]) {
 assert.ok(controller.includes('await bridge.list()'));
 assert.ok(submissions.includes('bridge.confirmAndSubmit(id, { sessionToken }, confirmation)'));
 assert.ok(submissions.includes('draftConfirmationSnapshot'));
-assert.ok(controller.includes('bridge.submit(item.id, { sessionToken: token })'));
-assert.ok(dialog.includes('confirm(state.items)'));
+assert.ok(submissions.includes('bridge.submit(id, { sessionToken })'));
+assert.ok(!dialog.includes('confirm(state.items)'));
 assert.ok(dialog.includes('describePendingChanges'));
 assert.ok(submissions.includes('readDesktopAuthorizationSession()'));
 assert.ok(!controller.includes('fetch('), 'scheduler cannot bypass the guarded native submission boundary');

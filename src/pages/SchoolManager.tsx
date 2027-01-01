@@ -152,32 +152,45 @@ const SchoolManager: React.FC = () => {
       modalOpen={modalVisible}
       modalTitle={editingSchool ? '编辑学校或联盟' : '添加学校或联盟'}
       onModalCancel={() => setModalVisible(false)}
+      modalWidth={460}
+      editorModal
       modalFooter={(
-        <div className="data-page-layout__modal-footer">
+        <>
           <Button onClick={() => setModalVisible(false)}>取消</Button>
           <Button type="primary" onClick={handleSubmit}>保存</Button>
-        </div>
+        </>
       )}
       modalContent={(
-        <Form form={form} layout="vertical" initialValues={{ kind: 'school' }}>
-          <Form.Item name="kind" label="类型" rules={[{ required: true }]} extra="学生只能归属学校；试卷和试题可关联多个学校或联盟。">
-            <Select options={[{value:'school',label:'学校'},{value:'alliance',label:'联盟'}]} />
-          </Form.Item>
-          {selectedKind === 'alliance' && <Form.Item name="member_school_ids" label="联盟成员学校" preserve={false} extra="可关联多所学校；一所学校可加入多个联盟。成员关系不自动决定试卷覆盖地区。">
-            <AntSelect mode="multiple" showSearch optionFilterProp="label" options={schools.filter(s => s.kind !== 'alliance').map(s => ({value:s.id,label:s.name}))} />
-          </Form.Item>}
-          <Form.Item 
-            name="name" 
-            label="学校或联盟名称"
-            rules={[{ required: true, message: '请输入学校或联盟名称' }]}
-          >
-            <Input placeholder="请输入学校或联盟名称" autoFocus />
-          </Form.Item>
-          {editingSchool && (
-            <Form.Item name="notes" label="备注">
-              <Input.TextArea rows={3} placeholder="可选：添加备注信息" />
+        <Form form={form} layout="vertical" className="editor-form editor-form--compact" initialValues={{ kind: 'school' }}>
+          <section className="editor-form__details" aria-label="学校或联盟资料">
+            <Form.Item name="kind" label="类型" rules={[{ required: true }]}>
+              <Select options={[{ value: 'school', label: '学校' }, { value: 'alliance', label: '联盟' }]} />
             </Form.Item>
-          )}
+            <Form.Item
+              name="name"
+              label="名称"
+              className="editor-form__details-row"
+              rules={[{ required: true, message: '请输入学校或联盟名称' }]}
+            >
+              <Input placeholder={selectedKind === 'alliance' ? '输入联盟名称' : '输入学校名称'} autoFocus />
+            </Form.Item>
+            {selectedKind === 'alliance' && (
+              <Form.Item name="member_school_ids" label="成员学校" className="editor-form__details-row" preserve={false}>
+                <AntSelect
+                  mode="multiple"
+                  showSearch
+                  optionFilterProp="label"
+                  placeholder="选择成员学校"
+                  options={schools.filter(school => school.kind !== 'alliance').map(school => ({ value: school.id, label: school.name }))}
+                />
+              </Form.Item>
+            )}
+            {editingSchool?.notes && (
+              <Form.Item name="notes" label="详情" className="editor-form__details-row">
+                <Input.TextArea readOnly autoSize={{ minRows: 1, maxRows: 4 }} />
+              </Form.Item>
+            )}
+          </section>
         </Form>
       )}
     />

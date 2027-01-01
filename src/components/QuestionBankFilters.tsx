@@ -4,6 +4,8 @@ import { ArrowDownOutlined, ArrowUpOutlined, CloseOutlined, PlusOutlined, Settin
 import type { KnowledgeNode, TaxonomySystem } from '../types';
 import { partitionedStorageKey } from '../services/desktopIdentityPartition.mjs';
 import './QuestionBankFilters.css';
+import '../layout/EditorDrawer.css';
+import './QuestionWindows.css';
 
 type Option = { value: string; label: string };
 type Selection = { include: string[]; exclude: string[] };
@@ -150,7 +152,7 @@ const QuestionBankFilters: React.FC<Props> = ({ subject, actions, rows, years, s
       {actions}
       {preferences.hidden.includes('exam') && settingsButton}
     </div>
-    <Drawer title="调整筛选栏" open={settingsOpen} onClose={() => setSettingsOpen(false)} width={420}>
+    <Drawer rootClassName="editor-drawer question-filter-drawer" title="调整筛选栏" open={settingsOpen} onClose={() => setSettingsOpen(false)} width={420}>
       <p className="qb-filter-setting-description">勾选显示的行，用箭头调整顺序。设置保存在当前账号和电脑，按学科分别记住；隐藏筛选行会清空该行条件。</p>
       <Checkbox checked={preferences.mergeFixed} onChange={event => updatePreferences({ ...preferences, mergeFixed: event.target.checked })}>合并固定选项到同一行</Checkbox>
       {preferences.order.map((id, index) => <div className="qb-filter-setting-row" key={id}>

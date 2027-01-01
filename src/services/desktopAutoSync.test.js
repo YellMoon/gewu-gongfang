@@ -1,5 +1,5 @@
 'use strict';
-// UTF-8: online drafts auto-submit, offline drafts await one aggregate confirmation, conflicts pause.
+// Sync both online and offline drafts when connected. Conflicts pause the queue.
 const assert = require('node:assert/strict');
 
 (async () => {
@@ -10,14 +10,17 @@ const assert = require('node:assert/strict');
     { id: 'b', status: 'awaiting_confirmation', createdOffline: true },
     { id: 'c', status: 'completed' },
     { id: 'd', status: 'submitted' },
-  ]), { blocked: false, onlineIds: ['a'], offlineIds: ['b'], retryIds: ['d'] });
-  assert.equal(planDesktopAutoSync([{ id: 'x', status: 'conflict' }]).blocked, true);
-  assert.deepEqual(planDesktopAutoSync(undefined), { blocked: false, onlineIds: [], offlineIds: [], retryIds: [] });
+  ]), { blocked: [], submitIds: ['d', 'a', 'b'] });
+  assert.deepEqual(planDesktopAutoSync([{ id: 'x', status: 'conflict' }]).blocked,
+    [{ id: 'x', error: 'AUTHORITY_DRAFT_CONFLICT_PENDING' }]);
+  assert.deepEqual(planDesktopAutoSync(undefined), { blocked: [], submitIds: [] });
   const offlineRoom = { id: 'room-draft', type: 'room.create.v1', status: 'awaiting_confirmation', createdOffline: true, payload: { record: { id: 'room' } } };
   const onlineCourse = { id: 'course-draft', type: 'course.create.v1', status: 'awaiting_confirmation', createdOffline: false, payload: { record: { id: 'course', room_id: 'room' } } };
-  assert.deepEqual(planDesktopAutoSync([offlineRoom, onlineCourse]).onlineIds, [], 'online course must not silently confirm its offline address');
-  assert.deepEqual(planDesktopAutoSync([offlineRoom, onlineCourse]).offlineIds, ['room-draft', 'course-draft']);
-  assert.deepEqual(planDesktopAutoSync([{ id: 'legacy', status: 'awaiting_confirmation' }]).offlineIds, ['legacy'], 'legacy drafts without a connectivity classification require confirmation');
+  assert.deepEqual(planDesktopAutoSync([offlineRoom, onlineCourse]).submitIds, ['room-draft', 'course-draft']);
+  assert.deepEqual(planDesktopAutoSync([{ id: 'legacy', status: 'awaiting_confirmation' }]).submitIds,
+    ['legacy'], 'persisted drafts without a connectivity classification sync after reconnect too');
+  assert.deepEqual(planDesktopAutoSync([offlineRoom,{...offlineRoom,id:'duplicate-room'},onlineCourse]).blocked,
+    [{id:'course-draft',error:'AUTHORITY_DRAFT_DEPENDENCY_BLOCKED'}]);
 
   const items = [
     { id: 'a', type: 'schedule.update.v1', status: 'awaiting_confirmation', payload: { id: 'a', changes: { notes: 'x' } } },
@@ -50,7 +53,22 @@ const assert = require('node:assert/strict');
   const dependencyBridge = { list: async () => [offlineRoom, onlineCourse], confirmAndSubmit: async () => { unexpectedSends++; } };
   const dependencyResult = await submitSequentially({ bridge: dependencyBridge, items: [offlineRoom, onlineCourse], ids: ['course-draft'], sessionToken: 'token' });
   assert.equal(dependencyResult[0].error, 'AUTHORITY_DRAFT_CONFIRMATION_CHANGED');
-  assert.equal(unexpectedSends, 0, 'an unapproved offline dependency cannot be included implicitly');
+  assert.equal(unexpectedSends, 0, 'a dependency outside the current automatic pass cannot be included implicitly');
+  const waitingCourse = {...onlineCourse,status:'confirmed'};
+  const linked = [waitingCourse,offlineRoom];
+  let sentDependencyIds;
+  const linkedBridge = {
+    list: async () => linked,
+    confirmAndSubmit: async (_, _input, snapshot) => {
+      sentDependencyIds = snapshot.items.map(item => item.id);
+      for(const item of linked)item.status='completed';
+      return {receipt:{status:'committed'}};
+    },
+  };
+  const linkedOutcomes = await submitSequentially({bridge:linkedBridge,items:structuredClone(linked),
+    ids:planDesktopAutoSync(linked).submitIds,sessionToken:'token'});
+  assert.deepEqual(sentDependencyIds,['room-draft','course-draft']);
+  assert.equal(linkedOutcomes[1].skipped,true,'a dependency already sent through its course is not replayed again');
   let active = true;
   const stoppingBridge = { list: async () => items, confirmAndSubmit: async () => { active = false; return { receipt: { status: 'committed' } }; } };
   const stoppedResults = await submitSequentially({ bridge: stoppingBridge, items, ids: ['a', 'b'], sessionToken: 'token', shouldContinue: () => active });

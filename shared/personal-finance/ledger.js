@@ -203,7 +203,15 @@ function buildFinanceView(ledger,options={},internalMode) {
     if(receipt)for(const id of receipt.onwardObservationIds){if(posTuitionRoutes.has(id)&&posTuitionRoutes.get(id).sourceObservationId!==receipt.sourceObservationId)conflictingPosRoutes.add(id);else posTuitionRoutes.set(id,receipt);}
   }
   for(const id of conflictingPosRoutes)posTuitionRoutes.delete(id);
+  const expenseTransitAccounts=new Set(accounts.filter(a=>a.balanceTracking==='expense_transit_topups').map(a=>a.id));
   const storedValueTopUps=require('./storedValueTopUps').findStoredValueTopUps(originalObservations,accounts,{annotatedIds:new Set((ledger.annotations||[]).map(a=>a.observationId)),links:ledger.links||[]});
+  const expenseTransitIds=new Set();
+  for(const [id,topup] of storedValueTopUps){
+    if(expenseTransitAccounts.has(topup.receivingAccountId)){
+      expenseTransitIds.add(id);
+      storedValueTopUps.delete(id);
+    }
+  }
   const receiptPlans=paymentAllocationPlans(latestAnnotations,accounts,originalObservations,ledger.links||[]),receiptPlanBySource=new Map(receiptPlans.map(p=>[p.sourceObservationId,p]));
   const proofCashPostings=require('./balanceCashPostings').findBalanceProofCashPostings(originalObservations,accounts,{annotatedIds:new Set((ledger.annotations||[]).map(a=>a.observationId)),cashTimingAnnotatedIds:require('./balanceCashPostings').purposeOnlyCashTimingAnnotationIds(originalObservations,ledger.annotations||[],accounts),links:ledger.links||[]});
   for(const [id,p]of require('./partialMerchantCash').findPartialMerchantCash(ledger,latestAnnotations))if(!proofCashPostings.has(id))proofCashPostings.set(id,p);
@@ -243,6 +251,7 @@ function buildFinanceView(ledger,options={},internalMode) {
       if(studioRoute&&annotated.kind==='transfer'&&annotated.automaticClassification?.financialAccountId===studioRoute.studioAccountId)annotated.automaticClassification={...annotated.automaticClassification,cashRouteEvidence:'owner_confirmed_pos_tuition_onward',evidenceObservationIds:[studioRoute.sourceObservationId,o.id]};
       return o.provider==='alipay'&&o.description==='\u6570\u5b57\u4eba\u6c11\u5e01\u8f6c\u8d26'?refreshHistoricalInvestmentRoute(annotated,accounts):annotated;
     }
+    if(expenseTransitIds.has(o.id)||(expenseTransitAccounts.size&&o.kind==='transfer'&&o.direction==='debit'&&o.status==='completed'&&/(?:公交卡|交通卡|杭州通)(?:电子(?:公交)?卡|CVM)?充值/.test(o.description||'')))return {...o,kind:'expense',category:'公共交通'};
     if(storedValueTopUps.has(o.id))return {...o,kind:'transfer',category:'\u4ea4\u901a\u5361\u5145\u503c',storedValueTopUp:storedValueTopUps.get(o.id)};
     if(returnedWechatTransferPurposes.has(o.id))return {...o,...returnedWechatTransferPurposes.get(o.id)};
     const confirmedSettlement=!settlementPolicyOverrides.has(settlementSourceKey(o))&&inferredSettlementAccount(o,accounts);
@@ -336,7 +345,7 @@ function buildFinanceView(ledger,options={},internalMode) {
   const inferredLoanOptions={...installmentOptions,annotatedIds:new Set([...installmentOptions.annotatedIds,...actualLoanSourceIds])};
   const installmentLoans=[...actualLoanProofs,...buildInstallmentLoans(accounts,funded,installmentOptions),...buildSettledLoanEpisodes(accounts,funded,inferredLoanOptions),...buildInterestOnlyLoanTail(accounts,funded,inferredLoanOptions),...require('./recalledAccountRoutes').buildRecalledLoanRouteModels(ledger,funded)],installmentBySource=new Map(),installmentDraws=new Map();
   for(const model of installmentLoans.filter(m=>m.status==='reconciled_settled')){if(model.drawdowns)for(const d of model.drawdowns)installmentDraws.set(d.observationId,{...model,originalPrincipalMinor:d.principalMinor});else installmentDraws.set(model.drawdownObservationId,model);for(const p of model.periods)for(const id of p.observationIds)installmentBySource.set(id,{...p,financialAccountId:model.financialAccountId,sourceAccountId:model.sourceAccountId});}
-  for(const model of mortgageModels){for(const o of classified)if(matchesMortgage(o,accounts.find(a=>a.id===model.financialAccountId).mortgage)){if(!mortgageBySource.has(o.id))mortgageBySource.set(o.id,[]);mortgageBySource.get(o.id).push(model.financialAccountId);}for(const p of [...model.periods,...model.prepayments])for(const id of p.observationIds)mortgageSplit.set(id,{...p,financialAccountId:model.financialAccountId});}
+  for(const model of mortgageModels){const loan=accounts.find(a=>a.id===model.financialAccountId);for(const o of classified)if(matchesMortgage(o,loan.mortgage||loan.mortgageEvidence)){if(!mortgageBySource.has(o.id))mortgageBySource.set(o.id,[]);mortgageBySource.get(o.id).push(model.financialAccountId);}for(const p of [...model.periods,...model.prepayments])for(const id of p.observationIds)mortgageSplit.set(id,{...p,financialAccountId:model.financialAccountId});}
   for(const model of mortgageModels.filter(m=>['inferred_reconciled_history','actual_bank_statement'].includes(m.status)))for(const p of model.postingSplits||[...model.periods,...model.prepayments])for(const id of p.observationIds){historicalMortgageBySource.set(id,{...p,financialAccountId:model.financialAccountId,sourceAccountId:model.sourceAccountId});if(model.status==='actual_bank_statement'){mortgageSplit.set(id,{...p,financialAccountId:model.financialAccountId});mortgageBySource.set(id,[model.financialAccountId]);}}
   const observations=funded.map(o=>{const split=mortgageSplit.get(o.id);return split&&(split.confidence.startsWith('user_confirmed')||split.confidence==='actual_bank_statement')&&split.observationIds.length===1&&!latestAnnotations.has(o.id)?{...o,kind:'debt_payment',principalMinor:split.principalMinor,interestMinor:split.interestMinor,feeMinor:'0'}:o;}),links=(ledger.links||[]).filter(l=>l.status!=='deleted'&&l.observationIds.every(id=>!originalById.get(id)?.balanceEvidence)), accountMap=new Map(accounts.map(a=>[a.id,a]));
   const selected=new Set(options.accountIds||accounts.map(a=>a.id));

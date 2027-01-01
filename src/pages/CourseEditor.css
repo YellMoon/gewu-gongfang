@@ -1,0 +1,45 @@
+.course-editor .ant-modal-content {
+  display: flex;
+  flex-direction: column;
+  height: min(610px, calc(100dvh - 32px));
+}
+
+.course-editor .ant-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+}
+
+.course-editor :is(.ant-modal-header, .ant-modal-footer) {
+  flex: none;
+}
+
+.course-editor__students {
+  margin-top: 16px;
+}
+
+.course-editor__table[data-billing-unit="hour"] {
+  --editor-money-width: 118px;
+}
+
+.course-editor__table thead th:first-child {
+  width: 36%;
+}
+
+.course-editor__table thead th:last-child {
+  width: 12%;
+}
+
+.course-editor__table .ant-select {
+  max-width: 168px;
+}
+
+.course-editor__table tfoot {
+  background: #fafbfd;
+  color: var(--editor-ink);
+  font-weight: 600;
+}
+
+.course-editor__add-row {
+  height: 46px;
+}

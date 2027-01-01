@@ -82,7 +82,10 @@ function compile() {return new Promise((resolve,reject)=>webpack({mode:'developm
    if(result.editorIndex>0){await page.getByRole('tab',{name:/^\u5c0f\u9898/}).click();assert.equal(await page.getByText('\u5c0f\u9898\u7b54\u6848',{exact:true}).count(),0);}
    await page.getByRole('tab',{name:'\u89e3\u6790',exact:true}).click();
    await page.waitForFunction(()=>document.querySelector('.question-structure-editor .katex'));
-   await page.screenshot({path:path.join(output,index+'-rich-editor.png'),fullPage:false});
+   const dialog=page.locator('.question-editor-modal');
+   await page.locator('.ant-message-notice').first().waitFor({state:'hidden'});
+   await dialog.getByRole('button',{name:/^保\s*存$/}).waitFor();
+   await dialog.locator('.ant-modal-content').screenshot({path:path.join(output,index+'-rich-editor.png'),animations:'disabled'});
    result.renderedFormulas=await page.locator('.question-structure-editor .katex').count();result.renderedImages=await page.locator('.question-structure-editor img').count();
   }
   assert.deepEqual(errors,[]);assert.deepEqual(consoleErrors,[]);

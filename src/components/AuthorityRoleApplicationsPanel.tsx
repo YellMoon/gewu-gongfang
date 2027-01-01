@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import '../layout/EditorModal.css';
 import { Alert, Button, Card, Empty, Modal, Space, Tag, message } from 'antd';
 import Table from './NumberedTable';
 import { readDesktopAuthorizationSession } from '../services/desktopAuthorizationSession.mjs';
@@ -148,12 +149,12 @@ const AuthorityRoleApplicationsPanel: React.FC<{ embedded?: boolean }> = ({ embe
                   <Button
                     type="primary"
                     loading={busyId === item.applicationId}
-                    onClick={() => Modal.confirm({ title: '确认通过申请', content: reviewConfirmationText(item), onOk: () => queueDecision(item, 'approved') })}
+                    onClick={() => Modal.confirm({ className: 'editor-modal editor-modal--confirm', centered: true, width: 440, title: '确认通过申请', content: reviewConfirmationText(item), onOk: () => queueDecision(item, 'approved') })}
                   >{'\u786e\u8ba4\u901a\u8fc7'}</Button>
                   <Button
                     danger
                     loading={busyId === item.applicationId}
-                    onClick={() => Modal.confirm({ title: '\u786e\u8ba4\u9a73\u56de\u7533\u8bf7', content: '\u9a73\u56de\u540e\u7533\u8bf7\u4eba\u53ef\u91cd\u65b0\u63d0\u4ea4\u3002', onOk: () => queueDecision(item, 'rejected') })}
+                    onClick={() => Modal.confirm({ className: 'editor-modal editor-modal--confirm', centered: true, width: 440, title: '\u786e\u8ba4\u9a73\u56de\u7533\u8bf7', content: '\u9a73\u56de\u540e\u7533\u8bf7\u4eba\u53ef\u91cd\u65b0\u63d0\u4ea4\u3002', onOk: () => queueDecision(item, 'rejected') })}
                   >{'\u9a73\u56de'}</Button>
                 </Space>,
               },

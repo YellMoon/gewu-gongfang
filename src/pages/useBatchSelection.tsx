@@ -1,4 +1,5 @@
-﻿import React, { useRef, useCallback, useEffect, useState } from 'react';
+import React, { useRef, useCallback, useEffect, useState } from 'react';
+import '../layout/EditorModal.css';
 import { message, Modal, Dropdown } from 'antd';
 import { ScheduleStatus, Course } from '../types';
 import dayjs, { Dayjs } from 'dayjs';
@@ -105,35 +106,29 @@ export default function useBatchSelection(
   const twoWeeksRef = useRef<Dayjs[]>([]);
   const onUpdateRef = useRef(onSchedulesUpdated);
   // UTF-8: retain a snapshot so copying survives selection and calendar changes.
-  const clipboardRef = useRef<any>(null);
-  const pointerRef = useRef<{ day: number; slot: number } | null>(null);
-  const [pasteMenu, setPasteMenu] = useState<{ x: number; y: number; day: number; slot: number } | null>(null);
+  const clipboardRef = useRef<{ schedules: ScheduleEvent[] } | null>(null);
+  const pointerRef = useRef<{ day: number } | null>(null);
+  const [pasteMenu, setPasteMenu] = useState<{ x: number; y: number; day: number } | null>(null);
 
   const copySelection = useCallback(() => {
     const selection = selRef.current;
     if (phaseRef.current !== 'selected' || !selection?.ids.length) return;
     const schedules = schedRef.current.filter(s => selection.ids.includes(s.id)).map(s => structuredClone(s));
-    const bounds = { ...selection };
-    for (const schedule of schedules) {
-      const start = splitScheduleTime(schedule.start_time);
-      const end = splitScheduleTime(schedule.end_time, start.date);
-      const [sh, sm] = start.time.split(':').map(Number);
-      const [eh, em] = end.time.split(':').map(Number);
-      bounds.ss = Math.min(bounds.ss, slot(sh, sm));
-      bounds.se = Math.max(bounds.se, slot(eh, em));
-    }
-    clipboardRef.current = { schedules, bounds, weekDates: twoWeeksRef.current.map(d => d.format('YYYY-MM-DD')) };
+    // UTF-8: only the lessons determine the dates and times of a paste.
+    clipboardRef.current = { schedules };
     setPasteMenu(null);
-    message.success(`已复制 ${schedules.length} 节课程，请在目标空白位置右键粘贴或按 Ctrl+V`);
+    message.success(`已复制 ${schedules.length} 节课程，请在目标日期的空白处右键粘贴或按 Ctrl+V，保留原上课时间`);
   }, []);
 
-  const pasteSelection = useCallback((target: { day: number; slot: number }) => {
+  const pasteSelection = useCallback((target: { day: number }) => {
     setPasteMenu(null);
     if (!clipboardRef.current) return;
     const result = pasteBatchSchedules({ schedules: schedRef.current, clipboard: clipboardRef.current,
-      weekDates: twoWeeksRef.current.map(d => d.format('YYYY-MM-DD')), targetDay: target.day, targetSlot: target.slot });
+      weekDates: twoWeeksRef.current.map(d => d.format('YYYY-MM-DD')), targetDay: target.day });
     if (!result.success) {
-      message.warning('无法放下复制的课程，向左上方调整后仍没有足够空间，请选择其他位置');
+      message.warning(result.conflictName
+        ? `与「${result.conflictName}」时间冲突，整批课程均未粘贴`
+        : '无法粘贴，请确认所有课程的日期都在当前课表范围内');
       return;
     }
     onUpdateRef.current(result.nextSchedules);
@@ -795,6 +790,9 @@ export default function useBatchSelection(
         {/* 批量删除确认弹窗 */}
         <Modal
           open={deleteConfirmVisible}
+          className="editor-modal"
+          centered
+          width={406}
           title="确认批量删除"
           okText="确认删除"
           cancelText="取消"

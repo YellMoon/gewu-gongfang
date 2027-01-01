@@ -10,6 +10,8 @@ import {
 import type { Question } from '../types';
 import { normalizeQuestionType } from '../constants/questionTypes';
 import './QuestionBasket.css';
+import '../layout/EditorDrawer.css';
+import '../layout/EditorModal.css';
 
 export const QUESTION_BASKET_STORAGE_KEY = 'question_basket_ids';
 export const QUESTION_BASKET_SELECTED_STORAGE_KEY = 'question_basket_selected';
@@ -152,6 +154,7 @@ const QuestionBasket: React.FC<{ visible?: boolean }> = ({ visible = true }) => 
 
   const clearAll = () => {
     Modal.confirm({
+      className: 'editor-modal editor-modal--confirm', centered: true, width: 440,
       title: '清空试题篮',
       content: `确定清空试题篮中的 ${ids.length} 道试题？`,
       okText: '清空',
@@ -242,6 +245,7 @@ const QuestionBasket: React.FC<{ visible?: boolean }> = ({ visible = true }) => 
       </button>
 
       <Drawer
+        rootClassName="editor-drawer"
         className="question-basket-drawer"
         title="试题篮"
         placement="right"

@@ -1,5 +1,6 @@
 import React from 'react';
-import { Form, InputNumber } from 'antd';
+import { Form } from 'antd';
+import EditorAmountInput from '../layout/EditorAmountInput';
 import AutoCloseSelect from '../components/AutoCloseSelect';
 import { BillingUnit, Student, StudentAttendanceStatus, StudentCoursePricing } from '../types';
 import { INSTITUTION_UNBOUND_STUDENT_ID } from '../utils/financialDetails';
@@ -19,7 +20,8 @@ interface Props {
 }
 
 export default function ScheduleStudentPricingTable({ pricings, students, billingUnit, hasCourse, feesEditable }: Props) {
-  const unit = Number(billingUnit) === BillingUnit.PER_SESSION ? '元/次' : '元/小时';
+  const isPerSession = Number(billingUnit) === BillingUnit.PER_SESSION;
+  const unit = isPerSession ? '元/次' : '元/小时';
   const names = new Map(students.map(student => [student.id, student.name]));
 
   return (
@@ -30,7 +32,7 @@ export default function ScheduleStudentPricingTable({ pricings, students, billin
         </div>
       ) : (
         <div className="schedule-editor__table-wrap">
-          <table className="schedule-editor__table" aria-label="学生">
+          <table className="schedule-editor__table" aria-label="学生" data-billing-unit={isPerSession ? 'session' : 'hour'}>
             <thead>
               <tr>
                 <th scope="col">学生</th>
@@ -68,11 +70,10 @@ export default function ScheduleStudentPricingTable({ pricings, students, billin
                           noStyle
                           getValueProps={value => ({ value: value === undefined ? pricing[key] ?? 0 : value })}
                         >
-                          <InputNumber
+                          <EditorAmountInput
                             min={0}
-                            controls={false}
+                            unit={unit}
                             readOnly={!feesEditable}
-                            suffix={<span className="schedule-editor__unit" aria-hidden="true">{unit}</span>}
                             title={feesEditable ? undefined : '课程默认费用'}
                             aria-label={`${student} ${key === 'tuition' ? '学费' : '课时费'}（${unit}）`}
                           />

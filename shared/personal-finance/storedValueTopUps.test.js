@@ -51,3 +51,14 @@ test('cloud stores and removes the exact order policy with revision and owner sc
  await repo.createAccount(input);assert.deepEqual(saved.storedValueTopUps,l.accounts[0].storedValueTopUps);await repo.updateAccount({tenantId:'tenant',actor:input.actor,id:'bank',expectedRevision:'4',patch:{storedValueTopUps:null}});assert.equal(saved.storedValueTopUps,undefined);
  target={...target,currency:'USD'};await assert.rejects(repo.createAccount(input),/STORED_VALUE_TOP_UP_ACCOUNT_INVALID/);target=l.accounts[1];missing=true;await assert.rejects(repo.createAccount(input),/ACCOUNT_NOT_FOUND/);missing=false;await assert.rejects(repo.createAccount({...input,account:{...l.accounts[0],type:'wallet'}}),/INPUT_INVALID/);
 });
+
+test('transport cash payments remain expenses when the owner excludes stored value from balance tracking',()=>{
+ const ledger=fixture();
+ ledger.accounts[1].balanceTracking='expense_transit_topups';
+ const view=buildFinanceView(ledger);
+ assert.equal(view.currencyTotals.CNY.consumptionMinor,'4701');
+ assert.equal(view.currencyTotals.CNY.incomeMinor,'0');
+ assert.deepEqual(view.transactions.find(t=>t.id==='discounted').balanceEffects,{bank:'-4700'});
+ const register=require('./assetRegister').buildAssetRegister(ledger);
+ assert.deepEqual(register.accounts.map(a=>a.id),['bank']);
+});

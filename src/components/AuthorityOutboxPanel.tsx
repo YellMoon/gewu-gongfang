@@ -7,8 +7,8 @@ export const PendingChangesPanel: React.FC<{ state: any; onDiscard: (id: string)
   const conflicts = state.items.some((item: any) => item.status === 'conflict');
   return <div className="desktop-sync-content">
     <p className="desktop-sync-explanation">{state.online
-      ? '\u8054\u7f51\u4fee\u6539\u4f1a\u81ea\u52a8\u63d0\u4ea4\u3002\u79bb\u7ebf\u4fee\u6539\u5728\u8fd9\u91cc\u4e00\u6b21\u786e\u8ba4\u3002'
-      : '\u5f53\u524d\u79bb\u7ebf\uff0c\u4fee\u6539\u5df2\u4fdd\u5b58\u5728\u672c\u673a\u3002\u8054\u7f51\u540e\u53ef\u6574\u4f53\u63d0\u4ea4\u3002'}</p>
+      ? '更改会在联网后自动提交。遇到云端版本冲突时，系统会暂停同步。'
+      : '当前离线，更改已保存在本机，恢复联网后会自动同步。'}</p>
     {(state.error || conflicts) && <Alert showIcon type="warning" style={{ marginBottom: 16 }}
       message={state.error ? authorityDraftError(state.error) : '\u5b58\u5728\u51b2\u7a81\uff0c\u81ea\u52a8\u63d0\u4ea4\u5df2\u6682\u505c'}
       description={conflicts ? '\u8bf7\u5148\u5904\u7406\u51b2\u7a81\u3002\u653e\u5f03\u672c\u5730\u66f4\u6539\u540e\uff0c\u53ef\u57fa\u4e8e\u4e91\u7aef\u6700\u65b0\u6570\u636e\u91cd\u65b0\u7f16\u8f91\u3002' : undefined} />}
@@ -20,7 +20,7 @@ export const PendingChangesPanel: React.FC<{ state: any; onDiscard: (id: string)
           <div className="desktop-sync-item-heading"><strong>{index + 1}. {presentation.title}</strong>
             <Tag color={failed ? 'error' : item.status === 'awaiting_confirmation' ? 'gold' : 'processing'}>
               {failed ? '\u9700\u8981\u5904\u7406' : item.status === 'completed' ? '\u9644\u4ef6\u5f85\u6838\u9a8c'
-                : item.status === 'awaiting_confirmation' ? '\u5f85\u63d0\u4ea4' : '\u5df2\u786e\u8ba4\uff0c\u5f85\u5b8c\u6210'}</Tag></div>
+                : item.status === 'awaiting_confirmation' ? '\u5f85\u63d0\u4ea4' : '待完成'}</Tag></div>
           <p>{presentation.summary}</p>
           {!!presentation.details?.length && <details><summary>{'\u67e5\u770b\u66f4\u6539\u5185\u5bb9'}</summary>
             <Descriptions size="small" column={1}>{presentation.details.map((detail: any, index: number) =>
