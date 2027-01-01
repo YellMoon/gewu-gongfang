@@ -89,7 +89,7 @@ function describe(plan,folders){
         for(const c of v.clips) clips.push(v.file+' '+c.ranges.map(r=>r.join('–')+' 秒').join('、')+' → '+clipLabel(c));
       }
       if(clips.length>500) throw changed();
-      books.push({lecture:book.lecture,folder:path.basename(source.folder),sourceFileName:book.file,clips});
+      books.push({...(book.sourceType ? {sourceType:book.sourceType} : {}),lecture:book.lecture,folder:path.basename(source.folder),sourceFileName:book.file,clips});
     }
   }
   if(books.length>512) throw changed();
@@ -150,11 +150,11 @@ function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
       if(new Set(folders.map(f=>f.folder)).size!==folders.length)throw changed();
       const tools=await detect(appRoot);
       if(folders.some(f=>f.videos.length) && !tools.ffmpeg)throw fail('STUDY_LOCAL_FFMPEG_MISSING');
-      const {plan,review}=await run(appRoot,'plan',{folders,codex:tools.loggedIn?tools.codex:null},tools,signal);
+      const {plan,review,proofreading}=await run(appRoot,'plan',{folders,proofread:input.proofread===true,codex:tools.loggedIn?tools.codex:null},tools,signal);
       check(signal);
       const books=describe(plan,folders),id=randomUUID();
       pending={id,plan,tools,expires:Date.now()+ttl};
-      return {id,books,review:Array.isArray(review)?review.filter(r=>typeof r==='string').slice(0,500):[]};
+      return {id,books,proofreading,review:Array.isArray(review)?review.filter(r=>typeof r==='string').slice(0,500):[]};
     },
     async apply(input,signal){
       const job=pending;
@@ -176,7 +176,7 @@ function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
         if(!built || loaded.length!==group.lectures.length) throw changed();
         for(const [i,item] of loaded.entries()){
           const expected=group.lectures[i], target=built.targets[i];
-          if(item.book.file!==expected.file || item.book.sha256!==expected.sha256 || item.book.lecture!==expected.lecture ||
+          if(item.book.sourceType!==expected.sourceType || item.book.file!==expected.file || item.book.sha256!==expected.sha256 || item.book.lecture!==expected.lecture ||
             target.file!==expected.file || JSON.stringify(target.videos)!==JSON.stringify(item.book.videos.map(v=>v.file))) throw changed();
           items.push(item);
         }

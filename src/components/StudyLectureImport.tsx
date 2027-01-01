@@ -4,11 +4,11 @@ import { StudyLocalLecture } from './StudyLocalLecture';
 import { FolderOpenOutlined } from '@ant-design/icons';
 import { describeError, StudyVideoProgress, StudyVideoStatus, uploadStudyVideo } from './StudyManagement';
 
-type Book={id:string;folder:string;sourceFileName:string;lecture:string;videoCount:number;done?:boolean;summary?:string;notes?:string[]};
-const { lectureJob,lectureOwnerCheck } = require('../services/studyLecture.mjs');
+type Book={sourceType?:'topic'|'exam';id:string;folder:string;sourceFileName:string;lecture:string;videoCount:number;done?:boolean;summary?:string;notes?:string[]};
+const { lectureJob,lectureOwnerCheck,solutionIndex } = require('../services/studyLecture.mjs');
 
 type Row = {
-  itemIndex: number; label: string; stem: string; action: 'create' | 'fill' | 'keep' | 'review';
+  fillAnswer?:boolean; fillExplanation?:boolean; itemIndex: number; label: string; stem: string; action: 'create' | 'fill' | 'keep' | 'review';
   position?: object; hasVideo?: boolean; problem?: string; videoProblem?: string; video?: { id: string; file: string }; outcome?: string;
   choices?: {id: string; file: string}[]; selectionReason?: string; duplicateLabel?: string;
 };
@@ -18,10 +18,11 @@ type Job = {
   submit(report: (value: string) => void, upload: (id: string, batch: {batchId: string; id: string; revision: string}) => Promise<unknown>,
     signal: AbortSignal, name: string): Promise<{ added:number; verified:number; checked:number; unverified:number; rows: Row[]; bound: number; failed: number }>;
 };
-const labels = { create: '新增', fill: '补答案', keep: '保留', review: '待核对' };
+const labels = { create: '新增', fill: '补答案或解析', keep: '保留', review: '待核对' };
 const colors = { create: 'blue', fill: 'cyan', keep: 'default', review: 'orange' };
 
 function problemText(e: unknown) {
+  if(e instanceof Error && e.message==='STUDY_LECTURE_PENDING') return '讲义尚未全部核验，已暂停补解析。请继续未完成的任务。';
   const msg = e instanceof Error ? e.message : '';
   if (/STUDY_LECTURE_MANIFEST_INVALID/.test(msg)) return '清单中的文件或题号与讲义不符，请重新生成清单。';
   if (/STUDY_LAN_FILE_CHANGED/.test(msg)) return '文件已变化，请重新生成清单并核对。';
@@ -94,7 +95,28 @@ function LectureDialog({ close }: { close: () => void }) {
     const update=(id:string,patch:Partial<Book>)=>setBooks(prev=>prev.map(b=>b.id===id?{...b,...patch}:b));
     try{
       const checkOwner=lectureOwnerCheck();
-      for(const [index,book] of batchBooks.entries()){
+      const lectures=batchBooks.filter(b=>!b.sourceType);
+      const extras=batchBooks.filter(b=>b.sourceType);
+      const queue=[...lectures,...extras];
+      const indexByQuestion=extras.length>1 && extras.some(b=>!b.done) ? solutionIndex() : undefined;
+      let incomplete=false;
+      for(const [index,book] of queue.entries()){
+        if(index===lectures.length) {
+          if(incomplete) throw new Error('STUDY_LECTURE_PENDING');
+          if(indexByQuestion) {
+            for(const other of extras) {
+              if(controller.signal.aborted) throw new Error('STUDY_LAN_CANCELLED');
+              checkOwner();
+              setStage('正在检查同题解析是否一致 · '+other.sourceFileName);
+              const folder=await lan.lecture(other.id);
+              if(!folder) throw new Error('STUDY_LECTURE_MANIFEST_INVALID');
+              try {
+                if(folder.sourceType!==other.sourceType) throw new Error('STUDY_LECTURE_MANIFEST_INVALID');
+                await lectureJob(folder,{solutionIndex:indexByQuestion,collectOnly:true}).prepare();
+              } finally { await lan.discard(folder.batchId).catch(()=>undefined); }
+            }
+          }
+        }
         if(book.done)continue;
         if(controller.signal.aborted) throw new Error('STUDY_LAN_CANCELLED');
         checkOwner();
@@ -108,18 +130,24 @@ function LectureDialog({ close }: { close: () => void }) {
           batch=folder.batchId;
           checkOwner();
           if(controller.signal.aborted) throw new Error('STUDY_LAN_CANCELLED');
-          const task:Job=lectureJob(folder);
+          if(folder.sourceType!==book.sourceType) throw new Error('STUDY_LECTURE_MANIFEST_INVALID');
+          const task:Job=lectureJob(folder,{solutionIndex:indexByQuestion});
           stageFor('正在与云端题库核对');
           const plan=await task.prepare();
           const result=await task.submit(stageFor,
             (id,clip)=>uploadStudyVideo(id,false,controller.signal,setProgress,clip),controller.signal,book.lecture);
           const problems=result.rows.filter(r=>review(r));
           const count=(action:Row['action'])=>result.rows.filter(r=>r.action===action).length;
-          const summary='新增 '+count('create')+'，补答案 '+count('fill')+'，保留 '+count('keep')+
-            '，归属已核验 '+result.verified+'（新增 '+result.added+'），绑定视频 '+result.bound+
+          const answers=result.rows.filter(r=>r.action==='fill' && (r.fillAnswer || !r.fillExplanation)).length;
+          const explanations=result.rows.filter(r=>r.action==='fill' && r.fillExplanation && r.outcome!=='完工核验未通过').length;
+          if(!book.sourceType && result.unverified) incomplete=true;
+          const summary=(book.sourceType ? '补解析 '+explanations+'，已核验 '+result.checked :
+            '新增 '+count('create')+'，补答案 '+answers+'，补解析 '+explanations+'，保留 '+count('keep')+
+            '，归属已核验 '+result.verified+'（新增 '+result.added+'），绑定视频 '+result.bound)+
             (problems.length?'，待核对 '+problems.length:'')+(result.unverified?'，完工核验未通过 '+result.unverified:'')+(result.failed?'，未完成 '+result.failed:'');
           update(book.id,{done:!result.failed && !result.unverified,summary,notes:[...problems.map(r=>r.label+' · '+(r.problem || r.videoProblem || r.outcome)+' · '+r.stem.slice(0,45)),...plan.warnings]});
         } catch(e){
+          if(!book.sourceType) incomplete=true;
           update(book.id,{summary:problemText(e),done:false});
           if(controller.signal.aborted || (e instanceof Error && /STUDY_ADMIN_REQUIRED|ONLINE_DESKTOP_SESSION_REQUIRED/.test(e.message)))throw e;
         } finally {
@@ -214,10 +242,10 @@ function LectureDialog({ close }: { close: () => void }) {
         {name && <Typography.Text>{name}</Typography.Text>}
       </Space>
       {books.length>0 && <>
-        <Typography.Text>共 {books.length} 份讲义，{books.reduce((n,b)=>n+b.videoCount,0)} 个视频。按清单顺序逐份入库，保留原有视频和答案。</Typography.Text>
+        <Typography.Text>共 {books.length} 份资料，{books.reduce((n,b)=>n+b.videoCount,0)} 个视频。先处理讲义，再用题集和试卷补解析。原有答案、解析和视频都会保留。</Typography.Text>
         <Table<Book> size="small" dataSource={books} rowKey="id" pagination={{pageSize:6,showSizeChanger:false,hideOnSinglePage:true}}
           scroll={{x:680,y:270}} columns={[
-            {title:'讲义归属',width:300,render:(_,b)=><><strong>{b.lecture}</strong><br/><Typography.Text type="secondary">{b.folder} / {b.sourceFileName}</Typography.Text></>},
+            {title:'讲义归属',width:300,render:(_,b)=><><strong>{b.lecture}</strong>{b.sourceType && <Tag color="cyan">仅补解析</Tag>}<br/><Typography.Text type="secondary">{b.folder} / {b.sourceFileName}</Typography.Text></>},
             {title:'视频',dataIndex:'videoCount',width:60},
             {title:'处理结果',render:(_,b)=><>{b.summary || '待导入'}{!!b.notes?.length && <details><summary>查看明细（{b.notes.length}）</summary>
               <div style={{maxHeight:140,overflowY:'auto'}}>{b.notes.map((n,i)=><div key={i}>{n}</div>)}</div></details>}</>},
@@ -238,13 +266,14 @@ function LectureDialog({ close }: { close: () => void }) {
         {(rows.length>0 || books.length>0) && <Button size="small" onClick={()=>active.current?.abort()}>停止后续处理</Button>}</Space>}
       {progress && <StudyVideoStatus value={progress} />}
       {error && <Alert type="error" message={error} showIcon />}
+      {warnings.some(w=>w.startsWith('文字校对 ·')) && <Typography.Text>{warnings.find(w=>w.startsWith('文字校对 ·'))}</Typography.Text>}
       {warnings.length>0 && <details><summary>处理记录与文件提示（{warnings.length}）</summary>
         <div style={{maxHeight:110,overflowY:'auto'}}>{warnings.map((w,i)=><div key={i}>{w}</div>)}</div></details>}
       {report && <Alert showIcon type={retry?'warning':'success'} message={report} description={tagReport} />}
       {!!rows.length && <>
         <Space wrap>
           <strong>共 {rows.length} 题</strong>
-          {(Object.keys(labels) as Row['action'][]).map(a=><Tag key={a} color={colors[a]}>{labels[a]} {rows.filter(r=>r.action===a && !r.duplicateLabel).length}</Tag>)}
+          {(Object.keys(labels) as Row['action'][]).map(a=><Tag key={a} color={colors[a]}>{a==='fill' && !rows.some(r=>r.fillExplanation)?'补答案':labels[a]} {rows.filter(r=>r.action===a && !r.duplicateLabel).length}</Tag>)}
           {rows.some(r=>r.duplicateLabel) && <Tag>合并重复 {rows.filter(r=>r.duplicateLabel).length}</Tag>}
           {!report && <span>可绑定 {videos} 个视频</span>}
           <Button type="link" size="small" onClick={()=>setReviewOnly(!reviewOnly)}>{reviewOnly?'显示全部':'只看需核对项'}</Button>
@@ -253,7 +282,7 @@ function LectureDialog({ close }: { close: () => void }) {
           scroll={{x:735,y:'clamp(110px, calc(100vh - 495px), 37vh)'}} pagination={{pageSize:10,showSizeChanger:false,hideOnSinglePage:true}} columns={[
             {title:'讲义编号',dataIndex:'label',width:88},
             {title:'题干',dataIndex:'stem',ellipsis:true},
-            {title:'题库处理',width:178,render:(_,r)=>r.duplicateLabel?'与'+r.duplicateLabel+'合并':<><Tag color={colors[r.action]}>{labels[r.action]}</Tag>{r.problem}</>},
+            {title:'题库处理',width:178,render:(_,r)=>r.duplicateLabel?'与'+r.duplicateLabel+'合并':<><Tag color={colors[r.action]}>{r.action==='fill' ? r.fillExplanation ? r.fillAnswer?'补答案和解析':'补解析' : '补答案' : labels[r.action]}</Tag>{r.problem}</>},
             {title:'讲解视频',width:240,render:(_,r)=><div style={{overflowWrap:'anywhere'}}>{r.choices && !report && !retry && !r.hasVideo && r.action!=='review' ?
                 <select aria-label={r.label+'选择视频'} value={r.video?.id || ''} disabled={busy} style={{width:'100%',font:'inherit'}}
                   onChange={e=>{

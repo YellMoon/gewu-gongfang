@@ -118,9 +118,37 @@ export function lectureOwnerCheck(session=readDesktopAuthorizationSession) {
   };
 }
 
+// Inspect all selected companion papers before the first fill. Keep only a
+// digest per bank ID; don't retain several books' raw Word bytes at once.
+async function solutionDigest(c) {
+  const section = c.rich_content?.sections;
+  const body = [section?.answer || c.answer, section?.analysis || c.explanation || c.analysis,
+    (section?.subQuestions || []).map(q=>[q.answer,q.analysis])];
+  const bytes = new TextEncoder().encode(JSON.stringify(body, (name,value) => {
+    if (['id','sourceId','assetId','sourceFormat','conversionStatus'].includes(name)) return undefined;
+    return value;
+  }));
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), n=>n.toString(16).padStart(2,'0')).join('');
+}
+
+export function solutionIndex() {
+  const seen = new Map();
+  return {
+    reject(id) { seen.set(id,null); },
+    async collect(id,candidate) {
+      const value = await solutionDigest(candidate);
+      seen.set(id, !seen.has(id) || seen.get(id)===value ? value : null);
+    },
+    async accepts(id,candidate) { return seen.get(id) === await solutionDigest(candidate); },
+  };
+}
+
 export function lectureJob(folder, deps={}) {
   const session = deps.session || readDesktopAuthorizationSession;
   const ensure=lectureOwnerCheck(session);
+  const solutionsOnly = ['topic','exam'].includes(folder.sourceType);
+  const sourceFlags = solutionsOnly ? {studySolutionsOnly:true} : {};
   let parsed, rows, subset, pending, archive, applied = false, uploading = false;
   const bound = new Set();
   let receipt, title, candidates;
@@ -147,10 +175,30 @@ export function lectureJob(folder, deps={}) {
   async function prepare() {
     if (rows) throw invalid();
     const {sourceFileName,bytes} = folder;
-    parsed = await client.parseFromWord({sourceType:'lecture',sourceFileName,bytes});
+    parsed = await client.parseFromWord({sourceType:solutionsOnly ? folder.sourceType : 'lecture',sourceFileName,bytes});
     candidates=parsed.candidates;
-    const matches = await post('preview',{candidates});
-    const plan = planRows(folder,parsed.candidates,matches);
+    if (!candidates.length) throw invalid();
+    const matches = checkMatches(await post('preview',{candidates,...sourceFlags}),candidates.length,false);
+    let plan;
+    if (solutionsOnly) {
+      if (folder.videos?.length || folder.questions?.length) throw invalid();
+      const planned=[];
+      for (const [i,match] of matches.entries()) {
+        const c=candidates[i].candidate;
+        const r={...match,label:c.number!=null?'第'+c.number+'题':'条目 '+(i+1),stem:normalized(c.stem).slice(0,200)};
+        if (deps.collectOnly && match.conflictQuestionId) deps.solutionIndex.reject(match.conflictQuestionId);
+        if (match.action==='create' || (match.action==='fill' && (!match.fillExplanation || match.fillAnswer))) {
+          r.action='review'; r.problem='辅助资料只能为已入库的同题补解析';
+        } else if (match.action==='fill' && deps.solutionIndex) {
+          if (deps.collectOnly) await deps.solutionIndex.collect(match.questionId,c);
+          else if (!await deps.solutionIndex.accepts(match.questionId,c)) {
+            r.action='review'; r.problem='同一题有多份不同解析或资料已变化，未自动选择';
+          }
+        }
+        planned.push(r);
+      }
+      plan={rows:planned,warnings:[...(folder.warnings||[])]};
+    } else plan=planRows(folder,parsed.candidates,matches);
     rows = plan.rows;
     pending = rows.filter(changes).map(row=>row.itemIndex);
     if (pending.length) {
@@ -160,7 +208,7 @@ export function lectureJob(folder, deps={}) {
     return plan;
   }
   async function submit(progress,upload,stop,name) {
-    if (!rows || uploading) throw invalid();
+    if (!rows || uploading || deps.collectOnly) throw invalid();
     const requested=(name ?? folder.lecture ?? folder.sourceFileName?.replace(/\.docx$/i,'') ?? '').trim().normalize('NFC');
     if (rows.some(row=>row.position) && (!requested || requested.length>240 || /[\\/\x00-\x1f]/.test(requested) ||
         (title && requested!==title))) throw new Error('STUDY_LECTURE_TITLE_INVALID');
@@ -198,7 +246,7 @@ export function lectureJob(folder, deps={}) {
           try {
             archive = await client.createFromParsed({sourceType:'lecture',sourceFileName:folder.sourceFileName,bytes:folder.bytes,
               sourceMimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-              parsed:subset,metadata:{studyLecture:true}},{awaitArchive,checkpoint});
+              parsed:subset,metadata:{studyLecture:true,...sourceFlags,...(solutionsOnly ? {importFormat:folder.sourceType,studySolutionTargets:pending.map(i=>rows[i].questionId)} : {})}},{awaitArchive,checkpoint});
           } catch (e) { if (e.task) archive=e.task; throw e; }
         } else if (archive.mediaStorageState!=='verified') await client.resumeMedia(archive,subset,{awaitArchive,checkpoint});
         const deadline = Date.now()+15*60*1000;
@@ -212,13 +260,16 @@ export function lectureJob(folder, deps={}) {
         }
         if (archive.sourceStorageState!=='verified' || archive.mediaStorageState!=='verified') throw new Error('STUDY_LECTURE_ARCHIVE');
         checkpoint();
-        progress('正在复查重复题和答案');
+        progress('正在复查重复题、答案与解析');
         if (archive.status==='candidates_ready') archive=await client.prepareDrafts(archive.taskId);
         checkpoint();
         const result = checkMatches(await post('apply',{taskId:archive.taskId}),pending.length,true);
         rows = rows.map(row=>({...row}));
         result.forEach((match,i)=>{
           const index=pending[i];
+          if (solutionsOnly && (match.action==='create' ||
+              (match.action==='fill' && (!match.fillExplanation || match.fillAnswer)) ||
+              (match.action!=='review' && match.questionId!==rows[index].questionId))) throw invalid();
           rows[index]={...rows[index],...match,itemIndex:index};
         });
         subset=null;
@@ -262,15 +313,15 @@ export function lectureJob(folder, deps={}) {
       // that the expected media and all positions still belong to this question.
       checkpoint();
       const expected=new Map(placementRows(rows,title).map(v=>[v.questionId,v.placements]));
-      const checked=rows.filter(r=>r.action!=='review' && r.position);
+      const checked=rows.filter(r=>r.action!=='review' && (solutionsOnly || r.position));
       let unverified=0,verified=0;
       if(checked.length){
-        progress('正在回读题目、讲义归属和视频绑定');
-        const proof=checkMatches(await post('preview',{verify:true,
+        progress(solutionsOnly?'正在回读题目与解析':'正在回读题目、解析、讲义归属和视频绑定');
+        const proof=checkMatches(await post('preview',{verify:true,...sourceFlags,
           candidates:checked.map(row=>candidates[row.itemIndex])}),checked.length,false);
         checkpoint();
         for (const [i,row] of checked.entries()){
-          const fresh=proof[i],labels=expected.get(row.questionId);
+          const fresh=proof[i],labels=solutionsOnly ? [] : expected.get(row.questionId);
           const ok=fresh.action==='keep' && fresh.questionId===row.questionId &&
             labels?.every(p=>fresh.lecturePlacements?.some(q=>q.lecture===p.lecture && key(p)===key(q) && p.group===q.group)) &&
             (!row.hasVideo || fresh.hasVideo) &&

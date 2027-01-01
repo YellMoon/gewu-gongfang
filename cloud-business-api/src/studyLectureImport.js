@@ -6,6 +6,7 @@ const { desktopCandidateRows } = require('./questionImportTaskRepository');
 const { failure } = require('./studyAccounts');
 const { revision } = require('./studyLectureMatch');
 const { placementList } = require('./studyLecturePlacements');
+const { hasExplanation, mergeLectureQuestion } = require('./studyLectureMerge');
 
 function review(itemIndex,problem) { return {itemIndex,action:'review',problem}; }
 function info(row) {
@@ -37,9 +38,26 @@ function describe(row) {
 }
 function incoming(item) {
   const c=item.candidate;
-  return {...c,subject:c.subject?.trim() || '物理',content:c.stem};
+  const value={...c,subject:c.subject?.trim() || '物理',content:c.stem,explanation:c.explanation ?? c.analysis};
+  // Ignore explicit placeholders, but keep image/formula answers even when
+  // their text projection has no other content. Never alter an existing row.
+  const text=String(value.explanation || '').replace(/\s+/gu,'');
+  if (/^(?:【解析】|解析[：:])?(?:略|解析略|解析省略|暂无解析|无解析|详见参考答案|答案略)[。.]?$/u.test(text)) {
+    const rich=value.rich_content;
+    if (!/"type":"(?:image|formula|formulaBlock|table)"/.test(JSON.stringify(rich?.sections?.analysis))) {
+      value.explanation=value.analysis=null;
+      if (rich) value.rich_content={...rich,sections:{...rich.sections,analysis:{type:'doc',content:[]}}};
+    }
+  }
+  return value;
 }
-function planLecture(items,bank) {
+function acceptable(validation, value) {
+  if (validation?.status==='accepted' && !validation.codes?.length) return true;
+  // An explanation-only source can complete a known question, never create one.
+  return validation?.status==='warning' && validation.codes?.length===1 &&
+    validation.codes[0]==='missing_answer' && hasExplanation(value);
+}
+function planLecture(items,bank,solutionsOnly=false) {
   const records=bank.map(describe);
   const pending=items.map(item=>describe(incoming(item)));
   const occurrences=new Map();
@@ -51,52 +69,56 @@ function planLecture(items,bank) {
     const {itemIndex,validation,status}=item;
     const d=pending[index], value=d.row;
     const check=problem=>review(itemIndex,problem);
+    if (!value.rich_content && (value.sub_questions?.length || value.subQuestions?.length))
+      return check('旧格式小题缺少完整结构，请核对');
     if (value.lecture_needs_review || validation?.codes?.includes('lecture_needs_review'))
       return check('手打序号可能属于知识点，已保留批注答案，请核对题目范围。');
     if (status==='rejected') return check(validation?.studyReview || '题目结构需核对');
-    if (validation?.status!=='accepted' || validation?.codes?.length) {
+    if (!acceptable(validation,value)) {
       if (validation?.codes?.includes('symbol_needs_review')) return check('有未识别的 Symbol 或特殊字体字符，请核对原讲义');
       if (validation?.codes?.includes('drawing_needs_review')) return check('Word 组合图未转出，请用安装了 Word 的电脑重新导入或将该图另存为图片');
       return check(validation?.codes?.includes('formula_needs_review') ? '公式转换需核对' : '题干、答案或选项需核对');
     }
-    if (!value.stem?.trim() || !value.answer?.trim() || value.subject.length>128) return check('题干、答案或科目需核对');
+    if (!value.stem?.trim() || value.subject.length>128) return check('题干或科目需核对');
+    if ((solutionsOnly || !value.answer?.trim()) && !hasExplanation(value)) return check('资料中缺少可用解析');
+    const hits=records.filter(other=>other.key===d.key);
+    // A conflict blocks other companion books for the same question. Keep
+    // this ID separate from a writable target or a verified match.
+    const conflict=problem=>solutionsOnly && hits.length===1 && hits[0].row.status==='published'
+      ? {...check(problem),conflictQuestionId:hits[0].row.id} : check(problem);
     const group=occurrences.get(d.key);
     if (group.length>1) {
       const first=group[0], original=pending[first].row;
       const identical=group.every(i=>{
         const row=items[i], next=pending[i].row;
-        if (row.status==='rejected' || row.validation?.status!=='accepted' || row.validation?.codes?.length ||
-            !next.answer?.trim() || next.lecture_needs_review) return false;
+        if (row.status==='rejected' || !acceptable(row.validation,next) || next.lecture_needs_review) return false;
         const diff=mergeQuestion(original,next);
         return !diff.conflicts.length && !diff.filled.length && !mergeQuestion(next,original).filled.length;
       });
-      if (!identical) return check('讲义内有重复试题，答案或解析不一致，请核对');
+      if (!identical) return conflict('讲义内有重复试题，答案或解析不一致，请核对');
       if (first!==index) return {...check('题干与答案相同，随首次出现的题目处理'),duplicateOf:items[first].itemIndex};
     }
-    const hits=records.filter(other=>other.key===d.key);
     if (hits.length>1) return check('题库内有多道相同试题');
     if (!hits.length) {
       if (status==='submitted') return check('已提交试题发生变化');
       if (records.some(other=>other.row.subject===value.subject && (other.stem===d.stem ||
           (d.text && d.text===other.text) || close(d.fingerprint,other.fingerprint)))) return check('题库内有相似试题，请核对题干、图示及选项');
+      if (solutionsOnly) return check('题库中没有完全匹配的题目，未新增');
+      if (!value.answer?.trim()) return check('新题缺少答案，请核对');
       return {itemIndex,action:'create'};
     }
     const prior=hits[0].row;
     if (prior.status!=='published') return check('已有未发布试题');
     if (status==='submitted' && validation.studyQuestionId!==prior.id) return check('已提交试题发生变化');
-    const {conflicts,filled}=mergeQuestion(prior,value);
-    if (conflicts.some(field=>field.endsWith('answer'))) return check('已有答案与讲义不一致');
-    const fill=filled.some(field=>field.endsWith('answer'));
-    if (fill && (status==='submitted' || (prior.answer?.trim() && filled.includes('answer'))))
-      return check('原题答案已更新，请核对');
-    if (fill && !value.rich_content && prior.rich_content) return check('原题为富文本，请核对答案格式');
-    if (fill && value.rich_content && !prior.rich_content && /"type":"(?:image|formula|formulaBlock|table|subscript|superscript)"/.test(JSON.stringify(value.rich_content.sections.answer)))
-      return check('原题为纯文本，请核对答案格式');
-    return {itemIndex,action:fill?'fill':'keep',...info(prior)};
+    const merged=mergeLectureQuestion(prior,value,solutionsOnly);
+    if (merged.problem) return conflict(merged.problem);
+    if (!merged.filled.length) return {itemIndex,action:'keep',...info(prior)};
+    if (status==='submitted') return check('原题答案或解析已更新，请核对');
+    return {itemIndex,action:'fill',fillAnswer:merged.fillAnswer,fillExplanation:merged.fillExplanation,...info(prior)};
   });
 }
 async function readBank(query,tenantId) {
-  return (await query(`SELECT q.id,q.subject,q.status,c.stem,c.options_json AS options,c.answer,c.rich_content_json AS rich_content,
+  return (await query(`SELECT q.id,q.subject,q.status,c.stem,c.options_json AS options,c.answer,c.explanation,c.rich_content_json AS rich_content,
       c.updated_at::text AS content_version,coalesce(v.video_revision,0)::text AS video_revision,v.video_key IS NOT NULL AS has_video
     FROM business.questions q JOIN business.question_contents c ON c.question_id=q.id AND c.tenant_id=q.tenant_id
     LEFT JOIN business.study_questions v ON v.tenant_id=q.tenant_id AND v.question_id=q.id
@@ -127,7 +149,7 @@ async function verifyMatches(query,tenantId,matches) {
   }
 }
 
-async function previewLecture({query,tenantId,candidates,verify=false}) {
+async function previewLecture({query,tenantId,candidates,verify=false,studySolutionsOnly=false}) {
   if (!Array.isArray(candidates) || !candidates.length || candidates.length>500) throw failure(400,'每批可预览 1 至 500 道题');
   const items=[],matches=[];
   for (const [itemIndex,item] of candidates.entries()) {
@@ -137,7 +159,7 @@ async function previewLecture({query,tenantId,candidates,verify=false}) {
       items.push({...row,itemIndex});
     } catch { matches[itemIndex]=review(itemIndex,'题目结构或媒体引用需核对'); }
   }
-  for (const match of planLecture(items,await readBank(query,tenantId))) matches[match.itemIndex]=match;
+  for (const match of planLecture(items,await readBank(query,tenantId),studySolutionsOnly)) matches[match.itemIndex]=match;
   if (verify===true) await verifyMatches(query,tenantId,matches);
   return matches;
 }
@@ -165,16 +187,12 @@ async function lectureStatus({query,tenantId,actor,taskId}) {
   }
   return task;
 }
-function questionFor(item,taskId,action) {
+function questionFor(item,taskId) {
   const c=incoming(item);
-  // The existing schema requires an integer difficulty. No inferred coefficient,
-  // taxonomy or explanation is assigned to a new lecture question.
-  let richContent=c.rich_content || null;
-  if (richContent && action==='fill') {
-    richContent={...richContent,sections:{...richContent.sections,analysis:{type:'doc',content:[]}}};
-  }
+  // The locked merge, not the client, decides which fields can change.
+  const richContent=c.rich_content || null;
   return {id:'question_'+randomUUID(),subject:c.subject,questionType:c.type,difficulty:3,status:'published',
-    stem:c.stem.trim(),answer:c.answer.trim(),explanation:action==='fill'?null:c.explanation?.trim()||null,
+    stem:c.stem.trim(),answer:c.answer?.trim()||null,explanation:c.explanation?.trim()||null,
     options:c.options||[],richContent,taxonomy:{knowledgePointIds:[],modelPointIds:[],taxonomyIds:{}},
     hasFormula:Boolean(c.has_formula),metadata:{has_image:Boolean(c.has_image)},
     importBinding:{taskId,itemId:item.itemId,itemIndex:item.itemIndex,contentHash:item.contentHash}};
@@ -185,7 +203,12 @@ async function applyLecture({query,tenantId,actor,taskId,create}) {
   // authenticated owner's verified originals and media, never a client decision.
   await query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [tenantId+':question-import']);
   const items=(await query(`SELECT i.item_id AS "itemId",i.item_index AS "itemIndex",i.content_hash AS "contentHash",
-      i.candidate_json AS candidate,i.validation_json AS validation,i.status
+      i.candidate_json AS candidate,i.validation_json AS validation,i.status,
+      t.metadata_json->'studySolutionsOnly' AS "solutionsOnly",t.metadata_json->>'importFormat' AS "importFormat",
+      t.metadata_json ? 'studySolutionTargets' AS "hasTargets",
+      CASE WHEN jsonb_typeof(t.metadata_json->'studySolutionTargets')='array'
+        THEN jsonb_array_length(t.metadata_json->'studySolutionTargets') END AS "targetCount",
+      t.metadata_json->'studySolutionTargets'->i.item_index AS "solutionTarget"
     FROM business.question_import_tasks t JOIN business.question_import_items i ON i.import_task_id=t.task_id
     JOIN business.import_source_objects s ON s.import_task_id=t.task_id AND s.storage_state='verified'
     WHERE t.tenant_id=$1 AND t.account_id=$2 AND t.task_id=$3 AND t.source_type='lecture'
@@ -195,15 +218,29 @@ async function applyLecture({query,tenantId,actor,taskId,create}) {
     ORDER BY i.item_index FOR UPDATE OF i,t`,[tenantId,actor.accountId,taskId])).rows;
   if (!items.length || items.length>500) throw failure(409,'请先完成讲义和图片归档并准备导入');
   const bank=await readBank(query,tenantId);
-  const matches=planLecture(items,bank);
+  // Only trusted metadata on the archived task can select the apply mode.
+  const {solutionsOnly,importFormat,hasTargets,targetCount}=items[0];
+  if ((solutionsOnly!=null && typeof solutionsOnly!=='boolean') ||
+      ((hasTargets || ['exam','topic'].includes(importFormat)) && solutionsOnly!==true)) throw failure(409,'解析来源标记无效，请重新预览');
+  const matches=planLecture(items,bank,solutionsOnly===true);
+  // Check the entire archived subset before the first write. A newly
+  // inserted question can have the same content but a different ID.
+  if (solutionsOnly && (targetCount!==items.length || matches.some((match,index)=>{
+    const {itemIndex,solutionTarget}=items[index];
+    const id=match.questionId ?? match.conflictQuestionId;
+    return itemIndex!==index || typeof solutionTarget!=='string' || !solutionTarget.trim() ||
+      (id!=null && id!==solutionTarget);
+  }))) throw failure(409,'待补解析的试题已变化，请重新预览');
   const changed=[];
   for (const [index,match] of matches.entries()) {
     if (match.action!=='create' && match.action!=='fill') continue;
     const item=items[index];
     if (item.status!=='draft_prepared') throw failure(409,'导入任务已更新，请重新预览');
     const prior=bank.find(row=>row.id===match.questionId);
-    const result=await create(questionFor(item,taskId,match.action),{
-      id:prior?.id,key:identityKey(incoming(item)),version:prior?.content_version
+    if (solutionsOnly && (!prior || !match.fillExplanation || match.fillAnswer)) throw failure(409,'解析来源只能补充已有题目的解析');
+    const result=await create(questionFor(item,taskId),{
+      id:prior?.id,key:identityKey(incoming(item)),version:prior?.content_version,
+      solutionsOnly:solutionsOnly===true,fillAnswer:match.fillAnswer,fillExplanation:match.fillExplanation
     });
     changed.push({item:item.itemId,id:result.id});
     match.questionId=result.id;

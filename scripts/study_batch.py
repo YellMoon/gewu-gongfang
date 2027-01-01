@@ -90,6 +90,24 @@ def file_in(root, name, suffix):
     return path
 
 
+def source_type(root, name):
+    from study_solution_source import classify_source
+    return classify_source(file_in(root, name, ".docx"))
+
+
+def solution_book(root, name, kind):
+    from study_solution_source import validate_source
+    ensure(kind in ("exam", "topic"), "无效解析来源。")
+    ensure(isinstance(name, str) and "/" not in name and not name.startswith("~$"), "请选择目录内的 Word 正文。")
+    doc = file_in(root, name, ".docx")
+    ensure(doc.stat().st_size <= 64 * 1024**2, "单份解析资料超过 64 MiB。")
+    before = video.identity(doc)
+    validate_source(doc, kind)
+    result = dict(file=name, lecture=title_for(doc), sha256=video.sha256(doc), sourceType=kind, videos=[], sources=[])
+    ensure(video.identity(doc) == before, "读取时解析资料发生变化。")
+    return result
+
+
 def book(root, name):
     ensure(isinstance(name, str) and "/" not in name and not name.startswith("~$"), "请选择目录内的 DOCX 正文。")
     doc = file_in(root, name, ".docx")
@@ -197,8 +215,13 @@ def scan(root, questions=False):
         if path.name.startswith(("~$", ".")):
             continue
         if path.suffix.lower() == ".docx":
-            names.append(path.name)
             try:
+                kind = source_type(root, path.name)
+                if kind in ("topic", "exam"):
+                    drafts[path.name] = solution_book(root, path.name, kind)
+                    summaries.append(dict(file=path.name, sourceType=kind, solutionsOnly=True))
+                    continue
+                names.append(path.name)
                 sha, rows, warnings = book(root, path.name)
                 docs[path.name] = rows
                 saved = previous.get(path.name, {})
@@ -329,13 +352,17 @@ def prepare(root, books, assigned, sources):
     old = current_digest(root)
 
     for item in books:
-        schema(item, ("file", "lecture", "sha256"), ("videos", "sources"))
+        schema(item, ("file", "lecture", "sha256"), ("videos", "sources", "sourceType"))
         name, title = item["file"], item["lecture"]
         ensure(isinstance(title, str) and title and len(title.encode("utf-16-le")) <= 480
                and title == title.strip() and title not in (".", "..") and not re.match("[A-Za-z]:", title)
                and not re.search(r"[\\/\x00-\x1f\x7f-\x9f\u2028\u2029]", title),
                "请填写完整的讲义与专题名称，最多 240 字。")
-        sha, rows, _ = book(root, name)
+        kind = item.get("sourceType", "lecture")
+        if kind != "lecture":
+            sha = solution_book(root, name, kind)["sha256"]
+        else:
+            sha, rows, _ = book(root, name)
         ensure(sha == item["sha256"], f"讲义内容已变化，请重新匹配 {name}")
         ensure(fold(name) not in used, f"同一讲义只应出现一次 {name}")
         used.add(fold(name))
@@ -344,6 +371,10 @@ def prepare(root, books, assigned, sources):
         manifest["lectures"].append(dict(file=name, lecture=title, sha256=sha, videos=clips))
         items, recordings = item.get("videos", []), item.get("sources", [])
         ensure(isinstance(items, list) and isinstance(recordings, list), "videos 和 sources 应为数组。")
+        if kind != "lecture":
+            ensure(not items and not recordings, "题集和试卷仅用于补解析，不能绑定视频。")
+            manifest["lectures"][-1]["sourceType"] = kind
+            continue
         numbers = set()
 
         def assign(target, q, fingerprint):
@@ -471,7 +502,22 @@ def main(argv=None):
         folder, report = scan(root, args.questions)
         draft["folders"].append(folder)
         details.append(report)
-    return draft if args.draft else dict(draft=draft, details=details)
+    if args.draft:
+        return draft
+    # Also check command-line Skill runs. The local scanner never calls a model.
+    from study_proofread import Proofreader
+    from study_solution_source import read_questions
+    checker = Proofreader()
+    for folder in draft["folders"]:
+        for document in folder["lectures"]:
+            try:
+                file = file_in(Path(folder["folder"]), document["file"], ".docx")
+                rows = read_questions(file, document.get("sourceType", "lecture"))
+                ensure(video.sha256(file) == document["sha256"], "文件发生变化。")
+                checker.check(document["file"], rows)
+            except ERRORS:
+                checker.report["truncated"] = True
+    return dict(draft=draft, details=details, proofreading=checker.report)
 
 
 if __name__ == "__main__":

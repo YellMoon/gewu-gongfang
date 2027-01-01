@@ -29,7 +29,9 @@ function legacyIdentity(value) {
   // UTF-8: legacy scientific markup must not lose mathematical distinctions.
   return clean(String(value ?? '').replace(/<[^>]*\bdata-latex=["']([^"']+)["'][^>]*>/gi, (_, latex) => `<formula>${latex}</formula>`)
     .replace(/<img\b[^>]*src=["']([^"']+)["'][^>]*>/gi, (_, src) => `<image>${src.match(/[0-9a-f]{64}/i)?.[0] || src}</image>`)
-    .replace(/<(?!\/?(?:image|formula|sup|sub|table|tr|td|th)\b)[^>]*>/g, '').replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
+    // A comparison like x<3 and y>5 is not a tag. Strip only known
+    // presentation markup, with actual attribute assignments.
+    .replace(/<\/?(?:p|br|div|span|strong|b|em|i|u|s|font|small|big|a|ul|ol|li|center|blockquote|h[1-6])(?:\s+[\w:-]+\s*=\s*(?:"[^"<>]*"|'[^'<>]*'|[^\s"'=<>]+))*\s*\/?>/gi, '').replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
 }
 
 function questionIdentity(question) {
@@ -39,7 +41,7 @@ function questionIdentity(question) {
   const options = rich?.options?.length ? rich.options.map((option, index) => [option.label || String.fromCharCode(65 + index), nodeIdentity(option.content)])
     : (question.options || []).map((option, index) => [option.label || String.fromCharCode(65 + index), legacyIdentity(typeof option === 'string' ? option : option.content ?? option.text)]);
   const subQuestions = rich ? (rich.subQuestions || []).map(item => nodeIdentity(item.content))
-    : (question.subQuestions || []).map(item => legacyIdentity(item.content ?? item.stem));
+    : (question.subQuestions ?? question.sub_questions ?? []).map(item => legacyIdentity(typeof item === 'string' ? item : item.content ?? item.stem ?? item.text));
   return { subject: question.subject || '', stem, options, subQuestions };
 }
 

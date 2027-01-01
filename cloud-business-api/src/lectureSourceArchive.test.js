@@ -192,6 +192,10 @@ async function verify(db, bytes, fixture) {
   await assert.rejects(restoreSourceArchive({...source,sourceSha256:'0'.repeat(64)}, ({objectId}) => objects.get(objectId)), /INPUT_INVALID/);
   assert.throws(() => prepareSourceArchive({...original, sourceBytes:128*MiB+1},crypto.randomUUID), /INPUT_INVALID/);
   assert.throws(() => prepareSourceArchive({...original, sourceType:'exam'},crypto.randomUUID), /INPUT_INVALID/);
+  for (const importFormat of ['exam','topic']) {
+    const supplementary = prepareSourceArchive({...original,metadata:{...original.metadata,studySolutionsOnly:true,studySolutionTargets:['question_prior'],importFormat}},crypto.randomUUID);
+    assert.equal(supplementary.manifestHash,row.expected_sha256);
+  }
   const parts = original.metadata.sourceArchive.parts;
   const maximum = Array.from({length:64},(_,i)=>({...parts[0],objectId:original.storage.objectId+'_p'+i}));
   assert.equal(prepareSourceArchive({...original,sourceBytes:128*MiB,

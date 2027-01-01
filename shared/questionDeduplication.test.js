@@ -6,6 +6,13 @@ const doc = text => ({type:'doc',content:[{type:'paragraph',content:[{type:'text
 const lecture = {id:'original',subject:'physics',stem:'物体质量为 2 kg，求重力。',options:[],answer:'20 N',explanation:null,
   taxonomy:{knowledgePointIds:['force'],modelPointIds:[],taxonomyIds:{physics:['node-a']}}};
 assert.equal(DEFAULT_SIMILARITY_THRESHOLD,90);
+assert.notEqual(identityKey({stem:'小车',sub_questions:[{content:'求质量'}]}),identityKey({stem:'小车'}));
+assert.equal(identityKey({stem:'小车',sub_questions:[{content:'求质量'}]}),identityKey({stem:'小车',subQuestions:[{content:'求质量'}]}));
+const inequality=n=>'若 x<'+n+' 且 y>5，求最大速度';
+assert.notEqual(identityKey({stem:inequality(3)}),identityKey({stem:inequality(4)}));
+assert.notEqual(identityKey({options:[inequality(3)]}),identityKey({options:[inequality(4)]}));
+assert.notEqual(identityKey({subQuestions:[{content:inequality('b')}]}),identityKey({subQuestions:[{content:inequality('c')}]}));
+assert.equal(identityKey({stem:'<p class="note"><b>'+inequality(3)+'</b></p>'}),identityKey({stem:inequality(3)}));
 const topic = {...lecture,id:'topic',explanation:'由 G=mg 得到 20 N',taxonomy:{knowledgePointIds:['gravity'],taxonomyIds:{physics:['node-b']}}};
 assert.equal(identityKey(topic),identityKey(lecture));
 assert.equal(similarity(topic,lecture),100);

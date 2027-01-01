@@ -115,8 +115,8 @@ def signed_in(binary, cwd):
         return False
 
 
-def execute(binary, cwd, frames, prompt, deadline):
-    (cwd / "shape.json").write_bytes(batch.encoded(SCHEMA))
+def execute(binary, cwd, frames, prompt, deadline, schema=SCHEMA):
+    (cwd / "shape.json").write_bytes(batch.encoded(schema))
     result = cwd / "result.json"
     until = min(deadline, time.monotonic() + MAX_EXEC_SECONDS)
     require(until > time.monotonic(), "分析时间不足，保留视频待核对。")
@@ -270,6 +270,10 @@ def process_folder(folder, binary, deadline, review):
     docs, books, questions = {}, {}, []
     for name in dict.fromkeys(folder["documents"]):
         try:
+            kind = batch.source_type(root, name)
+            if kind in ("topic", "exam"):
+                books[name] = batch.solution_book(root, name, kind)
+                continue
             sha, rows, _ = batch.book(root, name)
             require(any(q["kind"] == "example" or q["options"] or
                         re.search(r"[？?]|下列|如图|求|正确|_{2,}|[（(]\s*[）)]|测量|分析|计算", q["stem"])
@@ -295,6 +299,7 @@ def process_folder(folder, binary, deadline, review):
     counts = Counter()
     for name in dict.fromkeys(folder["videos"]):
         try:
+            require(bool(docs), "当前目录没有可匹配视频的讲义。")
             path = batch.file_in(root, name, ".mp4")
             require(time.monotonic() < deadline, "分析时间不足，保留视频待核对。")
             before = video.identity(path)
@@ -303,7 +308,7 @@ def process_folder(folder, binary, deadline, review):
             saved = prior.get(batch.fold(name))
             if saved:
                 doc, old_hash, clip = saved
-                if (doc in books and books[doc]["sha256"] == old_hash
+                if (doc in docs and books[doc]["sha256"] == old_hash
                         and video.sha256(path) == clip["sha256"]):
                     q = batch.number_in(docs[doc], batch.label_of(clip), clip["group"])
                     pinned.add(key(doc, q))
@@ -344,8 +349,45 @@ def process_folder(folder, binary, deadline, review):
     return group
 
 
+def proofread(folders, binary, deadline):
+    """Keep proofreading outside the import plan, candidate content and video decisions."""
+    from study_proofread import Proofreader
+    from study_solution_source import read_questions
+
+    def ask(prompt, schema):
+        try:
+            require(time.monotonic() < deadline)
+            with scratch() as folder:
+                require(signed_in(binary, folder))
+                return execute(binary, folder, [], prompt, deadline, schema=schema)
+        except (Review, *batch.ERRORS, subprocess.SubprocessError, RecursionError):
+            # No repeated CLI failures and no server diagnostics in the operator report.
+            checker.ask = None
+            return None
+
+    checker = Proofreader(ask if binary else None)
+    for folder in folders:
+        root = Path(folder["folder"])
+        for book in folder["lectures"]:
+            if time.monotonic() >= deadline:
+                checker.report["truncated"] = True
+                return checker.report
+            try:
+                # Only scan accepted documents whose contents still match this plan.
+                path = batch.file_in(root, book["file"], ".docx")
+                before = video.identity(path)
+                require(video.sha256(path) == book["sha256"])
+                rows = read_questions(path, book.get("sourceType", "lecture"))
+                require(rows and video.identity(path) == before)
+                checker.check(book["file"], rows)
+            except (Review, *batch.ERRORS, subprocess.SubprocessError, TypeError, RecursionError):
+                checker.report["truncated"] = True
+    return checker.report
+
+
 def plan(data):
-    batch.schema(data, ("folders",), ("codex",))
+    batch.schema(data, ("folders",), ("codex", "proofread"))
+    batch.ensure(type(data.get("proofread", False)) is bool, "校对设置无效。")
     binary = Path(data["codex"]) if data.get("codex") else None
     deadline = time.monotonic() + 117 * 60
     messages, folders, seen = [], [], set()
@@ -364,7 +406,8 @@ def plan(data):
                 seen.add(group["folder"])
         except (*batch.ERRORS, subprocess.SubprocessError):
             review(folder["folder"], "讲义、视频或旧清单校验未通过，本目录已跳过。")
-    return dict(plan=dict(version=1, folders=folders), review=messages)
+    proof = proofread(folders, binary if data.get("proofread") else None, deadline)
+    return dict(plan=dict(version=1, folders=folders), review=messages, proofreading=proof)
 
 
 if __name__ == "__main__":

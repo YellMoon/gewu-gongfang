@@ -43,7 +43,9 @@ async function run() {
           events.push(['plan',request]);
           if(window.hold) await new Promise(resolve=>{window.resume=resolve;});
           if(window.error) throw Error('IPC rejected '+window.error);
-          return {id:'p',review:['分界不明确，已跳过练习6'],books:window.empty?[]:[...request.folders].reverse().map(s=>({
+          return {id:'p',proofreading:{checked:2,modelChecked:1,truncated:false,findings:[
+            {file:'动量.docx',group:1,label:'例3',field:'题干',kind:'重复字词',original:'的的',suggestion:'的',context:'小车的的动量'}
+          ]},review:['分界不明确，已跳过练习6'],books:window.empty?[]:[...request.folders].reverse().map(s=>({
             lecture:s.id==='one'?'同步':'选考复习',folder:s.id==='one'?first.folder:second.folder,
             sourceFileName:s.documents[0],clips:s.videos.length?[clips[s.id]]:[],
           }))};
@@ -90,7 +92,7 @@ async function run() {
     await submitDisabled();
     await title.fill('2025年秋季高二同步讲义 · 动量专题');
     assert.equal(await title.getAttribute('maxlength'),'240');
-    await page.getByText('将处理 2 份讲义、2 个视频。').waitFor();
+    await page.getByText('将处理 2 份 Word 资料、2 个视频。').waitFor();
     for (const width of [760,1024]) {
       await page.setViewportSize({width,height:768});
       await submit.scrollIntoViewIfNeeded();
@@ -115,6 +117,7 @@ async function run() {
     await page.waitForFunction(()=>window.events.some(([type])=>type==='clear'));
     const records=await page.evaluate(()=>window.events);
     const events=key=>records.filter(([type])=>type===key);
+    assert.equal(events('plan').at(-1)[1].proofread,true);
     assert.deepEqual(events('plan').at(-1)[1].folders,[
       {id:'one',documents:['动量.docx'],videos:['课堂.mp4']},
       {id:'two',documents:['动量专题.docx'],videos:['复习-例3.mp4']},
@@ -122,7 +125,7 @@ async function run() {
     assert.deepEqual(events('apply'),[['apply',{id:'p',titles:['选考复习','2025年秋季高二同步讲义 · 动量专题']}]]);
     assert.equal(events('ready')[0][1].length,2);
     const feedback=events('ready')[0][2].join(' ');
-    for (const t of ['练习6','00:20–03:11','复习-例3.mp4','其他目录']) assert.ok(feedback.includes(t));
+    for (const t of ['规则检查 2 题','模型检查 1 题','例3 题干','重复字词','小车的的动量','练习6','00:20–03:11','复习-例3.mp4','其他目录']) assert.ok(feedback.includes(t));
     assert.equal(events('busy').at(-1)[1],false);
     assert.equal(events('cancel').length,1);
     await page.evaluate(()=>{window.toolsOff=true;window.mount();});

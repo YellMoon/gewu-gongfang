@@ -1,10 +1,12 @@
 'use strict';
 const { identityKey, mergeQuestion } = require('../../shared/questionDeduplication');
+const { mergeLectureQuestion } = require('./studyLectureMerge');
 
 async function mergeExactImportedQuestion({ query, tenantId, accountId, binding, incoming, canonicalContentHash, lectureMatch }) {
   // Separate statement: waiting import transactions must read a fresh snapshot.
   await query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`${tenantId}:question-import`]);
-  const bound = await query(`SELECT item.candidate_json AS candidate,task.source_file_name AS source
+  const bound = await query(`SELECT item.candidate_json AS candidate,task.source_file_name AS source,
+        task.metadata_json @> '{"studySolutionsOnly":true}'::jsonb AS "solutionsOnly"
     FROM business.question_import_items item JOIN business.question_import_tasks task ON task.task_id=item.import_task_id
     WHERE task.tenant_id=$1 AND task.account_id=$2 AND task.task_id=$3 AND task.status='drafts_prepared'
       AND item.item_id=$4 AND item.item_index=$5 AND item.content_hash=$6 AND item.status='draft_prepared'
@@ -16,6 +18,10 @@ async function mergeExactImportedQuestion({ query, tenantId, accountId, binding,
                 AND asset->>'mimeType'=media.mime_type AND asset->>'sizeBytes'=media.expected_bytes::text)))
     FOR UPDATE OF item`, [tenantId, accountId, binding.taskId, binding.itemId, binding.itemIndex, binding.contentHash]);
   if (bound.rows.length !== 1) throw Object.assign(new Error('CLOUD_QUESTION_UNAVAILABLE'), { code: 'CLOUD_QUESTION_UNAVAILABLE' });
+  // Source-only tasks cannot be repurposed as general manual uploads.
+  if (Boolean(bound.rows[0].solutionsOnly)!==Boolean(lectureMatch?.solutionsOnly) ||
+      (lectureMatch?.solutionsOnly && !lectureMatch.id))
+    throw Object.assign(new Error('CLOUD_QUESTION_CONFLICT'), { code: 'CLOUD_QUESTION_CONFLICT' });
   // A lecture plan was built under this same tenant advisory lock. Reuse the
   // single bank scan, but recheck the identity and the row we actually lock.
   const candidates = lectureMatch ? null : await query(`SELECT q.id,c.stem,c.options_json AS options,c.rich_content_json AS rich_content,q.subject
@@ -34,14 +40,11 @@ async function mergeExactImportedQuestion({ query, tenantId, accountId, binding,
   if (lectureMatch && (prior.status !== 'published' || prior.content_version !== lectureMatch.version))
     throw Object.assign(new Error('CLOUD_QUESTION_CONFLICT'), { code: 'CLOUD_QUESTION_CONFLICT' });
   if (!lectureMatch && prior.school_ids?.length) prior.school = null;
-  const merged = mergeQuestion(prior, incoming);
+  const merged = lectureMatch ? mergeLectureQuestion(prior, incoming, lectureMatch.solutionsOnly) : mergeQuestion(prior, incoming);
+  if (lectureMatch && (merged.problem || !merged.filled.length ||
+      merged.fillAnswer !== lectureMatch.fillAnswer || merged.fillExplanation !== lectureMatch.fillExplanation))
+    throw Object.assign(new Error('CLOUD_QUESTION_CONFLICT'), { code: 'CLOUD_QUESTION_CONFLICT' });
   const value = merged.question;
-  if (lectureMatch) {
-    if (merged.conflicts.length || !merged.filled.length || merged.filled.some(field => !/(^|\.)answer$/.test(field)))
-      throw Object.assign(new Error('CLOUD_QUESTION_CONFLICT'), { code: 'CLOUD_QUESTION_CONFLICT' });
-    // No changes to taxonomy, labels, provenance or other teacher edits.
-    Object.assign(value, {taxonomy:prior.taxonomy,metadata_labels:prior.metadata_labels,school_ids:prior.school_ids});
-  }
   const hash = canonicalContentHash({ stem: prior.stem, answer: value.answer, explanation: value.explanation, options: prior.options, richContent: value.rich_content });
   const metadata = JSON.stringify(value);
   const result = await query(`WITH updated_content AS (
@@ -65,7 +68,8 @@ async function mergeExactImportedQuestion({ query, tenantId, accountId, binding,
       JOIN LATERAL jsonb_array_elements(COALESCE(item.candidate_json->'assets','[]'::jsonb)) asset ON asset->>'assetIndex'=media.asset_index::text
       WHERE item.item_id=$10 AND media.storage_state='verified'
         AND NOT EXISTS (SELECT 1 FROM business.question_assets existing WHERE existing.storage_object_id=media.object_id AND existing.storage_object_version=media.object_version)
-        ${lectureMatch ? `AND NOT EXISTS (SELECT 1 FROM business.question_assets existing
+        ${lectureMatch ? `AND media.expected_sha256=ANY($13::text[])
+        AND NOT EXISTS (SELECT 1 FROM business.question_assets existing
           WHERE existing.tenant_id=$2 AND existing.question_id=$1 AND existing.content_hash=media.expected_sha256
             AND existing.state='verified' AND NOT existing.deleted)` : ''}
       RETURNING id
@@ -79,8 +83,16 @@ async function mergeExactImportedQuestion({ query, tenantId, accountId, binding,
       RETURNING task_id
     ) SELECT q.id,q.status,c.version,c."contentHash" FROM updated_question q CROSS JOIN updated_content c CROSS JOIN submitted_item`,
     [prior.id, tenantId, value.answer, value.explanation, JSON.stringify(value.rich_content), hash, JSON.stringify(value.taxonomy), metadata,
-      binding.taskId, binding.itemId, JSON.stringify(merged.filled), JSON.stringify(merged.conflicts)]);
+      binding.taskId, binding.itemId, JSON.stringify(merged.filled), JSON.stringify(merged.conflicts), ...(lectureMatch ? [merged.media] : [])]);
   if (result.rows.length !== 1) throw new Error('CLOUD_QUESTION_UNAVAILABLE');
+  if (lectureMatch && merged.media.length) {
+    // No formula preview or explanation image may remain dangling, even if
+    // another object already owned the storage reference during the insert.
+    const assets=await query(`SELECT DISTINCT content_hash FROM business.question_assets
+      WHERE tenant_id=$1 AND question_id=$2 AND state='verified' AND NOT deleted AND content_hash=ANY($3::text[])`,
+    [tenantId,prior.id,merged.media]);
+    if (assets.rows.length!==merged.media.length) throw Object.assign(new Error('CLOUD_QUESTION_UNAVAILABLE'), { code: 'CLOUD_QUESTION_UNAVAILABLE' });
+  }
   return { ...result.rows[0], filled: merged.filled, conflicts: merged.conflicts };
 }
 

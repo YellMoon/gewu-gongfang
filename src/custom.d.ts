@@ -94,7 +94,7 @@ interface Window {
     unlockOffline(input: { loginType: 'phone' | 'account_name'; login: string; password: string }): Promise<any>;
   };
   studyLan?: {
-    lecture(id?:string): Promise<{batchId:string;sourceFileName:string;lecture?:string;bytes:Uint8Array} | null>;
+    lecture(id?:string): Promise<{sourceType?:'exam'|'topic';batchId:string;sourceFileName:string;lecture?:string;bytes:Uint8Array} | null>;
     lectureFolders(): Promise<{books:{id:string;folder:string;sourceFileName:string;lecture:string;videoCount:number}[];warnings:string[]} | null>;
     folder(input: { token: string }): Promise<StudyFolder | null>;
     selectAndHash(batch?: { batchId: string; id: string }): Promise<{ id: string; bytes: number } | null>;

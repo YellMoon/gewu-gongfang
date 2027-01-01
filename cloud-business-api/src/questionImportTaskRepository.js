@@ -411,6 +411,7 @@ function desktopCandidateRows(value, randomId, studyLecture = false) {
     if ((candidate.stem !== undefined && typeof candidate.stem !== 'string')
       || (candidate.answer != null && typeof candidate.answer !== 'string')
       || (candidate.analysis != null && typeof candidate.analysis !== 'string')
+      || (studyLecture && candidate.explanation != null && typeof candidate.explanation !== 'string')
       || (candidate.options !== undefined && (!Array.isArray(candidate.options) || candidate.options.some(option =>
         typeof option !== 'string' && (!plainObject(option) || typeof option.label !== 'string' || typeof option.content !== 'string'))))) {
       throw failure('CLOUD_QUESTION_IMPORT_INPUT_INVALID');
@@ -430,7 +431,7 @@ function desktopCandidateRows(value, randomId, studyLecture = false) {
     if (typeof candidate.answer !== 'string' || !candidate.answer.trim()) codes.push('missing_answer');
     if (candidate.drawing_needs_review) codes.push('drawing_needs_review');
     if (candidate.lecture_needs_review) codes.push('lecture_needs_review');
-    if (/[\uE000-\uF8FF\uFFFD]/u.test(JSON.stringify(candidate.rich_content || [candidate.stem, candidate.answer, candidate.options, candidate.sub_questions]))) {
+    if (/[\uE000-\uF8FF\uFFFD]/u.test(JSON.stringify(candidate.rich_content || [candidate.stem, candidate.answer, candidate.options, candidate.sub_questions, candidate.explanation, candidate.analysis]))) {
       codes.push('symbol_needs_review');
     }
     if (Array.isArray(candidate.formulas) && candidate.formulas.some(formula => plainObject(formula)

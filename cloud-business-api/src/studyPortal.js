@@ -187,7 +187,8 @@ function registerStudyPortal({app,query,tenantId,owner,desktopContext,questionAs
   });
   admin.post('/match',createMatchHandler({query,tenantId,published}));
   admin.post('/lecture/preview',async (req,res)=>{
-    const matches = await previewLecture({query,tenantId,candidates:req.body?.candidates,verify:req.body?.verify===true});
+    const matches = await previewLecture({query,tenantId,candidates:req.body?.candidates,verify:req.body?.verify===true,
+      studySolutionsOnly:req.body?.studySolutionsOnly===true});
     res.json({ok:true,matches});
   });
   admin.post('/lecture/status',async (req,res)=>{

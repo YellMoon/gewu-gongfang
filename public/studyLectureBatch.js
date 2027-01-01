@@ -3,6 +3,7 @@
 // never paths or an IPC primitive which reads an arbitrary filename.
 const fs=require('node:fs/promises');
 const path=require('node:path');
+const execFile=require('node:util').promisify(require('node:child_process').execFile);
 const {randomUUID}=require('node:crypto');
 const {sha,check,fail}=require('./studyLanFiles');
 const {parseDocx}=require('./studyLanFolder');
@@ -31,6 +32,7 @@ function validate(list){
     if(!book || !digest(book.sha256) || typeof book.lecture!=='string' || !book.lecture.trim() ||
       book.lecture.length>240 || /[\\/\x00-\x1f]/.test(book.lecture) ||
       !Array.isArray(book.videos) || book.videos.length>500) throw invalid();
+    if (book.sourceType !== undefined && (!['exam','topic'].includes(book.sourceType) || book.videos.length)) throw invalid();
     unique(book.file,true);
     const targets=new Set();
     for(const v of book.videos){
@@ -65,7 +67,7 @@ async function readList(dir,signal) {
   if(bytes.length!==stat.size) throw invalid();
   const books=validate(JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/,'')));
   return books.map(b=>({dir,book:b,view:{id:randomUUID(),folder:path.basename(dir),sourceFileName:b.file,
-    lecture:b.lecture.trim(),videoCount:b.videos.length}}));
+    ...(b.sourceType ? {sourceType:b.sourceType} : {}),lecture:b.lecture.trim(),videoCount:b.videos.length}}));
 }
 async function openBook({dir,book},root,signal,parse=parseDocx){
   check(signal);
@@ -73,6 +75,22 @@ async function openBook({dir,book},root,signal,parse=parseDocx){
   if(stat.size>sourceByteLimit('lecture',file)) throw fail('STUDY_LECTURE_TOO_LARGE');
   const bytes=await fs.readFile(file);
   if(sha(bytes)!==book.sha256) throw fail('STUDY_LAN_FILE_CHANGED');
+  // Companion documents use the full desktop exam/topic parser after handoff.
+  // They have no lecture positions, video rights or independent create path.
+  if (book.sourceType) {
+    if (!['topic','exam'].includes(book.sourceType) || book.videos.length) throw invalid();
+    // A portable manifest can be hand-edited. Recheck answer numbering and
+    // source role against the exact Word original before the full parser runs.
+    try {
+      await execFile(path.join(root,'runtime','python','python.exe'),
+        ['-I','-B','-X','utf8','-c',
+         'import sys;sys.path.insert(0,sys.argv[1]);from study_solution_source import validate_source;validate_source(sys.argv[2],sys.argv[3])',
+         path.join(root,'scripts'),file,book.sourceType],{signal,timeout:180000,maxBuffer:256*1024,windowsHide:true});
+    } catch {check(signal);throw invalid();}
+    if (sha(await fs.readFile(file))!==book.sha256) throw fail('STUDY_LAN_FILE_CHANGED');
+    return {ids:new Map(),view:{batchId:randomUUID(),sourceType:book.sourceType,
+      sourceFileName:book.file,lecture:book.lecture.trim(),bytes:new Uint8Array(bytes),questions:[],videos:[],warnings:[]}};
+  }
   const parsed=await parse(file,root,signal);
   if(!parsed.questions.length || parsed.questions.length>500) throw invalid();
   if(sha(await fs.readFile(file))!==book.sha256) throw fail('STUDY_LAN_FILE_CHANGED');

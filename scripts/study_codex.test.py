@@ -114,6 +114,46 @@ class Planner(unittest.TestCase):
         self.assertAlmostEqual(a[1], 4, delta=0.36)
         self.assertEqual(b, [a[1], 8])
 
+    def test_proofreading_without_videos_uses_same_restricted_cli(self):
+        self.request["proofread"] = True
+        lecture(self.root / "privateA.docx", "求光华斜面上木块的的加速度 secret@example.com")
+        self.bin.write_text(CLI.split("assert pages and")[0] + """
+assert not pages
+assert 'findings' in json.loads(Path('shape.json').read_bytes())['properties']
+prompt=sys.stdin.buffer.read().decode('utf8')
+assert all(token not in prompt for token in ('private', '.docx', 'secret', '@', 'never_send'))
+rows=json.loads(prompt.splitlines()[-1])
+hits=[dict(id=row['id'],kind='错别字',original='光华斜面',suggestion='光滑斜面') for row in rows if '光华斜面' in row['text']]
+Path('result.json').write_bytes(json.dumps(dict(findings=hits)).encode())
+""", encoding="utf-8")
+        before = video.sha256(self.root / "privateA.docx")
+        with self.mock_process() as calls:
+            result = local.plan(self.request)
+        self.assertEqual(calls, ["login", "exec"]*2)
+        report = result["proofreading"]
+        self.assertEqual((report["checked"], report["modelChecked"]), (2, 2))
+        self.assertEqual([f["kind"] for f in report["findings"]], ["重复字词", "错别字"])
+        self.assertNotIn("光滑斜面", json.dumps(result["plan"], ensure_ascii=False))
+        self.assertEqual(video.sha256(self.root / "privateA.docx"), before)
+        self.assertEqual(result["review"], [])
+        self.assertFalse(list(self.base.rglob("result.json")))
+        with self.mock_process(signed=False) as calls:
+            offline = local.plan(self.request)["proofreading"]
+        self.assertEqual(calls, ["login"])
+        self.assertEqual(offline["modelChecked"], 0)
+        self.assertEqual(len(offline["findings"]), 1)
+
+    def test_proofreading_only_checks_selected_unchanged_files(self):
+        lecture(self.root / "privateB.docx", "测量通过小灯泡的的电流大小")
+        with self.mock_process() as calls:
+            result = local.plan(self.request)
+        self.assertEqual(calls, [])
+        self.assertEqual(result["proofreading"]["findings"][0]["file"], "privateB.docx")
+        lecture(self.root / "privateB.docx", "求水平面上物体质量")
+        stale = local.proofread(result["plan"]["folders"], None, time.monotonic()+10)
+        self.assertEqual(stale["checked"], 1)
+        self.assertTrue(stale["truncated"])
+
     def test_local_only_without_cli_or_ffmpeg(self):
         self.request["codex"] = None
         self.group["documents"].append("never_send.docx")

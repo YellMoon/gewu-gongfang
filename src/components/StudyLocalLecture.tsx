@@ -5,12 +5,23 @@ import { FolderOpenOutlined } from '@ant-design/icons';
 type Selection = { id: string; documents: string[]; videos: string[] };
 type Folder = Selection & { folder: string };
 type Tools = { codexVersion: string; loggedIn: boolean; ffmpeg: boolean };
-type Source = { lecture: string; folder: string; sourceFileName: string };
-type Plan = { id: string; books: (Source & {clips: string[]})[]; review: string[] };
+type Source = { sourceType?: 'exam'|'topic'; lecture: string; folder: string; sourceFileName: string };
+type Proofreading = { checked:number; modelChecked:number; truncated:boolean;
+  findings:{file:string;group:number;label:string;field:string;kind:string;original:string;suggestion:string;context:string}[] };
+function proofNotes(p?: Proofreading) {
+  if(!p) return [];
+  return [
+    '文字校对 · 规则检查 '+p.checked+' 题，模型检查 '+p.modelChecked+' 题，疑点 '+p.findings.length+' 处。保留原文。'+
+      (p.truncated?'部分内容或疑点尚未列完。':''),
+    ...p.findings.map(f=>f.file+' · '+(f.group>1?'第'+f.group+'组 ':'')+f.label+' '+f.field+' · '+f.kind+
+      '「'+f.original+'」'+(f.suggestion?'建议「'+f.suggestion+'」':'建议删去')+' · '+f.context)
+  ];
+}
+type Plan = { proofreading?:Proofreading; id: string; books: (Source & {clips: string[]})[]; review: string[] };
 type Book = Source & { id: string; videoCount: number };
 type LocalBridge = {
   localFolders(): Promise<{folders: Folder[]; tools: Tools; warnings: string[]} | null>;
-  localPlan(input: {folders: Selection[]}): Promise<Plan>;
+  localPlan(input: {folders: Selection[]; proofread:boolean}): Promise<Plan>;
   localApply(input: {id: string; titles: string[]}): Promise<{books: Book[]; warnings: string[]}>;
   localClear(): Promise<void>;
   cancel(): Promise<unknown>;
@@ -121,16 +132,17 @@ export function StudyLocalLecture({onReady,onBack,onBusy}: Props) {
   });
   const start=()=>run('正在分析所选文件，自动匹配题目与录屏',async(api,signal)=>{
     if (!selected.length || invalid) return;
-    const plan=await api.localPlan({folders:selected});
+    const plan=await api.localPlan({folders:selected,proofread:true});
     if (signal.aborted) return;
-    setReport(plan.review);
+    const notes=[...proofNotes(plan.proofreading),...plan.review];
+    setReport(notes);
     if (!plan.books.length) {
       setError('没有可处理的讲义，请调整所选文件。');
       return;
     }
     const names=plan.books.map(book=>{
       const key=JSON.stringify([book.folder,book.sourceFileName]);
-      return (distinct && titles[key]?.trim()) || book.lecture;
+      return (!book.sourceType && distinct && titles[key]?.trim()) || book.lecture;
     });
     if (!names.every(validTitle)) {
       setError('讲义归属无效，请展开「自定义讲义归属」后修改。');
@@ -143,7 +155,7 @@ export function StudyLocalLecture({onReady,onBack,onBusy}: Props) {
       return;
     }
     if (!result.books.length) {
-      setReport([...plan.review,...result.warnings]);
+      setReport([...notes,...result.warnings]);
       setError('没有可入库的讲义。');
       return;
     }
@@ -151,7 +163,7 @@ export function StudyLocalLecture({onReady,onBack,onBusy}: Props) {
     // Opening the import queue unmounts this panel. It must not cancel the
     // newly started queue as part of cleaning up this screen's input plan.
     active.current=undefined;
-    onReady(result.books,[...new Set([...warnings,...skip,...plan.review,...result.warnings]),...clips]);
+    onReady(result.books,[...new Set([...warnings,...skip,...notes,...result.warnings]),...clips]);
   });
   const stop=()=>{
     if (!active.current || active.current.signal.aborted) return;
@@ -166,7 +178,7 @@ export function StudyLocalLecture({onReady,onBack,onBusy}: Props) {
         {folders.length?'继续添加文件夹':'选择一个或多个文件夹'}</Button>
       <Button type="link" disabled={busy} onClick={onBack}>返回入库方式</Button>
     </Space>
-    <Typography.Text>每个目录至少选一份 DOCX，仅在同一目录内匹配。拆分录屏时，所选题干摘要和录屏抽帧将发送给模型，使用本机 Codex 账号额度。仅导入讲义或已分段视频无需模型，其他文件不处理。</Typography.Text>
+    <Typography.Text>讲义用于入库，题集和试卷只为同题补解析，可跨所选目录匹配。视频只匹配同目录讲义。文字校对保留原文，疑点会列出。登录 Codex 后会发送所选试题的中文片段，拆分视频时还会发送题干摘要和抽帧，使用本机账号额度。未登录时仅做本地规则校对。</Typography.Text>
       {tools && <Space wrap size={4}>
         <Tag color={tools.codexVersion?'blue':'default'}>{tools.codexVersion?'Codex '+tools.codexVersion:'未检测到 Codex'}</Tag>
         {tools.codexVersion && <Tag color={tools.loggedIn?'green':'orange'}>{tools.loggedIn?'已登录':'请通过 Codex CLI 登录'}</Tag>}
@@ -179,7 +191,7 @@ export function StudyLocalLecture({onReady,onBack,onBusy}: Props) {
             const count=selection.reduce((n,s)=>n+s[k].length,0);
             return <Checkbox key={k} disabled={busy || !size} checked={!!size && count===size} indeterminate={count>0 && count<size}
               onChange={e=>setSelection(selection.map((s,i)=>({...s,[k]:e.target.checked ? folders[i][k] : []})))}>
-              全选{k==='documents'?'讲义':'视频'}（{count}/{size}）</Checkbox>;
+              全选{k==='documents'?'讲义、题集和试卷':'视频'}（{count}/{size}）</Checkbox>;
           })}
         </Space>
         <div style={panel}>
@@ -213,7 +225,7 @@ export function StudyLocalLecture({onReady,onBack,onBusy}: Props) {
       <Button disabled={active.current?.signal.aborted} onClick={stop}>停止处理</Button></Space>
       : <Space wrap>
         <Button type="primary" disabled={!selected.length || invalid} onClick={start}>开始自动处理</Button>
-        <Typography.Text>将处理 {total('documents')} 份讲义、{total('videos')} 个视频。</Typography.Text>
+        <Typography.Text>将处理 {total('documents')} 份 Word 资料、{total('videos')} 个视频。</Typography.Text>
       </Space>}
   </div>;
 }
