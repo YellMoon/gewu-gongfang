@@ -35,7 +35,7 @@ function physicsTaxonomy(): Taxonomy {
     return {taxonomy_systems:selected.map(({id,name,subject})=>({id,name,subject})),taxonomy_nodes:nodes};
   } catch {return {};}
 }
-type Plan = { proofreading?:Proofreading; taxonomyNotes?:string[]; tagNotes?:string[]; id: string; books: (Source & {clips: string[]})[]; review: string[] };
+type Plan = { confirm?:boolean; proofreading?:Proofreading; taxonomyNotes?:string[]; tagNotes?:string[]; id: string; books: (Source & {clips: string[]})[]; review: string[] };
 type Book = Source & { id: string; videoCount: number };
 type LocalBridge = {
   localFolders(input: {recursive:boolean}): Promise<{folders: Folder[]; tools: Tools; warnings: string[]} | null>;
@@ -45,13 +45,18 @@ type LocalBridge = {
   cancel(): Promise<unknown>;
   discard?(id: string): Promise<unknown>;
 };
+export type ReviewFolder = NonNullable<Awaited<ReturnType<NonNullable<Window['studyLan']>['lecture']>>>;
 type Props = {
-  onReady: (books: Book[], warnings: string[], taxonomyNotes:string[], tagNotes:string[]) => void;
-  onBack: () => void;
+  onReady: (books: Book[], warnings: string[], taxonomyNotes:string[], tagNotes:string[], confirm?:boolean) => void;
+  onReview: (folder: ReviewFolder, title?: string) => void;
+  checkOwner: () => void;
   onBusy: (busy: boolean) => void;
 };
 
 const errors: Record<string,string> = {
+  STUDY_ADMIN_REQUIRED: '请使用超级管理员身份重新登录，再选择资料。',
+  STUDY_LECTURE_NO_QUESTIONS: '没有识别到讲义试题，请检查文档和自动编号。',
+  STUDY_LAN_FOLDER_INVALID: '无法核对这份讲义，请检查 Word 和所选视频。',
   STUDY_LOCAL_CODEX_MISSING: '找不到 Codex。请安装 Codex 桌面应用或 Codex CLI，再重新选择文件夹。',
   STUDY_LOCAL_CODEX_LOGIN: '请先通过本机 Codex CLI 登录（codex login），再重新分析。',
   STUDY_LOCAL_FFMPEG_MISSING: '找不到 FFmpeg。请安装或设置 GEWU_FFMPEG 指向可执行文件，再重启格物工坊。',
@@ -93,7 +98,7 @@ function FileChoices({folder,kind,selected,busy,onChange}: {
   </div>;
 }
 
-export function StudyLocalLecture({onReady,onBack,onBusy}: Props) {
+export function StudyLocalLecture({onReady,onReview,checkOwner,onBusy}: Props) {
   const bridge=window.studyLan as unknown as LocalBridge | undefined;
   const [folders,setFolders]=useState<Folder[]>([]);
   const [recursive,setRecursive]=useState(true);
@@ -136,6 +141,7 @@ export function StudyLocalLecture({onReady,onBack,onBusy}: Props) {
     active.current=controller;
     setError(''); setReport([]); setStage(message); onBusy(true);
     try {
+      checkOwner();
       await action(bridge,controller.signal);
       if (controller.signal.aborted) setError(errors.STUDY_LAN_CANCELLED);
     } catch (e) {
@@ -155,6 +161,23 @@ export function StudyLocalLecture({onReady,onBack,onBusy}: Props) {
     setWarnings(prev=>[...new Set([...prev,...result.warnings])]);
     setFolders(prev=>[...prev,...added]);
     setSelection(prev=>[...prev,...added.map(f=>({id:f.id,documents:[],videos:[]}))]);
+  });
+  const review=()=>run('正在读取 Word 自动编号',async(api,signal)=>{
+    if (!window.studyLan || sources.length!==1 || invalid) return;
+    const folder=await window.studyLan.lecture(selected[0]);
+    if (!folder) return;
+    try {
+      if (signal.aborted) {
+        await api.discard?.(folder.batchId);
+        return;
+      }
+      checkOwner();
+      active.current=undefined;
+      onReview(folder,titles[sources[0].key]?.trim());
+    } catch(e) {
+      await api.discard?.(folder.batchId).catch(()=>undefined);
+      throw e;
+    }
   });
   const start=()=>run('正在分析所选文件，自动匹配题目与录屏',async(api,signal)=>{
     if (!selected.length || invalid || overLimit) return;
@@ -181,6 +204,7 @@ export function StudyLocalLecture({onReady,onBack,onBusy}: Props) {
       return;
     }
     setStage('正在核验原件、准备成片和入库文件');
+    checkOwner();
     const result=await api.localApply({id:plan.id,titles:names});
     if (signal.aborted) {
       for (const b of result.books) await api.discard?.(b.id).catch(()=>undefined);
@@ -195,7 +219,7 @@ export function StudyLocalLecture({onReady,onBack,onBusy}: Props) {
     // Opening the import queue unmounts this panel. It must not cancel the
     // newly started queue as part of cleaning up this screen's input plan.
     active.current=undefined;
-    onReady(result.books,[...new Set([...warnings,...skip,...notes,...result.warnings]),...clips],suggestions,tagNotes);
+    onReady(result.books,[...new Set([...warnings,...skip,...notes,...result.warnings]),...clips],suggestions,tagNotes,plan.confirm);
   });
   const stop=()=>{
     if (!active.current || active.current.signal.aborted) return;
@@ -205,14 +229,13 @@ export function StudyLocalLecture({onReady,onBack,onBusy}: Props) {
 
   return <div style={{display:'grid',gap:9,overflowWrap:'anywhere',minWidth:0,gridTemplateColumns:'minmax(0,1fr)'}}>
     <Space wrap>
-      <strong>选择讲义和视频</strong>
+      <Button type={folders.length?'default':'primary'} icon={<FolderOpenOutlined/>} disabled={busy || !bridge?.localFolders} onClick={add}>
+        {folders.length?'继续添加文件夹':'选择资料文件夹'}</Button>
       <Checkbox checked={recursive} disabled={busy} onChange={e=>setRecursive(e.target.checked)}>包含所有子文件夹</Checkbox>
-      <Button icon={<FolderOpenOutlined/>} disabled={busy || !bridge} onClick={add}>
-        {folders.length?'继续添加文件夹':'选择一个或多个文件夹'}</Button>
-      <Button type="link" disabled={busy} onClick={onBack}>返回入库方式</Button>
     </Space>
-    <Typography.Text type="secondary">选择文件夹时只收集 DOCX 和 MP4，忽略 PDF。处理时会对照 Word 内容，完整副本只处理一次，不同版本分别保留。</Typography.Text>
-    <Typography.Text>讲义用于入库，题集和试卷只为同题补解析，可跨所选目录匹配。视频只匹配同目录讲义。文字校对保留原文，疑点会列出。登录 Codex 后会发送所选试题的中文片段，遇到未识别的题型还会发送所选讲义的小标题和题干片段辅助分析，拆分视频时会发送题干摘要和抽帧，使用本机账号额度。未登录时仅做本地规则校对。</Typography.Text>
+    {!bridge?.localFolders && <Alert type="error" showIcon message="无法选择本机资料，请在新版格物工坊桌面端打开。"/>}
+    <Typography.Text type="secondary">可多选或分次添加文件夹。勾选要处理的 Word 文档和 MP4 视频，已有匹配会自动核对。忽略 PDF，完整副本只处理一次，不同版本分别保留。</Typography.Text>
+    <Typography.Text>自动识别讲义、题集和试卷。讲义用于入库，题集和试卷只为同题补解析，可跨目录匹配。视频只匹配同目录讲义。</Typography.Text>
       {tools && <Space wrap size={4}>
         <Tag color={tools.codexVersion?'blue':'default'}>{tools.codexVersion?'Codex '+tools.codexVersion:'未检测到 Codex'}</Tag>
         {tools.codexVersion && <Tag color={tools.loggedIn?'green':'orange'}>{tools.loggedIn?'已登录':'请通过 Codex CLI 登录'}</Tag>}
@@ -266,12 +289,14 @@ export function StudyLocalLecture({onReady,onBack,onBusy}: Props) {
       <div style={{maxHeight:112,overflowY:'auto'}}>{notes.map((text,i)=><div key={i}>{text}</div>)}</div>
     </details>}
     {error && <Alert type="error" showIcon message={error}/>}
-    <Typography.Text type="secondary">自动核对题目和片段，补题、标记讲义归属并上传绑定。跳过不确定的匹配，保留已有视频和答案，不自动向学生开放。</Typography.Text>
-    <Typography.Text type="secondary">根据讲义小标题分析题型，逐题预览知识点、模型和解题方法标签。桌面端只列建议，不修改分类树，也不写入这三类标签。</Typography.Text>
+    {!!folders.length && <Typography.Text type="secondary">自动处理会补题、标记讲义归属并上传绑定。保留已有答案和视频，跳过不确定的匹配，入库后不自动向学生开放。</Typography.Text>}
+    {!!folders.length && <Typography.Text>自动处理时，已登录的 Codex 会接收所选试题的中文片段，遇到未识别的题型还会发送所选讲义的小标题和题干片段，拆分视频时会发送题干摘要和抽帧，使用本机账号额度。未登录时仅做本地规则校对。</Typography.Text>}
+    {!!folders.length && <Typography.Text type="secondary">根据讲义小标题分析题型，逐题预览知识点、模型和解题方法标签。桌面端只列建议，不修改分类树，也不写入这三类标签。</Typography.Text>}
     {busy ? <Space><Typography.Text role="status">{stage}</Typography.Text>
       <Button disabled={active.current?.signal.aborted} onClick={stop}>停止处理</Button></Space>
-      : <Space wrap>
+      : !!folders.length && <Space wrap>
         <Button type="primary" disabled={!selected.length || invalid || overLimit} onClick={start}>开始自动处理</Button>
+        {sources.length===1 && <Button disabled={invalid} onClick={review}>逐题核对后入库</Button>}
         <Typography.Text>将处理 {total('documents')} 份 Word 资料、{total('videos')} 个视频。</Typography.Text>
       </Space>}
   </div>;

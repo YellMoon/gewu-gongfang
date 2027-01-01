@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Input, Modal, Pagination, Space, Table, Tag, Typography } from 'antd';
-import { StudyLocalLecture } from './StudyLocalLecture';
+import { Alert, Button, Input, Modal, Pagination, Space, Table, Tag, Typography, message } from 'antd';
+import { StudyLocalLecture, type ReviewFolder } from './StudyLocalLecture';
 import { FolderOpenOutlined } from '@ant-design/icons';
 import { describeError, StudyVideoProgress, StudyVideoStatus, uploadStudyVideo } from './StudyManagement';
 
@@ -24,8 +24,8 @@ const colors = { create: 'blue', fill: 'cyan', keep: 'default', review: 'orange'
 function problemText(e: unknown) {
   if(e instanceof Error && e.message==='STUDY_LECTURE_PENDING') return '讲义尚未全部核验，已暂停补解析。请继续未完成的任务。';
   const msg = e instanceof Error ? e.message : '';
-  if (/STUDY_LECTURE_MANIFEST_INVALID/.test(msg)) return '清单中的文件或题号与讲义不符，请重新生成清单。';
-  if (/STUDY_LAN_FILE_CHANGED/.test(msg)) return '文件已变化，请重新生成清单并核对。';
+  if (/STUDY_LECTURE_MANIFEST_INVALID/.test(msg)) return '资料与上次匹配的题号不符，请重新选择资料并核对。';
+  if (/STUDY_LAN_FILE_CHANGED/.test(msg)) return '文件已变化，请重新选择资料并核对。';
   if (/STUDY_LECTURE_TITLE_INVALID/.test(msg)) return '请填写讲义归属，不能包含路径或换行。';
   if (/STUDY_LECTURE_PLACEMENT_CONFLICT/.test(msg)) return '题目或视频已变化，归属尚未写入。请重新预览。';
   if (/STUDY_LECTURE_ARCHIVE/.test(msg)) return '归档尚未完成。检查 NAS 连接后可继续当前批次。';
@@ -60,7 +60,7 @@ function PreviewList({notes,title}:{notes:string[];title:string}){
   </div>;
 }
 
-function LectureDialog({ close }: { close: () => void }) {
+function LectureDialog({ close, checkOwner }: { close: () => void; checkOwner: () => void }) {
   const job = useRef<Job>();
   const handle = useRef<string>();
   const active = useRef<AbortController>();
@@ -73,9 +73,8 @@ function LectureDialog({ close }: { close: () => void }) {
   const [retry,setRetry] = useState(false);
   const [reviewOnly,setReviewOnly] = useState(false);
   const [progress,setProgress] = useState<StudyVideoProgress>();
-  const [local,setLocal]=useState(false);
+  const [local,setLocal]=useState(true);
   const [analyzing,setAnalyzing]=useState(false);
-  const owner=useRef<()=>unknown>();
   const busy = !!stage || analyzing;
   const [books,setBooks] = useState<Book[]>([]);
   const [title,setTitle] = useState('');
@@ -86,28 +85,12 @@ function LectureDialog({ close }: { close: () => void }) {
     batchIds.current.delete(id);
     void window.studyLan?.discard(id).catch(()=>undefined);
   };
-  const clearBooks=()=>{
+  const reset=()=>{
     batchIds.current.forEach(releaseBook);
-    setBooks([]);
-    setAnalysis(undefined);
-  };
-  const addFolders=async()=>{
-    if(active.current || !window.studyLan?.lectureFolders) return;
-    const controller=new AbortController();
-    active.current=controller;setStage('正在读取批量清单');setError('');
-    try {
-      const result=await window.studyLan.lectureFolders();
-      if(!result) return;
-      if(controller.signal.aborted){result.books.forEach(book=>releaseBook(book.id));return;}
-      setWarnings(result.warnings);
-      if(!result.books.length) {setError(result.warnings.join(' ') || '未找到已确认的讲义。');return;}
-      await discard();
-      setRows([]);setName('');setReport('');setTagReport('');
-      result.books.forEach(book=>batchIds.current.add(book.id));
-      if(!books.length)setAnalysis(undefined);
-      setBooks(old=>[...old,...result.books]);
-    } catch(e){setError(problemText(e));}
-    finally{active.current=undefined;setStage('');}
+    void discard();
+    setBooks([]);setAnalysis(undefined);setError('');setWarnings([]);
+    setRows([]);setName('');setReport('');setTagReport('');
+    setRetry(false);setReviewOnly(false);setLocal(true);
   };
   const runBooks=async(batchBooks=books)=>{
     if(active.current || !window.studyLan) return;
@@ -116,7 +99,7 @@ function LectureDialog({ close }: { close: () => void }) {
     const lan=window.studyLan;
     const update=(id:string,patch:Partial<Book>)=>setBooks(prev=>prev.map(b=>b.id===id?{...b,...patch}:b));
     try{
-      const checkOwner=lectureOwnerCheck();
+      checkOwner();
       const lectures=batchBooks.filter(b=>!b.sourceType);
       const extras=batchBooks.filter(b=>b.sourceType);
       const queue=[...lectures,...extras];
@@ -190,36 +173,22 @@ function LectureDialog({ close }: { close: () => void }) {
     if (id) await window.studyLan?.discard(id).catch(()=>undefined);
   };
   useEffect(()=>()=>{ active.current?.abort(); batchIds.current.forEach(releaseBook); void discard(); },[]);
-  const startLocal=()=>{
-    try{
-      owner.current=lectureOwnerCheck();
-      setLocal(true);
-    } catch(e){setError(problemText(e));}
-  };
-  const ready=(incoming:Book[],notes:string[],taxonomyNotes:string[],tagNotes:string[])=>{
+  const ready=(incoming:Book[],notes:string[],taxonomyNotes:string[],tagNotes:string[],confirm=false)=>{
     setAnalysis({taxonomyNotes,tagNotes});
     setLocal(false);setRows([]);setName('');setReport('');setTagReport('');setRetry(false);
     setWarnings(notes);setBooks(incoming);
     incoming.forEach(b=>batchIds.current.add(b.id));
-    try {owner.current?.();void runBooks(incoming);}
-    catch(e){ setError(problemText(e)); }
+    if(!confirm)void runBooks(incoming);
   };
-  const choose = async () => {
-    if (active.current) return;
-    setAnalysis(undefined);
+  const reviewBook = async (folder:ReviewFolder,customTitle?:string) => {
     const controller = new AbortController();
     active.current = controller;
-    setRows([]); setWarnings([]); setError(''); setReport(''); setName(''); setTagReport(''); setReviewOnly(false); setRetry(false);
-    setStage('正在读取 Word 自动编号');
+    handle.current = folder.batchId;
+    setLocal(false);
+    setName(folder.sourceFileName);
+    setTitle(customTitle || folder.sourceFileName.replace(/\.docx$/i,''));
     try {
-      await discard();
-      if (!window.studyLan?.lecture) throw new Error('STUDY_LAN_UNAVAILABLE');
-      const folder = await window.studyLan.lecture();
-      if (!folder) return;
-      handle.current = folder.batchId;
-      if (controller.signal.aborted) return await discard();
-      setName(folder.sourceFileName);
-      setTitle(folder.sourceFileName.replace(/\.docx$/i,''));
+      checkOwner();
       setStage('正在解析图片、公式和答案，并与云端题库核对');
       const current: Job = lectureJob(folder);
       const plan = await current.prepare();
@@ -255,17 +224,14 @@ function LectureDialog({ close }: { close: () => void }) {
   const videos = rows.filter(r=>r.video && !r.hasVideo && r.action!=='review').length;
   const changes = rows.some(r=>r.action==='create'||r.action==='fill'||(r.action==='keep' && r.position)) || videos>0;
   return <Modal open title="讲义入库与视频绑定" width={990} style={{top:16}} styles={{body:{maxHeight:'calc(100vh - 130px)',overflowY:'auto'}}} footer={null} onCancel={close} maskClosable={false} keyboard={!busy} closable={!busy}>
-    {local ? <StudyLocalLecture onBack={()=>setLocal(false)} onReady={ready} onBusy={setAnalyzing}/> :
+    {local ? <StudyLocalLecture checkOwner={checkOwner} onReview={reviewBook} onReady={ready} onBusy={setAnalyzing}/> :
     <Space direction="vertical" size={12} style={{width:'100%'}}>
-      <Typography.Text type="secondary">自动处理多份 Word 和录屏，或逐份核对题目与 MP4。保留已有答案和视频，入库后需另行授权学生查看。</Typography.Text>
-      <Space wrap>
-        {!books.length && !rows.length && (window.studyLan as any)?.localFolders &&
-          <Button type="primary" onClick={startLocal} disabled={busy}>本机 Codex 自动处理</Button>}
-        <Button onClick={choose} disabled={busy || !!books.length} icon={<FolderOpenOutlined />}>选择讲义文件夹</Button>
-        {window.studyLan?.lectureFolders && <Button onClick={addFolders} disabled={busy}>{books.length?'继续添加文件夹':'选择批量清单文件夹'}</Button>}
+      {!books.length && <Space wrap>
+        <Button onClick={reset} disabled={busy}>重新选择资料</Button>
         {name && <Typography.Text>{name}</Typography.Text>}
-      </Space>
+      </Space>}
       {books.length>0 && <>
+        {!books.some(b=>b.summary) && !busy && <Alert type="info" showIcon message="已读取原有匹配，请核对讲义归属和视频后确认入库。"/>}
         <Typography.Text>共 {books.length} 份资料，{books.reduce((n,b)=>n+b.videoCount,0)} 个视频。先处理讲义，再用题集和试卷补解析。原有答案、解析和视频都会保留。</Typography.Text>
         <Table<Book> size="small" dataSource={books} rowKey="id" pagination={{pageSize:6,showSizeChanger:false,hideOnSinglePage:true}}
           scroll={{x:680,y:270}} columns={[
@@ -273,12 +239,12 @@ function LectureDialog({ close }: { close: () => void }) {
             {title:'视频',dataIndex:'videoCount',width:60},
             {title:'处理结果',render:(_,b)=><>{b.summary || '待导入'}{!!b.notes?.length && <details><summary>查看明细（{b.notes.length}）</summary>
               <div style={{maxHeight:140,overflowY:'auto'}}>{b.notes.map((n,i)=><div key={i}>{n}</div>)}</div></details>}</>},
-            {title:'操作',width:70,render:(_,b)=><Button size="small" type="link" disabled={busy} onClick={()=>{releaseBook(b.id);setBooks(old=>old.filter(x=>x.id!==b.id));}}>移除</Button>}
+            {title:'操作',width:70,render:(_,b)=><Button size="small" type="link" disabled={busy} onClick={()=>{if(books.length===1){reset();return;}releaseBook(b.id);setBooks(old=>old.filter(x=>x.id!==b.id));}}>移除</Button>}
           ]}/>
         <Space wrap>
           {books.some(b=>!b.done) && <Button type="primary" disabled={busy} onClick={()=>void runBooks()}>{books.some(b=>b.summary)?'继续未完成讲义':'确认批量入库并绑定'}</Button>}
-          <Button disabled={busy} onClick={clearBooks}>清空清单</Button>
-          <Typography.Text type="secondary">仅处理清单内的文件。不会自动向学生开放。</Typography.Text>
+          <Button disabled={busy} onClick={reset}>重新选择资料</Button>
+          <Typography.Text type="secondary">已入库的内容会保留，不会自动向学生开放。</Typography.Text>
         </Space>
       </>}
       {rows.length>0 && <div style={{display:'flex',alignItems:'center',gap:8}}>
@@ -333,10 +299,16 @@ function LectureDialog({ close }: { close: () => void }) {
   </Modal>;
 }
 
-export function StudyLectureImport() {
-  const [open,setOpen] = useState(false);
+export function StudyLectureImport({disabled=false}: {disabled?:boolean}) {
+  const [owner,setOwner]=useState<() => void>();
+  const open=()=>{
+    try {
+      const check=lectureOwnerCheck();
+      setOwner(()=>check);
+    } catch(e) { message.error(problemText(e)); }
+  };
   return <>
-    <Button size="small" icon={<FolderOpenOutlined />} onClick={()=>setOpen(true)}>讲义入库</Button>
-    {open && <LectureDialog close={()=>setOpen(false)} />}
+    <Button disabled={disabled} icon={<FolderOpenOutlined />} onClick={open}>讲义入库</Button>
+    {owner && <LectureDialog close={()=>setOwner(undefined)} checkOwner={owner} />}
   </>;
 }

@@ -95,6 +95,36 @@ async function test(){
     assert.equal(many.folders.length,65);
     assert(many.warnings.join().includes('超过单目录上限'));
     await assert.rejects(processor.plan({folders:many.folders},signal),/CHANGED/);
+    const preview=createProcessor({appRoot:dir,choose:async()=>[b],detect:async()=>({})});
+    await file('乙/资料/例1.mp4');
+    await file('乙/资料/例2.mp4');
+    const picked=(await preview.folders(signal,{recursive:false})).folders[0];
+    const one={id:picked.id,documents:['末卷.DOCX'],videos:['例2.mp4']};
+    const parse=async()=>({questions:[{kind:'example',number:2}],warnings:[]});
+    const result=await preview.review(one,signal,parse);
+    assert.deepEqual(result.view.videos.map(v=>v.file),['例2.mp4']);
+    assert.deepEqual((await preview.review({...one,videos:[]},signal,parse)).view.videos,[]);
+    for(const change of [{id:'other'},{documents:['其他.docx']},{videos:['../外部/例2.mp4']}]){
+      await assert.rejects(preview.review({...one,...change},signal,parse),/CHANGED/);
+    }
+    // A portable folder can be resumed without selecting a JSON file. Only
+    // checked clips are carried over and the original matches stay untouched.
+    const record=path.join(b,'.gewu-lecture.json');
+    const previous=JSON.stringify({version:1,lectures:[{
+      file:'末卷.DOCX',lecture:'先前归属',sha256:'a'.repeat(64),
+      videos:[1,2].map(number=>({file:'例'+number+'.mp4',sha256:'b'.repeat(64),kind:'example',group:1,number}))
+    }]});
+    await fs.writeFile(record,previous,'utf8');
+    const restored=await preview.plan({folders:[one]},signal);
+    assert.equal(restored.confirm,true);
+    assert.deepEqual(restored.books[0].clips,['例2.mp4 → 例2']);
+    const [recorded]=await preview.apply({id:restored.id,titles:['动量讲义']},signal);
+    assert.equal(recorded.view.lecture,'动量讲义');
+    assert.equal(recorded.view.videoCount,1);
+    assert.equal(recorded.book.videos[0].number,2);
+    assert.equal(await fs.readFile(record,'utf8'),previous);
+    preview.clear();
+    await assert.rejects(preview.review(one,signal,parse),/CHANGED/);
     const bridge=createStudyLan({appRoot:dir,choose:async()=>[a]});
     await assert.rejects(bridge.localFolders({recursive:'false'}),/CHANGED/);
     const shallow=await bridge.localFolders({recursive:false});

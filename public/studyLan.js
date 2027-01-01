@@ -95,7 +95,9 @@ function createStudyLan({appRoot,configFile,choose,request=cloud,share=locateSha
       return exclusive(async (_,signal)=>{
         folder=null;
         let result;
-        if(id!==undefined){
+        if(id && typeof id==='object'){
+          result=await local.review(id,signal);
+        } else if(id!==undefined){
           const item=library.get(id);
           if(!item || item.expires<Date.now()) throw fail('STUDY_LECTURE_MANIFEST_INVALID');
           result=await batch.openBook(item,appRoot,signal);
@@ -177,7 +179,7 @@ function registerStudyLan({ipcMain,dialog,getWindow,localData,appRoot,devURL}) {
   const configFile=path.join(localData,'GewuStudyLAN','nas.json');
   const service=createStudyLan({appRoot,configFile,choose:async (kind,dir)=>{
     const {canceled,filePaths}=await dialog.showOpenDialog(getWindow(),kind==='localFolders'
-      ? {title:'选择讲义与录屏所在的文件夹，下一步勾选要处理的文件',properties:['openDirectory','multiSelections']}
+      ? {title:'选择资料文件夹（可多选）',properties:['openDirectory','multiSelections']}
       : kind==='lectureFolders'
       ? {title:'选择含批量导入清单的文件夹',properties:['openDirectory','multiSelections']}
       : kind==='video'

@@ -222,13 +222,55 @@ function taxonomySnapshot(value){
   }
   return Buffer.byteLength(JSON.stringify(safe))<=2*1024**2?safe:{};
 }
+// A folder copied from another computer can have verified matches but no
+// local writer state. Never rewrite it or implicitly add unselected files.
+// These rows still require confirmation and openBook's content checks.
+async function preparedSelection(folders, labels, needsEncoder, signal){
+  const items=[];
+  try {
+    for(const source of folders){
+      check(signal);
+      const state=await fs.lstat(path.join(source.folder,'.gewu-lecture-state')).catch(e=>{
+        if(e.code!=='ENOENT')throw e;
+        return null;
+      });
+      if(!needsEncoder && state)return null; // Managed batches keep the normal analysis path.
+      const list=await readList(source.folder,signal);
+      const remaining=new Set(source.videos);
+      for(const file of source.documents){
+        const item=list.find(entry=>entry.book.file===file);
+        if(!item)return null;
+        item.book.videos=item.book.videos.filter(clip=>remaining.delete(clip.file));
+        item.view.videoCount=item.book.videos.length;
+        item.view.folder=labels.get(source.folder);
+        items.push(item);
+      }
+      if(remaining.size)return null;
+    }
+  } catch(e){check(signal);return null;}
+  return items;
+}
 function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
   const locations=new Map();
   let pending;
   const ttl=8*3600000;
   const clear=()=>{pending=null;locations.clear();};
+  // Both review and automatic processing use only the original picker handles.
+  const resolveSelection=f=>{
+    const e=locations.get(f?.id);
+    if(!e || e.expires<Date.now() || !f.documents?.length) throw changed();
+    const documents=selected(f.documents,e.view.documents);
+    return {dir:e.dir,label:e.view.folder,documents,videos:selected(f.videos,e.view.videos)};
+  };
   return {
     clear,
+    async review(input,signal,parse){
+      const {dir,documents,videos}=resolveSelection(input);
+      if(documents.length!==1 || path.relative(dir,await fs.realpath(dir)))throw changed();
+      check(signal);
+      return require('./studyLectureFolder').openLecture(dir,appRoot,signal,parse,undefined,
+        {document:documents[0],videos:new Set(videos)});
+    },
     async folders(signal,options={}){
       if(options?.recursive!==undefined && typeof options.recursive!=='boolean')throw changed();
       const picked=await choose('localFolders');
@@ -245,18 +287,27 @@ function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
       if(!Array.isArray(input?.folders) || !input.folders.length || input.folders.length>64) throw changed();
       const labels=new Map();
       const folders=input.folders.map(f=>{
-        const e=locations.get(f?.id);
-        if(!e || e.expires<Date.now() || !f.documents?.length) throw changed();
-        labels.set(e.dir,e.view.folder);
-        const documents=selected(f.documents,e.view.documents);
+        const {dir,label,documents,videos}=resolveSelection(f);
+        labels.set(dir,label);
         const protectedDocuments=selected(f.protectedDocuments??[],documents);
-        return {folder:e.dir,documents,videos:selected(f.videos,e.view.videos),
+        return {folder:dir,documents,videos,
           ...(protectedDocuments.length?{protectedDocuments}:{})};
       });
       if(new Set(folders.map(f=>f.folder)).size!==folders.length)throw changed();
       if(folders.reduce((sum,f)=>sum+f.documents.length,0)>512)throw fail('STUDY_LECTURE_BATCH_FULL');
       const tools=await detect(appRoot);
-      if(folders.some(f=>f.videos.length) && !tools.ffmpeg)throw fail('STUDY_LOCAL_FFMPEG_MISSING');
+      const needsEncoder=folders.some(f=>f.videos.length) && !tools.ffmpeg;
+      const prepared=await preparedSelection(folders,labels,needsEncoder,signal);
+      if(prepared){
+        const id=randomUUID();
+        pending={id,prepared,expires:Date.now()+ttl};
+        const books=prepared.map(({view,book})=>({...view,clips:book.videos.map(v=>{
+          const label=(v.kind==='example'?'例':'练习')+v.number;
+          return v.file+' → '+clipLabel({group:v.group,label});
+        })}));
+        return {id,books,confirm:true,review:['已找到与所选文件对应的匹配记录。请确认讲义归属和视频后入库。']};
+      }
+      if(needsEncoder)throw fail('STUDY_LOCAL_FFMPEG_MISSING');
       const taxonomy=taxonomySnapshot(input.taxonomy);
       const {plan,review,proofreading,taxonomyNotes,tagNotes}=await run(appRoot,'plan',
         {folders,proofread:input.proofread===true,codex:tools.loggedIn?tools.codex:null,taxonomy},tools,signal);
@@ -271,13 +322,19 @@ function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
     async apply(input,signal){
       const job=pending;
       if(!job || job.id!==input?.id || job.expires<Date.now())throw changed();
-      const list=job.plan.folders.flatMap(f=>f.lectures);
+      const list=job.prepared ? job.prepared.map(item=>item.book) : job.plan.folders.flatMap(f=>f.lectures);
       if(!list.length || !Array.isArray(input.titles) || input.titles.length!==list.length)throw changed();
       list.forEach((book,i)=>{
         const title=input.titles[i];
         if(typeof title!=='string' || !title.trim() || title.length>240 || /[\\/\p{Cc}\p{Cs}\u2028\u2029]/u.test(title))throw changed();
         book.lecture=title.trim();
       });
+      if(job.prepared){
+        check(signal);
+        for(const item of job.prepared)item.view.lecture=item.book.lecture;
+        clear();
+        return job.prepared;
+      }
       const result=await run(appRoot,'apply',job.plan,job.tools,signal);
       check(signal);
       if(!result?.ok || !result.applied) throw fail('STUDY_LOCAL_BUILD_FAILED');

@@ -16,6 +16,11 @@ function compile(file) {
 }
 
 async function run() {
+  const pageSource = name => fs.readFileSync(path.join(__dirname,'../pages/'+name+'.tsx'),'utf8');
+  const importer = pageSource('QuestionBankImport');
+  assert.match(importer,/studyAdmin &&[\s\S]*?<StudyLectureImport[\s\S]*?<StudyBatchVideos/);
+  assert.doesNotMatch(pageSource('QuestionBankPreview'),/StudyLectureImport|StudyBatchVideos/);
+
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
@@ -49,21 +54,37 @@ async function run() {
       const titles=['2025年秋季高二同步讲义 · 动量专题','2026届选考复习讲义 · 动量专题'];
       window.receipts=[];
       window.studyLan = {
-        localFolders:async()=>({folders:[{id:'root',folder:'资料/物理',documents:['力学.docx'],videos:[]}],
-          tools:{codexVersion:'',loggedIn:false,ffmpeg:false},warnings:[]}),
-        localPlan:async()=>({id:'analysis',review:['普通处理记录'],books:[{
+        localFolders:async options=>{
+          if(!options.recursive) throw Error('Subfolders disabled');
+          return {folders: window.multi
+            ? titles.map((_,i)=>({id:'root'+i,folder:'目录'+i,documents:['动量.docx'],videos:[]}))
+            : [{id:'root',folder:'资料/物理',documents:['力学.docx'],videos:['例1.mp4','忽略.mp4']}],
+            tools:{codexVersion:'',loggedIn:false,ffmpeg:false},warnings:[]};
+        },
+        localPlan:async input=>window.multi
+          ? {id:'multiple',confirm:true,review:[],books:input.folders.map((entry,i)=>({
+            lecture:titles[i],folder:'目录'+i,sourceFileName:entry.documents[0],clips:[],
+          }))}
+          : ({id:'analysis',review:['普通处理记录'],books:[{
           lecture:titles[0],folder:'资料/物理',sourceFileName:'力学.docx',clips:[],
         }],taxonomyNotes:['题型分析 · 1 份讲义',...Array.from({length:30},(_,i)=>'动量 · 碰撞 · '+i+' 题')],
         tagNotes:['逐题打标预览 · 61 题',...Array.from({length:61},(_,i)=>'例'+(i+1)+' · 动量 · 碰撞模型 · 整体法')]}),
         localClear:async()=>{},
-        localApply:async()=>({books:[{id:'book0',folder:'资料/物理',sourceFileName:'力学.docx',lecture:titles[0],videoCount:0}],warnings:[]}),
-        lectureFolders:async()=>({books:titles.map((lecture,i)=>({lecture,id:'book'+i,folder:'目录'+i,sourceFileName:'动量.docx',videoCount:0})),warnings:[]}),
-        lecture: async id => ({
-          ...(id ? {lecture:titles[+id.slice(-1)]} : {}),
-          batchId: 'batch-' + ++batch, sourceFileName: '电磁感应练习.docx',
-          questions:questions.map(q=>({...q,kind:q.kind==='practice'?'exercise':q.kind})),
-          videos:id ? [] : videos.map(q=>({...q,kind:q.kind==='practice'?'exercise':q.kind})), warnings:['未识别的录屏已忽略'], bytes: new Uint8Array([1]),
-        }),
+        localApply:async input=>({books:input.titles.map((lecture,i)=>({
+          lecture,id:'book'+i,folder:'目录'+i,sourceFileName:window.multi?'动量.docx':'力学.docx',videoCount:0
+        })),warnings:[]}),
+        lecture: async id => {
+          if (typeof id!=='string') {
+            window.reviewSelection=id;
+            id=undefined;
+          }
+          return {
+            ...(id ? {lecture:titles[+id.slice(-1)]} : {}),
+            batchId: 'batch-' + ++batch, sourceFileName: '电磁感应练习.docx',
+            questions:questions.map(q=>({...q,kind:q.kind==='practice'?'exercise':q.kind})),
+            videos:id ? [] : videos.map(q=>({...q,kind:q.kind==='practice'?'exercise':q.kind})), warnings:['未识别的录屏已忽略'], bytes: new Uint8Array([1]),
+          };
+        },
         discard: async id => events.push(['discard',id]),
         onProgress: handler => {
           if (window.listener) throw new Error('Duplicate progress subscription');
@@ -156,7 +177,12 @@ async function run() {
     };
     const start = async () => {
       await click('讲义入库');
-      await click('选择讲义文件夹');
+      assert.equal(await page.getByText(/选择批量清单文件夹|选择讲义文件夹|本机 Codex 自动处理/).count(),0);
+      await click('选择资料文件夹');
+      await page.getByRole('checkbox',{name:'力学.docx'}).check();
+      await page.getByRole('checkbox',{name:'例1.mp4'}).check();
+      await click('逐题核对后入库');
+      assert.deepEqual(await page.evaluate(()=>window.reviewSelection),{id:'root',documents:['力学.docx'],videos:['例1.mp4']});
       await see('共 224 题');
       for (const text of ['新增 2','补答案 1','保留 220','待核对 1','可绑定 2 个视频','保留已有视频','暂不绑定']) await see(text);
       const picker = page.getByRole('combobox',{name:'练习5选择视频'});
@@ -216,9 +242,14 @@ async function run() {
     assert.equal((await receipts())[0].length,223);
     assert.equal((await receipts())[0][0].placements[0].lecture,'电磁感应练习');
     await click('讲义入库');
-    await click('选择批量清单文件夹');
+    await page.evaluate(()=>{window.multi=true;});
+    await click('选择资料文件夹');
+    await page.getByRole('checkbox',{name:/全选讲义/}).check();
+    assert.equal(await page.getByRole('button',{name:'逐题核对后入库'}).count(),0);
+    await click('开始自动处理');
     await see('2025年秋季高二同步讲义 · 动量专题');
     await see('2026届选考复习讲义 · 动量专题');
+    assert.equal((await receipts()).length,1);
     await click('确认批量入库并绑定');
     await page.getByText('归属已核验 223',{exact:false}).nth(1).waitFor();
     assert.equal((await receipts()).length,3);
@@ -227,8 +258,8 @@ async function run() {
     await layout();
     await page.locator('.ant-modal-close').click();
     await click('讲义入库');
-    await click('本机 Codex 自动处理');
-    await click('选择一个或多个文件夹');
+    await page.evaluate(()=>{window.multi=false;});
+    await click('选择资料文件夹');
     await page.getByRole('checkbox',{name:'力学.docx'}).check();
     await click('开始自动处理');
     await see('题型分析 · 1 份讲义');
@@ -252,11 +283,9 @@ async function run() {
     await see('动量 · 碰撞 · 1 题');
     await layout();
     await click('移除');
-    await click('选择批量清单文件夹');
-    await see('2026届选考复习讲义 · 动量专题');
+    await page.getByRole('button',{name:'选择资料文件夹'}).waitFor();
     assert.equal(await page.getByText('题型分析 · 1 份讲义').count(),0);
     assert.equal(await page.getByText('逐题打标预览 · 61 题').count(),0);
-    await click('清空清单');
     await page.locator('.ant-modal-close').click();
     assert.deepEqual(errors,[]);
     console.log('Lecture import passed: preview, confirmation, media alignment, conflict filtering, existing video protection, cancellation, retry, pagination and layout');

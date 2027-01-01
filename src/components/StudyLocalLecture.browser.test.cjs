@@ -74,11 +74,11 @@ async function run() {
         localClear:async()=>{events.push(['clear']);},
       };
       window.mount=()=>root.render(React.createElement(antd.Modal,{
-        title:'讲义入库与视频绑定',open:true,width:990,style:{top:16},styles:{body:{maxHeight:'calc(100vh - 130px)',overflowY:'auto'}},footer:null,
+        title:'讲义入库与视频绑定',open:true,onCancel:()=>root.render(null),width:990,style:{top:16},styles:{body:{maxHeight:'calc(100vh - 130px)',overflowY:'auto'}},footer:null,
       },React.createElement(exports.StudyLocalLecture,{
         onReady:(books,notes,suggestions,tags)=>{events.push(['ready',books,notes,suggestions,tags]);root.render(null);},
         onBusy:value=>events.push(['busy',value]),
-        onBack:()=>{events.push(['back']);root.render(null);},
+        checkOwner:()=>{},
       })));
       window.mount();
     },script);
@@ -86,7 +86,7 @@ async function run() {
     const box=name=>page.getByRole('checkbox',{name});
     const submit=page.getByRole('button',{name:'开始自动处理'});
     const submitDisabled=async()=>assert.ok(await submit.isDisabled());
-    await click('选择一个或多个文件夹');
+    await click('选择资料文件夹');
     await box('动量.docx').waitFor();
     await submitDisabled();
     const recursive=box('包含所有子文件夹');
@@ -159,7 +159,7 @@ async function run() {
     assert.equal(events('busy').at(-1)[1],false);
     assert.equal(events('cancel').length,1);
     await page.evaluate(()=>{window.toolsOff=true;delete window.dbService;window.mount();});
-    await click('选择一个或多个文件夹');
+    await click('选择资料文件夹');
     await page.getByText('未检测到 Codex').waitFor();
     await box('动量.docx').check();
     await submit.click();
@@ -167,17 +167,17 @@ async function run() {
     assert.deepEqual(await page.evaluate(()=>window.events.filter(([t])=>t==='plan').at(-1)[1].folders[0].videos),[]);
     assert.deepEqual(await page.evaluate(()=>window.events.filter(([t])=>t==='plan').at(-1)[1].taxonomy),{});
     await page.evaluate(()=>{window.many=true;window.mount();});
-    await click('选择一个或多个文件夹');
+    await click('选择资料文件夹');
     await box('video-0.mp4').waitFor();
     assert.equal(await page.getByRole('checkbox',{name:/video-/}).count(),16);
     await box('全选视频').check();
     await page.getByText('视频已选 2500 / 2500').waitFor();
     await page.locator('.ant-pagination-next').click();
     assert.ok(await box('video-16.mp4').isChecked());
-    await click('返回入库方式');
+    await page.locator('.ant-modal-close').click();
     await page.waitForFunction(()=>window.events.filter(([type])=>type==='clear').length===3);
     await page.evaluate(()=>{window.tree=true;window.mount();});
-    await click('选择一个或多个文件夹');
+    await click('选择资料文件夹');
     await page.getByText('资料/0/力学',{exact:true}).waitFor();
     await page.getByText(/已忽略 3 份 PDF/).waitFor();
     await box('全选讲义').check();
@@ -191,7 +191,7 @@ async function run() {
     await page.locator('.ant-pagination-prev').click();
     assert.ok(!await box('试卷0.docx').isChecked());
     assert.ok(!await submit.isDisabled());
-    await click('返回入库方式');
+    await page.locator('.ant-modal-close').click();
     assert.deepEqual(errors,[]);
     console.log('Local lecture UI passed: opt-in files, grouped selection, one-click plan/apply, custom title, skipped folder, reports, errors, cancellation, cleanup and lecture-only mode.');
   } finally {await browser.close();}

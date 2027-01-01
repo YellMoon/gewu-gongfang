@@ -173,10 +173,10 @@ function BatchDialog({ close }: { close: () => void }) {
   </Modal>;
 }
 
-export function StudyBatchVideos() {
+export function StudyBatchVideos({disabled=false}: {disabled?:boolean}) {
   const [open, setOpen] = useState(false);
   return <>
-    <Button size="small" aria-label="批量绑定讲解" icon={<VideoCameraOutlined />} onClick={() => setOpen(true)}>批量绑定讲解</Button>
+    <Button disabled={disabled} aria-label="批量绑定讲解" icon={<VideoCameraOutlined />} onClick={() => setOpen(true)}>批量绑定讲解</Button>
     {open && <BatchDialog close={() => setOpen(false)} />}
   </>;
 }

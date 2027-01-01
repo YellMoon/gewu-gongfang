@@ -44,12 +44,13 @@ function ownedClips(files, docs, doc, dedicated) {
 
 // Only files under the folder picked by the owner receive opaque handles.
 // When clips are present, never infer a topic from the final digits of a source recording.
-async function openLecture(dir, root, signal, parse = parseDocx, pick) {
+async function openLecture(dir, root, signal, parse = parseDocx, pick, selection) {
   const invalid = () => fail('STUDY_LAN_FOLDER_INVALID');
   const entries = await fs.readdir(dir, {withFileTypes:true});
   const docs = entries.filter(e => e.isFile() && !e.name.startsWith('~$') && /\.docx$/i.test(e.name));
   check(signal);
-  const selected = await chooseDocument(dir,docs,signal,pick);
+  const selected = selection ? docs.find(d => d.name === selection.document) : await chooseDocument(dir,docs,signal,pick);
+  if (selection && !selected) throw fail('STUDY_LOCAL_CHANGED');
   if (!selected) return null;
   const doc = path.join(dir,selected.name);
   const stat = await fs.lstat(doc);
@@ -64,7 +65,8 @@ async function openLecture(dir, root, signal, parse = parseDocx, pick) {
   if (sha(bytes) !== sha(await fs.readFile(doc))) throw fail('STUDY_LAN_FILE_CHANGED');
   const ids = new Map(), videos = [], warnings = [...(lecture.warnings || [])];
   const multi = docs.length > 1;
-  const sub = entries.filter(e => e.isDirectory() && (multi
+  const selectedDirs = selection && new Set([...selection.videos].map(file => file.split('/').slice(0,-1).join('/')));
+  const sub = entries.filter(e => e.isDirectory() && (!selectedDirs || selectedDirs.has(e.name)) && (multi
     ? splitSuffix.test(e.name) && e.name.replace(splitSuffix,'').normalize('NFC').toLowerCase() === docStem(selected)
     : /(?:^逐题|[（(]逐题[）)])$/u.test(e.name)));
   if (!multi && sub.length > 1) throw invalid();
@@ -76,7 +78,8 @@ async function openLecture(dir, root, signal, parse = parseDocx, pick) {
   if (dedicated && !(await fs.lstat(base)).isDirectory()) throw invalid();
   const list = dedicated ? await fs.readdir(base,{withFileTypes:true}) : sub.length ? [] : entries;
   const managed = list.some(e => e.name === '.gewu-video' && e.isDirectory());
-  const candidates = list.filter(e => e.isFile() && /\.mp4$/i.test(e.name));
+  const candidates = list.filter(e => e.isFile() && /\.mp4$/i.test(e.name) &&
+    (!selection || selection.videos.has(dedicated ? sub[0].name+'/'+e.name : e.name)));
   const files = multi ? ownedClips(candidates,docs,selected,dedicated) : candidates;
   const skipped = candidates.length - files.length;
   if (skipped) warnings.push('已跳过 '+skipped+' 个属于其他讲义或归属不明确的视频。');

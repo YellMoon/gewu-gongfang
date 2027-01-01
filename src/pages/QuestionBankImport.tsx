@@ -5,6 +5,9 @@ import {
   InputNumber, Divider, Checkbox, Collapse, Empty, Row, Col, Typography, Radio, Steps, Alert, Statistic, Drawer
 } from 'antd';
 import Table from '../components/NumberedTable';
+import { StudyLectureImport } from '../components/StudyLectureImport';
+import { StudyBatchVideos } from '../components/StudyBatchVideos';
+import { useStudyAdmin } from '../components/StudyManagement';
 import { FileWordOutlined, CheckCircleOutlined, DownloadOutlined } from '@ant-design/icons';
 import type { Question, KnowledgeNode, ImportTask, ImportTaskItem, TaxonomySystem } from '../types';
 import AutoCloseSelect from '../components/AutoCloseSelect';
@@ -252,6 +255,7 @@ function importTaskStatusText(status: string): string {
 }
 
 const QuestionBankImport: React.FC = () => {
+  const studyAdmin = useStudyAdmin();
   const [questions, setQuestions] = useState<Question[]>([]);
   const [knowledgeNodes, setKnowledgeNodes] = useState<KnowledgeNode[]>([]);
   const [modelNodes, setModelNodes] = useState<KnowledgeNode[]>([]);
@@ -766,7 +770,13 @@ const QuestionBankImport: React.FC = () => {
       {/* Main Content */}
       <Col span={24}>
         <Card style={{ margin: 0 }}>
-
+          {studyAdmin && (
+            <Space wrap size={12} style={{ marginBottom: 20 }}>
+              <Text strong>按文件夹导入</Text>
+              <StudyLectureImport disabled={wordImporting || committingBatch || modalVisible} />
+              <StudyBatchVideos disabled={wordImporting || committingBatch || modalVisible} />
+            </Space>
+          )}
           <Steps
             current={importStep}
             style={{ marginBottom: 20 }}
