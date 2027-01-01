@@ -48,7 +48,7 @@ assert.ok(
 
 assert.ok(source.includes('miniapp/project.config.json'), 'deploy readiness should check miniapp project config');
 assert.ok(source.includes('https://physicsedu.xyz/cloud-business'), 'deploy readiness should check the cloud business authority API');
-assert.ok(source.includes('npm run miniapp:release-check'), 'deploy readiness should mention miniapp release check command');
+assert.ok(source.includes('contracts?.miniappRetirement'), 'deploy readiness should require the retirement contract');
 assert.ok(source.includes("require('dotenv')"), 'deploy readiness should load environment files itself');
 assert.ok(source.includes('.env.local'), 'deploy readiness should load the project .env.local file');
 assert.strictEqual(source.includes('pages/desktop-online-registration/index'), false, 'desktop silent registration must not require a miniapp QR pairing page');
@@ -74,11 +74,29 @@ for (const name of [
 for (const marker of ['beginUnifiedOnlineRegistration', 'offlineLease', 'awaiting_confirmation', 'confirmAndSubmit']) {
   assert.ok(source.includes(marker), `deploy readiness must gate unified desktop marker: ${marker}`);
 }
-for (const marker of ['onClick={beginRegistration} block', 'returnToPasswordLogin', 'onClick={returnToPasswordLogin}']) {
+for (const marker of ['className="desktop-identity-password-form" onSubmit=',
+        'void beginPasswordVerification();',
+        'htmlType="submit"',
+        'claimAutomaticDesktopRegistration({ pending, attemptRef: automaticRegistrationRef })',
+        'void completeRegistration(pending);', 'returnToPasswordLogin', 'onClick={returnToPasswordLogin}']) {
   assert.ok(source.includes(marker), `deploy readiness must gate recoverable desktop login flow: ${marker}`);
 }
 assert.strictEqual(source.includes("router.post('/primary-host/bootstrap'"), false);
 
+const originalRead = fs.readFileSync;
+try {
+  for (const retired of [false, true]) {
+    fs.readFileSync = function (file, ...args) {
+      const text = originalRead.call(this, file, ...args);
+      if (!String(file).endsWith('DesktopIdentityGate.tsx')) return text;
+      return retired ? text + '\nonClick={beginRegistration}' : text.replace('void beginPasswordVerification();', '');
+    };
+    assert.ok(readiness.checkIdentityArchitecture().issues.some(issue => issue.includes('identityRuntimeGate')),
+      'detect missing password submission or a retired sign-in entry');
+  }
+} finally {
+  fs.readFileSync = originalRead;
+}
 const architecture = readiness.checkIdentityArchitecture();
 assert.deepStrictEqual(architecture.issues, [], `identity architecture evidence failed: ${architecture.issues.join(', ')}`);
 const sourceSafety = readiness.checkIdentitySourceSafety();
@@ -96,9 +114,10 @@ const desktopRelease = readiness.checkDesktopReleaseBoundary();
 assert.deepStrictEqual(desktopRelease.issues, [], `desktop release boundary failed: ${desktopRelease.issues.join(', ')}`);
 assert.strictEqual(
   desktopRelease.miniappReleaseState,
-  'development-testable',
-  'the user-approved development build must be testable even though formal publication remains gated',
+  'retired',
+  'retired miniapp release configuration must not gate desktop releases',
 );
+assert.doesNotMatch(source.slice(source.indexOf('function main()')), /checkMiniappReleaseConfig\(\)|miniapp:release-check/);
 assert.strictEqual(desktopRelease.defaultDesktopFlavor, 'unified-desktop');
 
 console.log('deploy readiness checks passed');

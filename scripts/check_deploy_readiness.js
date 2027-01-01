@@ -96,10 +96,14 @@ const IDENTITY_EVIDENCE_CHECKS = Object.freeze([
     key: 'identityRuntimeGate',
     files: Object.freeze([
       Object.freeze({ path: 'src/components/DesktopIdentityGate.tsx', markers: Object.freeze([
-        'onClick={beginRegistration} block',
+        'className="desktop-identity-password-form" onSubmit=',
+        'void beginPasswordVerification();',
+        'htmlType="submit"',
+        'claimAutomaticDesktopRegistration({ pending, attemptRef: automaticRegistrationRef })',
+        'void completeRegistration(pending);',
         'returnToPasswordLogin',
         'onClick={returnToPasswordLogin}',
-      ]) }),
+      ]), forbidden: Object.freeze(['onClick={beginRegistration}', 'WechatOutlined']) }),
     ]),
   }),
 ]);
@@ -166,6 +170,9 @@ function checkIdentityArchitecture() {
       }
       for (const marker of file.markers) {
         if (!source.includes(marker)) missing.push(`${file.path}:${marker}`);
+      }
+      for (const marker of file.forbidden || []) {
+        if (source.includes(marker)) missing.push(`${file.path}:retired ${marker}`);
       }
     }
     const status = missing.length === 0 ? 'pass' : 'fail';
@@ -314,6 +321,10 @@ function checkDesktopReleaseBoundary() {
     'public/windowsHostFirewall.js',
   ];
 
+  const retirement = readJson('config/release-compatibility.json').contracts?.miniappRetirement;
+  if (!['desktop', 'cloud_business'].every(target => retirement?.participants?.includes(target))) {
+    issues.push('desktop and cloud retirement evidence contract is missing');
+  }
   if (packageJson.desktopBuildFlavor !== 'unified-desktop') {
     issues.push('default desktop package flavor must be unified-desktop');
   }
@@ -372,7 +383,7 @@ function checkDesktopReleaseBoundary() {
 
   return Object.freeze({
     defaultDesktopFlavor: packageJson.desktopBuildFlavor,
-    miniappReleaseState: 'development-testable',
+    miniappReleaseState: 'retired',
     issues: Object.freeze(issues),
   });
 }
@@ -380,7 +391,6 @@ function checkDesktopReleaseBoundary() {
 function main() {
   const required = checkRequiredEnv();
   const optional = checkOptionalEnv();
-  const miniapp = checkMiniappReleaseConfig();
   const identityArchitecture = checkIdentityArchitecture();
   const unifiedDesktopRegistration = checkUnifiedDesktopRegistration();
   const identitySourceSafety = checkIdentitySourceSafety();
@@ -393,8 +403,6 @@ function main() {
   required.forEach(item => console.log(`- ${item.name}: ${item.status}`));
   console.log('Optional env:');
   optional.forEach(item => console.log(`- ${item.name}: ${item.status}`));
-  console.log(`Miniapp appid: ${miniapp.appid || 'missing'}`);
-  console.log(`Miniapp API: ${miniapp.apiBase}`);
   console.log('Desktop identity evidence:');
   identityArchitecture.evidence.forEach(item => console.log(`- ${item.key}: ${item.status}`));
   console.log('Unified desktop registration evidence:');
@@ -403,14 +411,6 @@ function main() {
   console.log(`Desktop identity build safety: ${identityBuildSafety.issues.length === 0 ? 'pass' : 'fail'}`);
   console.log(`Desktop release boundary: ${desktopReleaseBoundary.issues.length === 0 ? 'pass' : 'fail'}`);
   console.log(`Miniapp release state: ${desktopReleaseBoundary.miniappReleaseState}`);
-
-  if (miniapp.issues.length > 0) {
-    console.log('Miniapp config issues:');
-    miniapp.issues.forEach(issue => console.log(`- ${issue}`));
-  }
-
-  console.log('Before miniapp upload, run: npm run miniapp:release-check');
-  console.log('Before backend deploy, run: node scripts/check_deploy_readiness.js');
 
   const identityIssues = [
     ...identityArchitecture.issues,
@@ -424,7 +424,7 @@ function main() {
     identityIssues.forEach(issue => console.log(`- ${issue}`));
   }
 
-  if (missingRequired.length > 0 || miniapp.issues.length > 0 || identityIssues.length > 0) {
+  if (missingRequired.length > 0 || identityIssues.length > 0) {
     process.exitCode = 1;
   }
 }
