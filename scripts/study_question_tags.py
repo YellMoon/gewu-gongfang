@@ -159,14 +159,14 @@ MAGNET = '带电粒子在磁场中的运动'
 MOMENTUM = '动量定理的应用'
 LINEAR = '线性阻力（f=kv）'
 TARGETS = {
-    '求速度方向': re.compile(r'(?:速度(?!大小)[的]?(?:方向|与.{0,8}夹角)|运动方向|速率和方向|速度大小(?:和|及|与)方向)'),
+    '求速度方向': re.compile(r'(?:(?<!加)(?<!角)速度(?!大小)[的]?(?:方向|与.{0,8}夹角)|运动方向|速率和方向|速度大小(?:和|及|与)方向)'),
     '求路程': re.compile(r'路程|轨迹(?:的)?(?:总)?长度'),
     '求位移': re.compile(r'位移(?!图|随|时间|和时间的关系)'),
     '求时间': re.compile(r'(?:耗时|时间(?![tT\d]|内|后|为|里的|的函数|关系|图|变化|相同))'),
-    '求速率': re.compile(r'(?<!平均)(?:速率|速度的?大小)'),
+    '求速率': re.compile(r'(?<!平均)(?<!加)(?<!角)(?:速率|速度的?大小)'),
     '求加速度': re.compile(r'(?<!重力)加速度(?!计|时间|图)'),
     '求平均速度': re.compile(r'平均速度'),
-    '求动能': re.compile(r'动能(?!定理|守恒|图|变化|的变化|的增量|增量)'),
+    '求动能': re.compile(r'动能(?!定理|守恒|图|变化|的变化|的增量|增量|进行|转化)'),
     '求冲量': re.compile(r'冲量(?!定理|守恒|图)'),
 }
 CUSTOM = {KNOW: (MAGNET, MOMENTUM), MODEL: (LINEAR, *TARGETS)}
@@ -177,18 +177,27 @@ FORCE = re.compile(r'阻力|阻尼力|黏滞力|粘滞力')
 LINEAR_EQ = re.compile(r'(?<![a-zA-Z])(?:f|F|F阻|f阻|阻力)(?:为|大小为|=|＝|:|：)+[-−]?[kK][·×*]?v(?![A-Za-z\d²³^·×*/+_-]|的?平方|的?二次方)|阻力(?:的?大小)?(?:与|和)(?:其|运动)?速(?:度|率)(?:的?大小)?成正比')
 USE_MOMENTUM = re.compile(r'(?:根据|应用|由|利用|运用|使用|结合|运用|列|据|用|对.{1,12})动量定理|动量定理(?:可得|得|有|知|列式)')
 CHANGE = re.compile(r'动量变化|力的冲量|冲量|阻力|洛伦兹力|碰撞|初速度|末速度|速度变化|作用时间|飞出|射出')
-ASK = re.compile(r'(?:求(?:出|解)?|计算|确定|试问|判断|画出|指出|写出|说明|多大|多少|何方向|为什么|？|\?)')
+ASK = re.compile(r'(?:(?<!要)(?<!需)(?<!请)(?<!不)求(?:出|解)?|计算|确定|试问|判断|画出|指出|写出|说明|多大|多少|何方向|为什么|？|\?)')
 CLAUSE = re.compile(r'[。；;！？?\n]')
 
 
 def _custom_facts(stem, solution, parts):
     """Match roles separately so one subquestion cannot supply another's verb."""
     facts = {}
-    field = next(_facts(FIELD, [stem]), None)
-    particle = next(_facts(PARTICLE, [stem]), None)
-    motion = next(_facts(MOTION, [stem]), None)
-    if field and particle and motion:
-        facts[MAGNET] = [particle[3], field[3]]
+    # Separate subquestions sometimes describe unrelated physical systems.
+    # Require local evidence that it is the particle that moves in this field.
+    for origin, text in parts:
+        for particle in _facts(PARTICLE, [(origin, text)]):
+            nearby = text[max(0, particle[1]-80):particle[2]+80]
+            if re.search(r'霍尔片|霍尔效应|单位体积|环电流|电子数|电路板', nearby):
+                continue
+            field = next(_facts(FIELD, [(origin, nearby)]), None)
+            motion = next(_facts(MOTION, [(origin, nearby)]), None)
+            if field and motion:
+                facts[MAGNET] = [particle[3], field[3]]
+                break
+        if MAGNET in facts:
+            break
     force = next(_facts(FORCE, [stem]), None)
     # Normalize only the notation of an explicitly stated drag law.
     def formula(src):

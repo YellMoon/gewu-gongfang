@@ -82,6 +82,17 @@ class QuestionTags(unittest.TestCase):
         self.assertFalse(names(choose(dict(item, sub_questions=[]), tree(targets))))
         self.assertEqual(names(choose(dict(stem='求小车在时间t内的平均速度。'), tree(targets))), {'求平均速度'})
 
+    def test_word_math_subpart_content_and_no_cross_part_false_positives(self):
+        catalog = tree([tags.LINEAR, '求速率', '求加速度', '求动能', '求路程'])
+        rows = choose(dict(stem='运动中阻力<span data-latex="f=k v"></span>。求：',
+                           sub_questions=[{'content': '粒子转过的最大路程。'},
+                                          {'content': '求竖直运动的加速度大小。'},
+                                          {'content': '若要求动能进行回收，求电阻。'}]), catalog)
+        self.assertEqual(names(rows), {tags.LINEAR, '求路程', '求加速度'})
+        unrelated = choose(dict(stem='氢原子中的电子绕核运动。',
+                                sub_questions=[{'stem': '将矩形环电流放在匀强磁场中。'}]))
+        self.assertNotIn(tags.MAGNET, names(unrelated))
+
     def test_cli(self):
         items = [dict(stem='传送带上放置一物块。'), dict(stem='理论知识。')]
         data = json.dumps(dict(taxonomy=tree(), items=items), ensure_ascii=False).encode('utf8')
