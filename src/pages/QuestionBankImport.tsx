@@ -5,13 +5,13 @@ import '../components/QuestionWindows.css';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Card, Button, Modal, Form, Input, Select as AntSelect, Space, Tag, message,
-  InputNumber, Divider, Checkbox, Collapse, Empty, Row, Col, Typography, Radio, Steps, Alert, Statistic, Drawer
+  InputNumber, Divider, Checkbox, Empty, Row, Col, Typography, Radio, Steps, Alert, Statistic, Drawer
 } from 'antd';
 import Table from '../components/NumberedTable';
 import { StudyLectureImport } from '../components/StudyLectureImport';
-import { StudyBatchVideos } from '../components/StudyBatchVideos';
+import './QuestionBankImport.css';
 import { useStudyAdmin } from '../components/StudyManagement';
-import { FileWordOutlined, CheckCircleOutlined, DownloadOutlined } from '@ant-design/icons';
+import { FolderOpenOutlined, FileWordOutlined, CheckCircleOutlined, DownloadOutlined } from '@ant-design/icons';
 import type { Question, KnowledgeNode, ImportTask, ImportTaskItem, TaxonomySystem } from '../types';
 import AutoCloseSelect from '../components/AutoCloseSelect';
 import QuestionTaxonomyFields from '../components/QuestionTaxonomyFields';
@@ -635,8 +635,19 @@ const QuestionBankImport: React.FC = () => {
     }
   };
 
+  const fillExamInfo = (file:File) => {
+      const current = examForm.getFieldsValue();
+      const next = mergeDefinedMeta(current, extractExamMetaFromFileName(file.name));
+      examForm.setFieldsValue({ ...next, school_ids: current.school_ids?.length ? current.school_ids : schoolResources.filter(resource => [next.school, next.alliance].includes(resource.name)).map(resource => resource.id) });
+  };
+
   const handleSelectWordFile = (file: File) => {
     if (wordImporting || committingBatch || shouldProtectEditorExit(modalVisible, editorDirty)) return;
+    if (!/\.docx$/i.test(file.name)) {
+      message.warning(/\.doc$/i.test(file.name) ? '旧版 .doc 文件请先另存为 .docx 后再导入。' : '请选择 .docx 格式的 Word 文档。');
+      return;
+    }
+    if (selectedWordFile || cloudImportTask) examForm.resetFields();
     intakeEpochRef.current++;
     localIntakeRef.current = null;
     stagedIntakeRef.current = null;
@@ -649,14 +660,7 @@ const QuestionBankImport: React.FC = () => {
     setValidationSummary({ success: 0, warning: 0, failed: 0, total: 0 });
     setCommitResult(null);
     setImportStep(1);
-    if (wordSourceType === 'exam') {
-      const current = examForm.getFieldsValue();
-      const next = mergeDefinedMeta(current, extractExamMetaFromFileName(file.name));
-      examForm.setFieldsValue({ ...next, school_ids: current.school_ids?.length ? current.school_ids : schoolResources.filter(resource => [next.school, next.alliance].includes(resource.name)).map(resource => resource.id) });
-      message.success('已选择文件，并尝试从文件名补全试卷信息');
-    } else {
-      message.success('已选择文件，请点击开始解析');
-    }
+    if (wordSourceType === 'exam') fillExamInfo(file);
   };
 
   const openWordFilePicker = () => {
@@ -768,42 +772,57 @@ const QuestionBankImport: React.FC = () => {
     }
   };
 
+  const intakeBusy=wordImporting || committingBatch || modalVisible;
   return (
     <Row gutter={[16, 16]} className="question-bank-import-layout">
-      {/* Main Content */}
       <Col span={24}>
         <Card style={{ margin: 0 }}>
-          {studyAdmin && (
-            <Space wrap size={12} style={{ marginBottom: 20 }}>
-              <Text strong>按文件夹导入</Text>
-              <StudyLectureImport disabled={wordImporting || committingBatch || modalVisible} />
-              <StudyBatchVideos disabled={wordImporting || committingBatch || modalVisible} />
-            </Space>
-          )}
-          <Steps
-            current={importStep}
-            style={{ marginBottom: 20 }}
-            items={[
-              { title: '选择文件' },
-              { title: '选择类型' },
-              { title: '解析与校对' },
-              { title: '归档与入库' },
-            ]}
-          />
-
-          <div style={{ background: '#f7f9fc', border: '1px solid #e8edf3', borderRadius: 8, padding: 20, marginBottom: 16 }}>
-            <Row gutter={[20, 16]} align="top">
-              <Col xs={24} lg={wordSourceType === 'exam' ? 9 : 24}>
-                <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <FileWordOutlined style={{ fontSize: 22, color: '#1890ff' }} />
-                    <Text strong>导入格式</Text>
-                  </div>
+          <div className="intake-sources">
+            <section className="intake-source intake-word"
+              onDragOver={e=>e.preventDefault()}
+              onDrop={e=>{
+                e.preventDefault();
+                if(intakeBusy)return;
+                if(e.dataTransfer.files.length!==1){
+                  message.warning(studyAdmin?'一次只能拖入一份 Word，多份文件请用「资料导入」。':'请一次拖入一份 Word 文档。');return;
+                }
+                handleSelectWordFile(e.dataTransfer.files[0]);
+              }}>
+              <FileWordOutlined className="intake-icon"/>
+              <div>
+                <h3>单份 Word</h3>
+                {selectedWordFile ? <div className="intake-picked">
+                  <span>{selectedWordFile.name}</span>
+                  {!wordResult && <Button type="link" size="small" disabled={intakeBusy}
+                    onClick={()=>{setSelectedWordFile(null); setImportStep(0); examForm.resetFields();}}>取消选择</Button>}
+                </div> : <p>拖入一份 .docx 文档，解析后逐题校对。</p>}
+              </div>
+              <Button type={selectedWordFile?'default':'primary'} disabled={intakeBusy} onClick={openWordFilePicker}>
+                {selectedWordFile?'更换文件':'选择文件'}
+              </Button>
+            </section>
+            {studyAdmin && <section className="intake-source intake-folders">
+              <FolderOpenOutlined className="intake-icon"/>
+              <div><h3>按文件夹导入</h3><p>批量导入讲义、补解析、绑定视频。</p></div>
+              <StudyLectureImport disabled={intakeBusy}/>
+            </section>}
+          </div>
+          <section className="intake-settings" aria-label="单份 Word 导入设置">
+            <div className="intake-line">
+              <h3>单份文档设置</h3>
+              <Steps size="small" responsive={false} current={importStep} items={[
+                {title:'选择文件'},{title:'确认格式'},{title:'解析与校对'},{title:'归档与入库'}
+              ]}/>
+            </div>
+            <div className="intake-options">
+              <div className="intake-field"><Text strong>文档格式</Text>
                   <Radio.Group
                     value={wordSourceType}
                     disabled={wordImporting || committingBatch || modalVisible}
                     onChange={e => {
                       setWordSourceType(e.target.value);
+                      if(e.target.value==='exam' && selectedWordFile) fillExamInfo(selectedWordFile);
+                      setDraftPreparationError(null);
                       intakeEpochRef.current++;
                       localIntakeRef.current = null;
                       stagedIntakeRef.current = null;
@@ -821,60 +840,48 @@ const QuestionBankImport: React.FC = () => {
                     <Radio.Button value="exam">试卷格式</Radio.Button>
                     <Radio.Button value="topic">专题题集</Radio.Button>
                   </Radio.Group>
-                  <Collapse ghost size="small" defaultActiveKey={['instructions']} items={[{ key: 'instructions', label: IMPORT_INSTRUCTIONS[wordSourceType].title, children: <ul style={{ margin: 0, paddingLeft: 18, color: '#666', lineHeight: 1.8 }}>
-                    {IMPORT_INSTRUCTIONS[wordSourceType].items.map(instruction => <li key={instruction}>{instruction}</li>)}
-                    <li>开始解析在本机读取文档、清理微小标识并保留图片显示尺寸；校对后生成草稿时才归档原件和图片。</li>
-                  </ul> }]} />
-                  {selectedWordFile && (
-                    <Space wrap size={4}>
-                    <Tag color="blue" style={{ whiteSpace: 'normal', lineHeight: 1.6 }}>
-                      已选择：{selectedWordFile.name}
-                    </Tag>
-                    {!wordResult && <Button type="link" size="small" disabled={wordImporting || committingBatch || modalVisible}
-                      onClick={() => { setSelectedWordFile(null); setImportStep(0); }}>
-                      {'\u53d6\u6d88\u9009\u62e9'}
-                    </Button>}
-                    </Space>
-                  )}
-                </Space>
-              </Col>
-              {/* UTF-8: keep form state connected while hiding irrelevant exam metadata. */}
-              <Col xs={24} lg={15} style={{ display: wordSourceType === 'exam' ? undefined : 'none' }}>
+              </div>
+              <div className="intake-field"><Text>相似题提示阈值</Text>
+                <InputNumber aria-label="相似题提示阈值" min={1} max={100} value={similarityThreshold} disabled={intakeBusy || !!wordResult}
+                  onChange={value=>setSimilarityThreshold(value || DEFAULT_SIMILARITY_THRESHOLD)} addonAfter="%"/>
+              </div>
+            </div>
+            <div className="intake-tip">
+              <span>{IMPORT_INSTRUCTIONS[wordSourceType].items[0]}</span>
+              <details>
+                <summary>查看导入规则</summary>
+                <ul>
+                  {IMPORT_INSTRUCTIONS[wordSourceType].items.slice(1).map(instruction=><li key={instruction}>{instruction}</li>)}
+                  <li>旧版 .doc 请先另存为 .docx。开始解析在本机读取文档，清理微小标识并保留图片显示尺寸。</li>
+                  <li>生成草稿时才归档原件和图片。达到阈值会提示相似题，完全重复的试题自动补齐内容并合并标签。</li>
+                </ul>
+              </details>
+            </div>
+            <div hidden={wordSourceType!=='exam'} className="intake-exam">
                 <Form form={examForm} layout="vertical" disabled={wordSourceType !== 'exam' || wordImporting || committingBatch || !!wordResult} initialValues={{ year: toSchoolYear(new Date().getFullYear().toString()) }}>
                   <Row gutter={12}>
-                    <Col span={8}><Form.Item name="year" label="学年"><Select options={getSchoolYearOptions()} /></Form.Item></Col>
-                    <Col span={8}><Form.Item name="exam_type" label="考试类型"><Select options={EXAM_TYPES.map(v => ({ value: v, label: v }))} /></Form.Item></Col>
-                    <Col span={8}><Form.Item name="grade" label="年级"><Select options={GRADES.map(v => ({ value: v, label: v }))} /></Form.Item></Col>
+                    <Col xs={24} sm={8}><Form.Item name="year" label="学年"><Select options={getSchoolYearOptions()} /></Form.Item></Col>
+                    <Col xs={24} sm={8}><Form.Item name="exam_type" label="考试类型"><Select options={EXAM_TYPES.map(v => ({ value: v, label: v }))} /></Form.Item></Col>
+                    <Col xs={24} sm={8}><Form.Item name="grade" label="年级"><Select options={GRADES.map(v => ({ value: v, label: v }))} /></Form.Item></Col>
                   </Row>
                   <Row gutter={12}>
-                    <Col span={8}><Form.Item name="semester" label="学期"><Select options={SEMESTERS.map(v => ({ value: v, label: v }))} /></Form.Item></Col>
-                    <Col span={8}><Form.Item name="organization_type" label="考试组织方式"><Select allowClear options={ORGANIZATION_TYPES.map((value: string) => ({value,label:value}))} /></Form.Item></Col>
-                    <Col span={8}><Form.Item name="regions" label="覆盖地区" extra="可填写多个市；跨市或范围未明确时，不必归属单一地区。"><AntSelect mode="tags" placeholder="如：杭州市、宁波市" options={[...new Set(questions.flatMap(question => labelValues(question,'region')))].map(value => ({value,label:value}))} /></Form.Item></Col>
+                    <Col xs={24} sm={8}><Form.Item name="semester" label="学期"><Select options={SEMESTERS.map(v => ({ value: v, label: v }))} /></Form.Item></Col>
+                    <Col xs={24} sm={8}><Form.Item name="organization_type" label="考试组织方式"><Select allowClear options={ORGANIZATION_TYPES.map((value: string) => ({value,label:value}))} /></Form.Item></Col>
+                    <Col xs={24} sm={8}><Form.Item name="regions" label="覆盖地区" extra="可选多个市，也可留空。"><AntSelect mode="tags" placeholder="如：杭州市、宁波市" options={[...new Set(questions.flatMap(question => labelValues(question,'region')))].map(value => ({value,label:value}))} /></Form.Item></Col>
                   </Row>
                   <Row gutter={12}>
-                    <Col span={12}><Form.Item name="school_ids" label="学校或联盟" extra="可多选，与资源模块关联；缺少的资源请先在资源模块添加。"><AntSelect mode="multiple" showSearch optionFilterProp="label" placeholder="选择学校或联盟" options={schoolResources.map(resource => ({ value: resource.id, label: resource.name + (resource.kind === 'alliance' ? '（联盟）' : '（学校）') }))} /></Form.Item></Col>
-                    <Col span={12}><Form.Item name="paper_name" label="试卷名"><Input placeholder="选择文件后自动填入文件名，也可手动修改" /></Form.Item></Col>
+                    <Col xs={24} sm={12}><Form.Item name="school_ids" label="学校或联盟" extra="可多选。缺少的学校或联盟可在资源模块添加。"><AntSelect mode="multiple" showSearch optionFilterProp="label" placeholder="选择学校或联盟" options={schoolResources.map(resource => ({ value: resource.id, label: resource.name + (resource.kind === 'alliance' ? '（联盟）' : '（学校）') }))} /></Form.Item></Col>
+                    <Col xs={24} sm={12}><Form.Item name="paper_name" label="试卷名"><Input placeholder="选择文件后自动填入文件名，也可手动修改" /></Form.Item></Col>
                   </Row>
                 </Form>
-              </Col>
-            </Row>
-          </div>
-
-          <Space wrap style={{ marginBottom: 16 }}>
-            <Text>相似题提示阈值</Text>
-            <InputNumber aria-label="相似题提示阈值" min={1} max={100} value={similarityThreshold} disabled={wordImporting || committingBatch || !!wordResult} onChange={value => setSimilarityThreshold(value || DEFAULT_SIMILARITY_THRESHOLD)} addonAfter="%" />
-            <Text type="secondary">达到阈值时提示；100% 重复在云端自动补齐内容并合并全部标签。</Text>
-          </Space>
-          {/* 已有试卷列表 */}
-          {wordSourceType === 'exam' && examPapers.length > 0 && (
-            <div style={{ marginBottom: 16 }}>
-              <Divider orientation="left">已有试卷</Divider>
+          {wordSourceType === 'exam' && !wordResult && examPapers.length > 0 && (
+            <details className="intake-existing"><summary>从已有试卷填充信息</summary>
               <Table
                 size="small"
                 rowKey="id"
                 dataSource={examPapers.slice(0, 10)}
                 pagination={false}
-                scroll={{ y: 200 }}
+                scroll={{ x:850, y:200 }}
                 columns={[
                   { title: '试卷名', dataIndex: 'name', ellipsis: true },
                   { title: '学年', dataIndex: 'year', width: 90 },
@@ -910,38 +917,16 @@ const QuestionBankImport: React.FC = () => {
                   },
                 ]}
               />
-            </div>
+            </details>
           )}
-
-          <div
-            style={{ textAlign: 'center', padding: '42px 20px', border: '2px dashed #d9d9d9', borderRadius: 8, background: '#fafafa' }}
-            onDragOver={e => e.preventDefault()}
-            onDrop={e => {
-              e.preventDefault();
-              const file = e.dataTransfer.files?.[0];
-              if (!file) return;
-              handleSelectWordFile(file);
-            }}
-          >
-            <FileWordOutlined style={{ fontSize: 64, color: '#1890ff' }} />
-            <h3 style={{ marginTop: 16 }}>拖拽或选择 Word 文件</h3>
-            <p style={{ color: '#999' }}>支持 .docx；旧版 .doc 请先另存为 .docx。当前模式：{wordSourceType === 'lecture' ? '讲义格式' : wordSourceType === 'topic' ? '专题题集' : '试卷格式'}</p>
-            <Space>
-              <Button size="large" icon={<FileWordOutlined />} disabled={wordImporting || committingBatch || modalVisible} onClick={openWordFilePicker}>
-                选择文件
-              </Button>
-              <Button
-                type="primary"
-                size="large"
-                icon={<CheckCircleOutlined />}
-                loading={wordImporting}
+            </div>
+            <div className="intake-start">
+              <Text type="secondary">{wordResult?'请核对下方解析结果。':'本机解析并预览，生成草稿后自动提交。'}</Text>
+              <Button type="primary" icon={<CheckCircleOutlined/>} loading={wordImporting}
                 disabled={!selectedWordFile || !wordSourceType || committingBatch || modalVisible}
-                onClick={handleStartParse}
-              >
-                开始解析
-              </Button>
-            </Space>
-          </div>
+                onClick={handleStartParse}>{wordResult?'重新解析':'开始解析'}</Button>
+            </div>
+          </section>
 
           {wordResult?.quality_report?.topic_collection?.skipped_groups?.length > 0 && (
             <Alert showIcon type="warning" style={{ marginTop: 16 }} message={'\u5df2\u8df3\u8fc7\u65e0\u6cd5\u72ec\u7acb\u62c6\u5206\u7684\u9898\u7ec4'}
@@ -968,7 +953,7 @@ const QuestionBankImport: React.FC = () => {
 
           {(validationRows.length > 0 || commitResult) && (
             <div style={{ marginTop: 16 }}>
-              <Divider orientation="left">预校验与准备草稿</Divider>
+              <Divider orientation="left">校对试题</Divider>
               <Row gutter={12} style={{ marginBottom: 12 }}>
                 <Col span={6}><Card size="small"><Statistic title="总题数" value={validationSummary.total} /></Card></Col>
                 <Col span={6}><Card size="small"><Statistic title="可导入" value={validationSummary.success} valueStyle={{ color: '#3f8600' }} /></Card></Col>
@@ -1040,8 +1025,9 @@ const QuestionBankImport: React.FC = () => {
           {/* 最近导入记录 */}
           {(
             <div style={{ marginTop: 16 }}>
-              <Divider orientation="left">最近导入</Divider>
-              <Button size="small" loading={historyLoading} onClick={() => { void loadImportHistory(); }} style={{ marginBottom: 12 }}>刷新记录</Button>
+              <div className="intake-line intake-history"><h3>最近导入</h3>
+                <Button size="small" loading={historyLoading} onClick={() => { void loadImportHistory(); }}>刷新记录</Button>
+              </div>
               {historyError && <Alert showIcon type="warning" message={historyError} style={{ marginBottom: 12 }} />}
               {recentImportTasks.length > 0 ? (
                 <Table
@@ -1062,7 +1048,7 @@ const QuestionBankImport: React.FC = () => {
                   ]}
                 />
               ) : (
-                <Empty description={historyLoading ? "正在读取导入记录" : "暂无导入记录"} />
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={historyLoading ? "正在读取导入记录" : "暂无导入记录"} />
               )}
             </div>
           )}

@@ -49,17 +49,37 @@ function grouped(values,key) {
   }
   return map;
 }
-async function previewFolder(dir,root,lookup,signal,parse=parseDocx) {
+async function readFolder(dir) {
   const entries=await fs.readdir(dir,{withFileTypes:true});
   const names=entries.filter(e=>e.isFile() && !e.name.startsWith('~$')).map(e=>e.name);
-  const docs=names.filter(n=>/\.docx$/i.test(n));
-  const videos=names.filter(n=>/\.mp4$/i.test(n)).sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}));
-  if(docs.length!==1 || !videos.length || videos.length>500) throw fail('STUDY_LAN_FOLDER_INVALID');
-  const lecture=await parse(path.join(dir,docs[0]),root,signal);
+  return {dir,documents:names.filter(n=>/\.docx$/i.test(n)),videos:names.filter(n=>/\.mp4$/i.test(n))};
+}
+async function previewFolder(source,root,lookup,signal,parse=parseDocx) {
+  // Only the old standalone picker enumerates the whole directory. The unified
+  // workflow supplies names already resolved against native picker handles.
+  const legacy=typeof source==='string';
+  const {dir,documents,videos,videoDir=dir}=legacy ? await readFolder(source) : source;
+  if(documents.length!==1 || !videos.length || videos.length>500) throw fail('STUDY_LAN_FOLDER_INVALID');
+  let word=path.join(dir,documents[0]);
+  const clips=new Map();
+  if(!legacy) {
+    const {verifyDocument,verifyClip}=require('./studyLectureBatch');
+    try {
+      for(const relative of videos){
+        check(signal);
+        const {file,stat}=await verifyClip({dir:videoDir,relative});
+        clips.set(relative,{file,dir:videoDir,relative,modified:stat.mtimeMs,bytes:stat.size});
+      }
+      word=(await verifyDocument(dir,documents[0])).file;
+    } catch {check(signal);throw fail('STUDY_LAN_FILE_CHANGED');}
+  }
+  check(signal);
+  const lecture=await parse(word,root,signal);
   check(signal);
   const lookupKey=q=>q.kind+':'+q.number;
   const numbered=grouped(lecture.questions,lookupKey);
-  const rows=videos.map(file=>({id:randomUUID(),file,label:'—',stem:'',...parseName(file)}));
+  const rows=[...videos].sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}))
+    .map(file=>({id:randomUUID(),file,label:'—',stem:'',...parseName(path.basename(file))}));
   const pending=[], assigned=new Map();
   for (const row of rows) {
     const key=lookupKey(row);
@@ -109,8 +129,12 @@ async function previewFolder(dir,root,lookup,signal,parse=parseDocx) {
   const ids=new Map();
   for(const row of rows) {
     if (!row.problem && row.questionId) {
-      const file=path.join(dir,row.file), stat=await fs.lstat(file);
-      ids.set(row.id,{file,questionId:row.questionId,revision:row.revision,modified:stat.mtimeMs,bytes:stat.size});
+      let clip=clips.get(row.file);
+      if(legacy) {
+        const file=path.join(dir,row.file), stat=await fs.lstat(file);
+        clip={file,modified:stat.mtimeMs,bytes:stat.size};
+      }
+      ids.set(row.id,{...clip,questionId:row.questionId,revision:row.revision});
     }
     delete row.revision;
     delete row.kind;

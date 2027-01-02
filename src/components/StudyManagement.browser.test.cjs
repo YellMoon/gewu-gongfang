@@ -82,6 +82,11 @@ async function run() {
             }
             return { account };
           }
+          if (request.action === 'folder' && request.selection) {
+            window.selections.push(request.selection);
+            if (window.mode === 'pause-preview') await new Promise(resolve => { window.nextStep = resolve; });
+            return { batchId: 'batch-1', rows: preview.slice(0, 2), warnings: [] };
+          }
           if (request.action === 'folder') return { batchId: 'batch-1', rows: preview, warnings: ['有文件需要核对'] };
           if (request.batch) {
             if (request.action !== 'upload' || request.batch.batchId !== 'batch-1') throw Error('Unexpected batch call');
@@ -121,7 +126,14 @@ async function run() {
           React.createElement(ui.StudyQuestionButton, { id: 'q1' }),
           React.createElement(batch.StudyBatchVideos));
       }
-      ReactDOM.createRoot(document.querySelector('#root')).render(React.createElement(App));
+      const root = ReactDOM.createRoot(document.querySelector('#root'));
+      root.render(React.createElement(App));
+      window.selections = [];
+      window.showBinding = () => root.render(React.createElement(batch.StudyBatchBinding, {
+        selection: { id: 'books', documents: ['讲义.docx'], videoId: 'movies', videos: ['例3.mp4', '3.mp4'] },
+        onBusy: busy => { window.busy = busy; },
+        onBack: () => root.render(React.createElement('span', null, '返回资料选择')),
+      }));
     }, [compile('StudyManagement.tsx'), compile('StudyBatchVideos.tsx'),
       fs.readFileSync(path.resolve(__dirname, '../../shared/studyQuestionDisplay.js'), 'utf8')]);
     const see = text => page.getByText(text, { exact: true }).waitFor();
@@ -258,6 +270,34 @@ async function run() {
     await close();
     assert.deepEqual(await page.evaluate(() => window.discarded), ['batch-1', 'batch-1', 'batch-1']);
     assert.equal(await page.evaluate(() => window.transferProgress), null);
+    // The unified window owns the dialog and the native file selection.
+    await page.evaluate(() => {
+      window.mode = 'pause-preview';
+      window.commands = [];
+      window.showBinding();
+    });
+    await see('取消匹配');
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    assert.equal(await page.getByRole('button', { name: '选择讲义目录' }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: '返回上一步' }).isDisabled(), true);
+    assert.equal(await page.evaluate(() => window.busy), true);
+    await click('取消匹配');
+    await see('已取消匹配');
+    await page.evaluate(() => { window.mode = 'normal'; });
+    await click('重新匹配');
+    await see('绑定所选（2）');
+    await page.evaluate(() => window.showBinding());
+    await boxes.nth(0).uncheck();
+    await click('绑定所选（1）');
+    await see('已完成，成功 1 项，失败 0 项，跳过或取消 1 项');
+    assert.deepEqual(await page.evaluate(() => window.commands), ['folder', 'folder', 'upload']);
+    assert.deepEqual(await page.evaluate(() => window.selections), Array(2).fill({
+      id: 'books', documents: ['讲义.docx'], videoId: 'movies', videos: ['例3.mp4', '3.mp4'],
+    }));
+    assert.equal(await page.evaluate(() => window.busy), false);
+    assert.deepEqual(await page.evaluate(() => window.batchUploads.at(-1)), ['b', 'def', false]);
+    await click('返回上一步');
+    await see('返回资料选择');
     assert.deepEqual(errors, []);
     console.log('Study management browser passed: roles, explicit copy, password lifetime, LAN progress, cancellation, preview, duplicate prevention and batch binding');
   } finally {

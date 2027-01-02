@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Checkbox, Input, Pagination, Space, Tag, Typography } from 'antd';
 import { FolderOpenOutlined } from '@ant-design/icons';
+import { StudyBatchBinding } from './StudyBatchVideos';
+import './StudyLocalLecture.css';
 import type { KnowledgeNode, TaxonomySystem } from '../types';
 
-type Selection = { id: string; documents: string[]; videos: string[] };
+type Selection = { id: string; videoId?:string; documents: string[]; videos: string[] };
 type Folder = Selection & { folder: string };
 type Tools = { codexVersion: string; loggedIn: boolean; ffmpeg: boolean };
 type Source = { sourceType?: 'exam'|'topic'; lecture: string; folder: string; sourceFileName: string };
@@ -38,7 +40,7 @@ function physicsTaxonomy(): Taxonomy {
 type Plan = { confirm?:boolean; proofreading?:Proofreading; taxonomyNotes?:string[]; tagNotes?:string[]; id: string; books: (Source & {clips: string[]})[]; review: string[] };
 type Book = Source & { id: string; videoCount: number };
 type LocalBridge = {
-  localFolders(input: {recursive:boolean}): Promise<{folders: Folder[]; tools: Tools; warnings: string[]} | null>;
+  localFolders(input: {recursive:boolean;kind:'mixed'|'video'}): Promise<{folders: Folder[]; tools: Tools; warnings: string[]} | null>;
   localPlan(input: {folders: (Selection & {protectedDocuments?: string[]})[]; proofread:boolean; taxonomy:Taxonomy}): Promise<Plan>;
   localApply(input: {id: string; titles: string[]}): Promise<{books: Book[]; warnings: string[]}>;
   localClear(): Promise<void>;
@@ -101,6 +103,8 @@ function FileChoices({folder,kind,selected,busy,onChange}: {
 export function StudyLocalLecture({onReady,onReview,checkOwner,onBusy}: Props) {
   const bridge=window.studyLan as unknown as LocalBridge | undefined;
   const [folders,setFolders]=useState<Folder[]>([]);
+  const [videoFolders,setVideoFolders]=useState<Folder[]>([]);
+  const [binding,setBinding]=useState<Selection>();
   const [recursive,setRecursive]=useState(true);
   const [folderPage,setFolderPage]=useState(1);
   const pageSize=8;
@@ -116,7 +120,14 @@ export function StudyLocalLecture({onReady,onReview,checkOwner,onBusy}: Props) {
   const [stage,setStage]=useState('');
   const active=useRef<AbortController>();
   const busy=!!stage;
-  const selected=selection.filter(row=>row.documents.length);
+  const videosById=new Map(videoFolders.map(f=>[f.id,f]));
+  const videoSource=(row:Selection)=>videosById.get(row.videoId ?? row.id);
+  const selected=selection.filter(row=>row.documents.length).map(({id,documents,videos,videoId})=>
+    videoId && videoId!==id && videos.length ? {id,documents,videos,videoId} : {id,documents,videos});
+  const paths=selected.flatMap(row=>row.videos.map(name=>JSON.stringify([row.videoId ?? row.id,name])));
+  const duplicateVideo=new Set(paths).size!==paths.length;
+  const hasVideos=paths.length>0;
+  const available=(i:number,kind:typeof categories[number])=>kind==='videos' ? videoSource(selection[i])?.videos || [] : folders[i].documents;
   const total=(kind: 'documents'|'videos')=>selected.reduce((n,s)=>n+s[kind].length,0);
   const overLimit=selected.length>64 || total('documents')>512;
   const skip=folders.flatMap((folder,i)=>selection[i].videos.length && !selection[i].documents.length ?
@@ -127,6 +138,18 @@ export function StudyLocalLecture({onReady,onReview,checkOwner,onBusy}: Props) {
   const distinct=new Set(sources.map(s=>s.key)).size===sources.length;
   const invalid=sources.some(({key})=>titles[key]?.trim() && !validTitle(titles[key]));
   const notes=[...warnings,...skip,...report];
+  const disabled=!selected.length || invalid || overLimit || duplicateVideo;
+  const changeRow=(i:number,patch:Partial<Selection>)=>{
+    setSelection(prev=>prev.map((s,j)=>j===i?{...s,...patch}:s));
+    setReport([]); setError('');
+  };
+  const remove=(index:number)=>{
+    setFolders(prev=>prev.filter((_,i)=>i!==index));
+    setSelection(prev=>prev.filter((_,i)=>i!==index));
+    setFolderPage(Math.min(folderPage,Math.ceil((folders.length-1)/pageSize))||1);
+    setReport([]);setError('');
+    if(folders.length===1){setWarnings([]);setVideoFolders([]);setTitles({});}
+  };
   useEffect(()=>()=>{
     if(active.current){
       active.current.abort();
@@ -151,14 +174,27 @@ export function StudyLocalLecture({onReady,onReview,checkOwner,onBusy}: Props) {
       setStage(''); onBusy(false);
     }
   };
-  const add=()=>run('正在读取文件夹',async(api,signal)=>{
-    const result=await api.localFolders({recursive});
+  const add=(kind:'mixed'|'video')=>run('正在读取文件夹',async(api,signal)=>{
+    const result=await api.localFolders({recursive,kind});
     if (!result || signal.aborted) return;
-    const seen=new Set(folders.map(f=>f.id));
-    const added=result.folders.filter(f=>!seen.has(f.id) && seen.add(f.id));
-    if(added.length)setFolderPage(Math.floor(folders.length/pageSize)+1);
     setTools(result.tools);
     setWarnings(prev=>[...new Set([...prev,...result.warnings])]);
+    const clips=result.folders.filter(f=>f.videos.length);
+    setVideoFolders(prev=>Array.from(new Map([...prev,...clips].map(f=>[f.id,f])).values()));
+    if(kind==='video'){
+      if(!clips.length){setError('没有找到 MP4 视频，请检查文件夹和子文件夹选项。');return;}
+      if(folders.length===1 && clips.length===1){
+        if((selection[0].videoId ?? folders[0].id)!==clips[0].id)
+          changeRow(0,{videoId:clips[0].id,videos:[]});
+      }else setReport(['已添加视频目录。请为每组 Word 资料选择对应的视频来源。']);
+      return;
+    }
+    const seen=new Set(folders.map(f=>f.id));
+    const added=result.folders.filter(f=>f.documents.length && !seen.has(f.id) && seen.add(f.id));
+    if(!result.folders.some(f=>f.documents.length)){
+      setError('没有找到 DOCX 文档，请选择包含 Word 资料的文件夹。');return;
+    }
+    if(added.length)setFolderPage(Math.floor(folders.length/pageSize)+1);
     setFolders(prev=>[...prev,...added]);
     setSelection(prev=>[...prev,...added.map(f=>({id:f.id,documents:[],videos:[]}))]);
   });
@@ -179,8 +215,8 @@ export function StudyLocalLecture({onReady,onReview,checkOwner,onBusy}: Props) {
       throw e;
     }
   });
-  const start=()=>run('正在分析所选文件，自动匹配题目与录屏',async(api,signal)=>{
-    if (!selected.length || invalid || overLimit) return;
+  const start=()=>run(hasVideos?'正在分析所选文件，自动匹配题目与录屏':'正在分析 Word 资料并核对试题',async(api,signal)=>{
+    if (disabled) return;
     const folderNames=new Map(folders.map(f=>[f.id,f.folder]));
     const plan=await api.localPlan({folders:selected.map(s=>{
       const protectedDocuments=s.documents.filter(file=>distinct && titles[JSON.stringify([folderNames.get(s.id),file])]?.trim());
@@ -203,7 +239,7 @@ export function StudyLocalLecture({onReady,onReview,checkOwner,onBusy}: Props) {
       setError('讲义归属无效，请展开「自定义讲义归属」后修改。');
       return;
     }
-    setStage('正在核验原件、准备成片和入库文件');
+    setStage(hasVideos?'正在核验原件、准备成片和入库文件':'正在核验 Word 原件、准备入库文件');
     checkOwner();
     const result=await api.localApply({id:plan.id,titles:names});
     if (signal.aborted) {
@@ -227,27 +263,36 @@ export function StudyLocalLecture({onReady,onReview,checkOwner,onBusy}: Props) {
     void bridge?.cancel().catch(()=>undefined);
   };
 
-  return <div style={{display:'grid',gap:9,overflowWrap:'anywhere',minWidth:0,gridTemplateColumns:'minmax(0,1fr)'}}>
-    <Space wrap>
-      <Button type={folders.length?'default':'primary'} icon={<FolderOpenOutlined/>} disabled={busy || !bridge?.localFolders} onClick={add}>
-        {folders.length?'继续添加文件夹':'选择资料文件夹'}</Button>
+  if(binding) return <StudyBatchBinding selection={binding} onBack={()=>setBinding(undefined)} onBusy={onBusy}/>;
+  return <div className="study-local">
+    <div className="study-local__sources">
+      <section>
+        <div><strong>Word 资料</strong><span>必选</span></div>
+        <p>可一次选择多个文件夹，读取讲义、题集和试卷（.docx）。</p>
+        <Button type={folders.length?'default':'primary'} icon={<FolderOpenOutlined/>} aria-label={folders.length?'继续添加文件夹':'选择 Word 文件夹'} disabled={busy || !bridge?.localFolders}
+          onClick={()=>add('mixed')}>{folders.length?'继续添加文件夹':'选择 Word 文件夹'}</Button>
+      </section>
+      <section>
+        <div><strong>讲解视频</strong><span>可选</span></div>
+        <p>同目录自动列出 MP4，分开存放时请另选文件夹。</p>
+        <Button icon={<FolderOpenOutlined/>} aria-label="选择视频文件夹" disabled={busy || !bridge?.localFolders || !folders.length}
+          onClick={()=>add('video')}>选择视频文件夹</Button>
+      </section>
+    </div>
+    <Space wrap size={18}>
       <Checkbox checked={recursive} disabled={busy} onChange={e=>setRecursive(e.target.checked)}>包含所有子文件夹</Checkbox>
+      <Typography.Text type="secondary">只处理勾选的文件，忽略 PDF。完整副本只处理一次，不同版本分别保留。</Typography.Text>
     </Space>
     {!bridge?.localFolders && <Alert type="error" showIcon message="无法选择本机资料，请在新版格物工坊桌面端打开。"/>}
-    <Typography.Text type="secondary">可多选或分次添加文件夹。勾选要处理的 Word 文档和 MP4 视频，已有匹配会自动核对。忽略 PDF，完整副本只处理一次，不同版本分别保留。</Typography.Text>
-    <Typography.Text>自动识别讲义、题集和试卷。讲义用于入库，题集和试卷只为同题补解析，可跨目录匹配。视频只匹配同目录讲义。</Typography.Text>
-      {tools && <Space wrap size={4}>
-        <Tag color={tools.codexVersion?'blue':'default'}>{tools.codexVersion?'Codex '+tools.codexVersion:'未检测到 Codex'}</Tag>
-        {tools.codexVersion && <Tag color={tools.loggedIn?'green':'orange'}>{tools.loggedIn?'已登录':'请通过 Codex CLI 登录'}</Tag>}
-        <Tag color={tools.ffmpeg?'green':'default'}>{tools.ffmpeg?'FFmpeg 可用':'未检测到 FFmpeg'}</Tag>
-      </Space>}
-      {!!folders.length && <>
+    {!!folders.length && <>
+      <div className="study-local__bar">
         <Space wrap size="large">
           {categories.map(k=>{
-            const size=folders.reduce((n,f)=>n+f[k].length,0);
+            const size=folders.reduce((n,_,i)=>n+available(i,k).length,0);
             const count=selection.reduce((n,s)=>n+s[k].length,0);
-            return <Checkbox key={k} disabled={busy || !size} checked={!!size && count===size} indeterminate={count>0 && count<size}
-              onChange={e=>setSelection(selection.map((s,i)=>({...s,[k]:e.target.checked ? folders[i][k] : []})))}>
+            if(!size)return null;
+            return <Checkbox key={k} disabled={busy} checked={count===size} indeterminate={count>0 && count<size}
+              onChange={e=>setSelection(selection.map((s,i)=>({...s,[k]:e.target.checked ? available(i,k) : []})))}>
               全选{k==='documents'?'讲义、题集和试卷':'视频'}（{count}/{size}）</Checkbox>;
           })}
         </Space>
@@ -257,22 +302,40 @@ export function StudyLocalLecture({onReady,onReview,checkOwner,onBusy}: Props) {
             <Pagination current={folderPage} pageSize={pageSize} total={folders.length} simple={{readOnly:true}}
               size="small" showSizeChanger={false} onChange={setFolderPage}/>
             <Button size="small" disabled={busy} onClick={()=>setSelection(selection.map((s,i)=>
-              i>=offset && i<offset+pageSize ? {id:s.id,documents:folders[i].documents,videos:folders[i].videos} : s))}>全选本页资料和视频</Button>
+              i>=offset && i<offset+pageSize ? {...s,documents:folders[i].documents,videos:available(i,'videos')} : s))}>全选本页资料和视频</Button>
           </>}
         </Space>
-        {overLimit && <Alert type="warning" showIcon message="每批最多选择 64 个文件夹、512 份 Word 资料，请减少勾选或分批处理。"/>}
-        <div key={folderPage} style={panel}>
-          {visibleFolders.map((f,index)=>{
-            const i=offset+index;
-            return <div key={f.id} style={{padding:'10px 14px',borderTop:index?'1px solid #eee':undefined}}>
-            <strong>{f.folder}</strong>
-            <div style={{...columns,marginTop:6}}>
-              {categories.map(k=><FileChoices key={k} folder={f} kind={k} selected={selection[i][k]} busy={busy}
-                onChange={files=>setSelection(selection.map((s,j)=>i===j?{...s,[k]:files}:s))}/>)}
+      </div>
+      {overLimit && <Alert type="warning" showIcon message="每批最多选择 64 个文件夹、512 份 Word 资料，请减少勾选或分批处理。"/>}
+      {duplicateVideo && <Alert type="warning" showIcon message="同一个视频选在了多组 Word 资料中。请只保留一组。"/>}
+      <div key={folderPage} style={panel}>
+        {visibleFolders.map((f,index)=>{
+          const i=offset+index, row=selection[i], source=videoSource(row);
+          const choices=videoFolders.filter(dir=>dir.id!==f.id);
+          return <section key={f.id} className="study-local__pair">
+            <div className="study-local__bar"><strong>{f.folder}</strong>
+              <Button type="link" size="small" disabled={busy} onClick={()=>remove(i)}>移除</Button></div>
+            <div style={columns}>
+              <FileChoices folder={f} kind="documents" selected={row.documents} busy={busy}
+                onChange={documents=>changeRow(i,{documents})}/>
+              <div style={{minWidth:0}}>
+                {!!choices.length && <label className="study-local__choose">视频来源
+                  <select aria-label={f.folder+'的视频来源'} disabled={busy} value={row.videoId ?? f.id}
+                    onChange={e=>changeRow(i,{videoId:e.target.value,videos:[]})}>
+                    <option value={f.id}>同一文件夹（{f.videos.length}）</option>
+                    {choices.map(v=><option key={v.id} value={v.id}>{v.folder}（{v.videos.length}）</option>)}
+                    <option value="">不处理视频</option>
+                  </select>
+                </label>}
+                {source ? <FileChoices key={source.id} folder={source} kind="videos" selected={row.videos} busy={busy}
+                  onChange={videos=>changeRow(i,{videos})}/> :
+                  <Typography.Text type="secondary">{row.videoId===''?'本组只处理 Word。':'同目录没有 MP4，可直接处理 Word。'}</Typography.Text>}
+              </div>
             </div>
-          </div>;})}
-        </div>
-      </>}
+          </section>;
+        })}
+      </div>
+    </>}
     {!!sources.length && (distinct ? <details onToggle={e=>setEditNames(e.currentTarget.open)}>
       <summary style={{cursor:'pointer'}}>自定义讲义归属（可选）</summary>
       <div style={{maxHeight:150,overflowY:'auto',paddingTop:8}}>
@@ -289,15 +352,29 @@ export function StudyLocalLecture({onReady,onReview,checkOwner,onBusy}: Props) {
       <div style={{maxHeight:112,overflowY:'auto'}}>{notes.map((text,i)=><div key={i}>{text}</div>)}</div>
     </details>}
     {error && <Alert type="error" showIcon message={error}/>}
-    {!!folders.length && <Typography.Text type="secondary">自动处理会补题、标记讲义归属并上传绑定。保留已有答案和视频，跳过不确定的匹配，入库后不自动向学生开放。</Typography.Text>}
-    {!!folders.length && <Typography.Text>自动处理时，已登录的 Codex 会接收所选试题的中文片段，遇到未识别的题型还会发送所选讲义的小标题和题干片段，拆分视频时会发送题干摘要和抽帧，使用本机账号额度。未登录时仅做本地规则校对。</Typography.Text>}
-    {!!folders.length && <Typography.Text type="secondary">根据讲义小标题分析题型，逐题预览知识点、模型和解题方法标签。桌面端只列建议，不修改分类树，也不写入这三类标签。</Typography.Text>}
+    <details>
+      <summary>自动处理规则与题型分析</summary>
+      <div>讲义用于入库和补题，自动标记讲义归属。题集和试卷只为同题补解析，可跨目录匹配。保留已有答案和视频，跳过不确定的匹配，入库后不自动向学生开放。</div>
+      <div>根据讲义小标题分析题型，逐题预览知识点、模型和解题方法标签。桌面端只列建议，不修改分类树，也不写入这三类标签。</div>
+    </details>
+    {!!folders.length && <div className="study-local__privacy">
+      {tools && <Tag color={tools.loggedIn?'blue':'default'}>{!tools.codexVersion?'未检测到 Codex':tools.loggedIn?'Codex 已登录':'Codex 未登录'}</Tag>}
+      自动处理会用本机 Codex 额度发送题干片段，分析未识别的题型时会附上小标题。
+      {hasVideos?'拆分录屏时还会发送题干摘要和抽帧。':'未登录时仅做本地规则校对。'}
+    </div>}
     {busy ? <Space><Typography.Text role="status">{stage}</Typography.Text>
       <Button disabled={active.current?.signal.aborted} onClick={stop}>停止处理</Button></Space>
-      : !!folders.length && <Space wrap>
-        <Button type="primary" disabled={!selected.length || invalid || overLimit} onClick={start}>开始自动处理</Button>
-        {sources.length===1 && <Button disabled={invalid} onClick={review}>逐题核对后入库</Button>}
-        <Typography.Text>将处理 {total('documents')} 份 Word 资料、{total('videos')} 个视频。</Typography.Text>
-      </Space>}
+      : !!folders.length && <div className="study-local__bar study-local__actions">
+        <div aria-live="polite">{!selected.length?'请勾选要处理的 Word 资料。':<>
+          <strong>将处理 {total('documents')} 份 Word 资料{hasVideos?'、'+total('videos')+' 个视频':''}。</strong>
+          <div>{hasVideos?'逐题视频直接匹配，整段录屏按题拆分。':'仅处理 Word，不剪辑、不上传、不绑定视频。'}</div>
+        </>}</div>
+        <Space wrap>
+          {sources.length===1 && hasVideos && <Button disabled={disabled || paths.length>500} title="按文件名匹配逐题成片，不新增试题，最多 500 个视频"
+            onClick={()=>{try{checkOwner();setBinding(selected[0]);}catch(e){setError(describe(e));}}}>只绑定已有试题</Button>}
+          {sources.length===1 && <Button disabled={disabled} onClick={review}>逐题核对后入库</Button>}
+          <Button type="primary" disabled={disabled} onClick={start}>开始自动处理</Button>
+        </Space>
+      </div>}
   </div>;
 }

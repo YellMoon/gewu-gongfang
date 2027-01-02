@@ -21,8 +21,10 @@ import AppShell from ${JSON.stringify(path.join(root, 'src/layout/AppShell.tsx')
 import ${JSON.stringify(path.join(root, 'src/index.css'))};
 window.dbService={getKnowledgeTree:()=>[],getModelTree:()=>[],getTaxonomySystems:()=>[],getTaxonomyNodes:()=>[]};
 import {saveDesktopAuthorizationSession} from ${JSON.stringify(path.join(root,'src/services/desktopAuthorizationSession.mjs'))};
-window.desktopIdentitySessionProvider={listCloudQuestions:async()=>[],manageStudy:async()=>{}};
-window.studyLan={localFolders:async()=>[],localClear:async()=>{},cancel:async()=>{}};
+window.desktopIdentitySessionProvider={listCloudQuestions:async()=>[],manageStudy:async input=>{window.matchInput=input;return null;}};
+window.studyLan={localFolders:async opts=>({tools:{codexVersion:'0.1',loggedIn:true,ffmpeg:true},warnings:[],
+ folders:opts.kind==='video'?[{id:'v',folder:'动量专题录屏',documents:[],videos:['动量-例1.mp4','动量-练习2.mp4']}]:
+ [{id:'w',folder:'高二秋季同步 · 动量专题',documents:['动量专题讲义.docx','动量专题题集.docx'],videos:[]}]}),localClear:async()=>{},cancel:async()=>{}};
 window.setFixtureRole=async activeRole=>{
  await saveDesktopAuthorizationSession({token:'fixture',userId:'tester',deviceId:'desktop',activeRole});
  window.dispatchEvent(new Event('desktop-identity-session-ready'));
@@ -32,7 +34,11 @@ window.questionImportRelay={parseSource:async input=>{
  const result=await window.parseFixture({sourceType:input.sourceType,sourceFileName:input.sourceFileName,bytes:input.bytes.length,sha256:Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')});
  return {...result,mediaBytes:result.mediaBytes.map(media=>media.map(value=>Uint8Array.from(atob(value),char=>char.charCodeAt(0))))};
 }};
-createRoot(document.getElementById('root')).render(<AppShell currentPage="question-bank-tools" onNavigate={()=>{}} onRefresh={()=>{}}><Import/></AppShell>);`, 'utf8');
+window.fetch=async url=>{
+ if(!String(url).endsWith('?limit=50'))throw Error('Unexpected request');
+ return new Response(JSON.stringify({ok:true,tasks:[]}));
+};
+window.setFixtureRole('student').then(()=>createRoot(document.getElementById('root')).render(<AppShell currentPage="question-bank-tools" onNavigate={()=>{}} onRefresh={()=>{}}><Import/></AppShell>));`, 'utf8');
 function compile() {return new Promise((resolve,reject)=>webpack({mode:'development',devtool:false,entry,output:{path:output,filename:'bundle.js'},resolve:{extensions:['.tsx','.ts','.js','.mjs'],modules:[path.join(root,'node_modules'),'node_modules']},module:{rules:[{test:/\.tsx?$/,exclude:/node_modules/,use:{loader:require.resolve('babel-loader'),options:{presets:[require.resolve('@babel/preset-typescript'),require.resolve('@babel/preset-react')]}}},{test:/\.css$/,use:[require.resolve('style-loader'),require.resolve('css-loader')]},{test:/\.(woff2?|ttf|png|svg)$/,type:'asset/inline'}]},optimization:{minimize:false}},(error,stats)=>error||stats.hasErrors()?reject(error||new Error(stats.toString({all:false,errors:true}))):resolve()));}
 (async()=>{
  await compile();
@@ -66,20 +72,58 @@ function compile() {return new Promise((resolve,reject)=>webpack({mode:'developm
   assert.equal(await folderTools.count(),0);
   await page.evaluate(()=>window.setFixtureRole('super_admin'));
   await folderTools.waitFor();
-  await page.screenshot({path:path.join(output,'folder-entry.png'),clip:{x:0,y:0,width:1440,height:226}});
-  for(const [button,inside] of [['讲义入库','选择资料文件夹'],['批量绑定讲解','选择讲义目录']]){
-   await page.getByRole('button',{name:button,exact:true}).click();
-   const dialog=page.getByRole('dialog');
-   await dialog.getByRole('button',{name:new RegExp(inside+'$')}).waitFor({timeout:6000});
-   await dialog.locator('.ant-modal-close').click();
-   await dialog.waitFor({state:'hidden'});
-  }
+  const button=name=>page.getByRole('button',{name,exact:true});
+  const check=name=>page.getByRole('checkbox',{name});
+  const dialog=page.getByRole('dialog');
+  const snap=name=>page.screenshot({path:path.join(output,name+'.png'),animations:'disabled'});
+  const fits=async locator=>assert.equal(await locator.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
+  assert.equal(await page.getByRole('button',{name:/讲义入库|批量绑定讲解/}).count(),0);
+  await snap('folder-entry');
+  await button('资料导入').click();
+  await button('选择 Word 文件夹').waitFor({timeout:6000});
+  assert.ok(await button('选择视频文件夹').isDisabled());
+  await button('选择 Word 文件夹').click();
+  await check('动量专题讲义.docx').check();
+  await page.getByText(/仅处理 Word/).waitFor();
+  assert.equal(await button('只绑定已有试题').count(),0);
+  await button('选择视频文件夹').click();
+  await check('动量-例1.mp4').check();
+  await check('动量-练习2.mp4').check();
+  await snap('folder-guidance');
+  await button('只绑定已有试题').click();
+  await button('返回上一步').waitFor({timeout:6000});
+  await page.waitForFunction(()=>window.matchInput?.selection?.videoId==='v');
+  assert.equal(await dialog.count(),1);
+  assert.deepEqual(await page.evaluate(()=>window.matchInput.selection),{id:'w',documents:['动量专题讲义.docx'],videoId:'v',videos:['动量-例1.mp4','动量-练习2.mp4']});
+  await button('返回上一步').click();
+  assert.ok(await check('动量-例1.mp4').isChecked());
+  if(electron) await browser.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(960,740));
+  else await page.setViewportSize({width:960,height:740});
+  await fits(dialog.locator('.ant-modal-body'));
+  await snap('folder-narrow');
+  await page.getByRole('combobox',{name:/视频来源/}).selectOption('w');
+  await page.getByText(/仅处理 Word/).waitFor();
+  await dialog.locator('.ant-modal-close').click();
+  await dialog.waitFor({state:'hidden'});
+  await fits(page.locator('.intake-settings'));
+  await snap('file-narrow');
+  const examPick=page.waitForEvent('filechooser');
+  await button('选择文件').click();
+  await (await examPick).setFiles({name:'2026年高二期末试卷.docx',mimeType:'application/octet-stream',buffer:Buffer.of(1)});
+  await page.getByText('试卷格式',{exact:true}).click();
+  await page.getByRole('textbox',{name:'试卷名'}).waitFor({timeout:6000});
+  assert.match(await page.getByRole('textbox',{name:'试卷名'}).inputValue(),/2026年高二期末试卷/);
+  await fits(page.locator('.intake-settings'));
+  await snap('exam-narrow');
+  if(electron) await browser.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(1440,1050));
+  else await page.setViewportSize({width:1440,height:1050});
   await page.evaluate(()=>window.setFixtureRole('student'));
   await folderTools.waitFor({state:'detached'});
   assert.equal(await page.getByRole('button',{name:/讲义入库|批量绑定讲解/}).count(),0);
   for(const [index,file] of [...files,emptyFile].entries()){
    await page.goto(url);await page.locator('.ant-radio-button-wrapper').filter({hasText:'\u4e13\u9898\u9898\u96c6'}).click();
-   assert(await page.getByText('\u5f00\u59cb\u89e3\u6790\u5728\u672c\u673a\u8bfb\u53d6\u6587\u6863', {exact:false}).isVisible(), 'import instructions are expanded by default');
+   await page.getByText('查看导入规则').click();
+   assert(await page.getByText('\u5f00\u59cb\u89e3\u6790\u5728\u672c\u673a\u8bfb\u53d6\u6587\u6863', {exact:false}).isVisible(), 'import instructions can be expanded');
    assert(await page.getByRole('heading',{name:'\u8bd5\u9898\u5bfc\u5165',exact:true}).isVisible());
    assert(await page.locator('.app-shell__topbar button:visible').filter({hasText:'\u9898\u5e93'}).first().isVisible());
    const picker=page.waitForEvent('filechooser');await page.locator('button:visible').filter({hasText:/^\u9009\u62e9\u6587\u4ef6$/}).click();await (await picker).setFiles(file);

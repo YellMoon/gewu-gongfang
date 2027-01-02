@@ -21,7 +21,7 @@ const missing = { codex: '', ffmpeg: '', codexVersion: '', loggedIn: false };
 async function detect(programs, settings = {}) {
   const calls = [];
   const deps = {
-    platform: 'win32', cwd: 'D:\\Lessons',
+    platform: 'win32', skipFFmpeg: settings.skipFFmpeg, cwd: 'D:\\Lessons',
     env: { SystemRoot: 'C:\\Windows', APPDATA: 'C:\\User\\Roaming', LOCALAPPDATA: 'C:\\User\\Local',
       Path: 'D:\\Lessons;.;relative;;\\\\server\\share;C:\\Custom npm;C:\\Tools', ...settings.env },
     fs: {
@@ -51,6 +51,7 @@ async function detect(programs, settings = {}) {
   };
   const result = await localTools('C:\\App', deps);
   for (const { file, args, options } of calls) {
+    if (settings.skipFFmpeg) assert.notEqual(args[0], '-version');
     assert.equal(options.shell, false);
     assert.equal(options.windowsHide, true);
     assert.equal(options.cwd, 'C:\\Windows\\System32');
@@ -94,6 +95,11 @@ test('Appx, bundled ffmpeg, native npm fallback, sign-in and timeout states', as
   }
   assert.equal((await detect({ [gui]: { signedOut: true }, [npm]: {} })).codex, npm);
   assert.equal((await detect({ [legacy]: {} }, { noShell: true })).codex, legacy);
+});
+
+test('Word-only processing detects Codex without launching FFmpeg', async () => {
+  assert.deepEqual(await detect({ [gui]: {}, [shipped]: {} }, { skipFFmpeg: true }),
+    { ...missing, codex: gui, codexVersion: '0.180.0-alpha.5.1', loggedIn: true });
 });
 
 test('ffmpeg explicit path, PATH, WinGet extraction and local splitter', async () => {

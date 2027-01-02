@@ -116,10 +116,10 @@ function createStudyLan({appRoot,configFile,choose,request=cloud,share=locateSha
     folder(input) {
       return exclusive(async (op,signal)=>{
         folder=null;
-        const dir=await choose('folder');
-        if(!dir) return null;
+        const source=input?.selection===undefined ? await choose('folder') : local.resolveSelection(input.selection);
+        if(!source) return null;
         check(signal);
-        const result=await previewFolder(dir,appRoot,questions=>request('match',input?.token,{questions},op),signal);
+        const result=await previewFolder(source,appRoot,questions=>request('match',input?.token,{questions},op),signal);
         check(signal);
         folder={...result,expires:Date.now()+ttl};
         return result.view;

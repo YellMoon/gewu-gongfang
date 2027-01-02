@@ -52,9 +52,8 @@ async function openLecture(dir, root, signal, parse = parseDocx, pick, selection
   const selected = selection ? docs.find(d => d.name === selection.document) : await chooseDocument(dir,docs,signal,pick);
   if (selection && !selected) throw fail('STUDY_LOCAL_CHANGED');
   if (!selected) return null;
-  const doc = path.join(dir,selected.name);
-  const stat = await fs.lstat(doc);
-  if (!stat.isFile() || !stat.size) throw invalid();
+  const {verifyDocument,verifyClip} = require('./studyLectureBatch');
+  const {file:doc,stat} = await verifyDocument(dir,selected.name).catch(() => { throw invalid(); });
   if (stat.size > sourceByteLimit('lecture', doc)) throw fail('STUDY_LECTURE_TOO_LARGE');
   const bytes = await fs.readFile(doc);
   check(signal);
@@ -64,9 +63,22 @@ async function openLecture(dir, root, signal, parse = parseDocx, pick, selection
   if (lecture.questions.length > 500) throw invalid();
   if (sha(bytes) !== sha(await fs.readFile(doc))) throw fail('STUDY_LAN_FILE_CHANGED');
   const ids = new Map(), videos = [], warnings = [...(lecture.warnings || [])];
+  const result = {ids,view:{batchId:randomUUID(),sourceFileName:selected.name,bytes:new Uint8Array(bytes),
+    questions:lecture.questions,videos,warnings}};
+  if (selection && !selection.videos.size) return result;
+  const videoDir = selection?.videoDir || dir;
+  // A selected file or an intermediate directory could have been replaced
+  // with a link while the user was reviewing the list.
+  if (selection) {
+    for (const relative of selection.videos) {
+      check(signal);
+      await verifyClip({dir:videoDir,relative}).catch(() => { throw fail('STUDY_LOCAL_CHANGED'); });
+    }
+  }
+  const videoEntries = videoDir === dir ? entries : await fs.readdir(videoDir,{withFileTypes:true});
   const multi = docs.length > 1;
   const selectedDirs = selection && new Set([...selection.videos].map(file => file.split('/').slice(0,-1).join('/')));
-  const sub = entries.filter(e => e.isDirectory() && (!selectedDirs || selectedDirs.has(e.name)) && (multi
+  const sub = videoEntries.filter(e => e.isDirectory() && (!selectedDirs || selectedDirs.has(e.name)) && (multi
     ? splitSuffix.test(e.name) && e.name.replace(splitSuffix,'').normalize('NFC').toLowerCase() === docStem(selected)
     : /(?:^逐题|[（(]逐题[）)])$/u.test(e.name)));
   if (!multi && sub.length > 1) throw invalid();
@@ -74,9 +86,9 @@ async function openLecture(dir, root, signal, parse = parseDocx, pick, selection
   const dedicated = sub.length === 1;
   if (dedicated) warnings.push('只匹配「'+sub[0].name+'」中的成片。');
   if (sub.length > 1) warnings.push('发现多个同名逐题目录，无法确定视频归属。本次只导入讲义。');
-  const base = dedicated ? path.join(dir,sub[0].name) : dir;
+  const base = dedicated ? path.join(videoDir,sub[0].name) : videoDir;
   if (dedicated && !(await fs.lstat(base)).isDirectory()) throw invalid();
-  const list = dedicated ? await fs.readdir(base,{withFileTypes:true}) : sub.length ? [] : entries;
+  const list = dedicated ? await fs.readdir(base,{withFileTypes:true}) : sub.length ? [] : videoEntries;
   const managed = list.some(e => e.name === '.gewu-video' && e.isDirectory());
   const candidates = list.filter(e => e.isFile() && /\.mp4$/i.test(e.name) &&
     (!selection || selection.videos.has(dedicated ? sub[0].name+'/'+e.name : e.name)));
@@ -112,11 +124,11 @@ async function openLecture(dir, root, signal, parse = parseDocx, pick, selection
     const info = await fs.lstat(file);
     if (!info.isFile() || !info.size) throw invalid();
     const id = randomUUID();
-    ids.set(id,{file,modified:info.mtimeMs,bytes:info.size,digest,lecture:true});
+    ids.set(id,{file,modified:info.mtimeMs,bytes:info.size,digest,lecture:true,dir:videoDir,
+      relative:dedicated ? sub[0].name+'/'+name : name});
     videos.push({id,file:name,...key});
   }
-  return {ids,view:{batchId:randomUUID(),sourceFileName:selected.name,bytes:new Uint8Array(bytes),
-    questions:lecture.questions,videos,warnings}};
+  return result;
 }
 
 module.exports={openLecture};

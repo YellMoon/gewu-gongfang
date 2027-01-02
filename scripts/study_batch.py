@@ -215,7 +215,14 @@ def _location(path, roots):
     return f"目录{roots[path.parent]} · {path.parent.name}/{path.name}"
 
 
-def select_versions(folders):
+def desktop_root(value):
+    ensure(isinstance(value, str) and Path(value).is_absolute(), "请选择绝对目录。")
+    path = Path(value)
+    ensure(path.resolve() == path and path.is_dir() and not _link(path), "目录无效或为链接。")
+    return path
+
+
+def select_versions(folders, *, desktop=False):
     from study_word_identity import identify
     groups, families, notices = defaultdict(list), {}, []
     expected, skip = {}, set()
@@ -225,7 +232,8 @@ def select_versions(folders):
         ensure(root.is_absolute() and root.resolve() == root and root.is_dir(), "目录无效。")
         previous = {}
         try:
-            if current_digest(root):
+            local = folder["videos"] and ("videoFolder" not in folder or desktop_root(folder["videoFolder"]) == root)
+            if (not desktop or local) and current_digest(root):
                 previous = {v["file"]: v for v in read_json(root / MANIFEST)["lectures"]}
         except ERRORS:
             pass  # The normal scan will report/reject an invalid manifest.
@@ -489,12 +497,19 @@ def publish(root, digest, payload):
     return "written"
 
 
-def prepare(root, books, assigned, sources):
+def prepare(root, books, assigned, sources, *, video_folder=None, desktop=False):
     ensure(isinstance(books, list) and 1 <= len(books) <= 128, "每个目录需选择 1 至 128 份讲义。")
     manifest = dict(version=1, lectures=[])
     cuts, used, originals = [], set(), {}
-    inside(root, STATE)
-    old = current_digest(root)
+    video_root = root if video_folder is None else video_folder
+    # A persisted manifest resolves every file against one folder. Never mix
+    # another folder's clips into it or clear it during a Word-only import.
+    transient = desktop and (video_root != root or not any(
+        isinstance(item, dict) and (item.get("videos") or item.get("sources")) for item in books))
+    old = None
+    if not transient:
+        inside(root, STATE)
+        old = current_digest(root)
 
     for item in books:
         schema(item, ("file", "lecture", "sha256"), ("videos", "sources", "sourceType"))
@@ -511,7 +526,7 @@ def prepare(root, books, assigned, sources):
         ensure(sha == item["sha256"], f"讲义内容已变化，请重新匹配 {name}")
         ensure(fold(name) not in used, f"同一讲义只应出现一次 {name}")
         used.add(fold(name))
-        originals[root / name] = video.identity(root / name)
+        originals[root, root / name] = video.identity(root / name)
         clips = []
         manifest["lectures"].append(dict(file=name, lecture=title, sha256=sha, videos=clips))
         items, recordings = item.get("videos", []), item.get("sources", [])
@@ -523,7 +538,7 @@ def prepare(root, books, assigned, sources):
         numbers = set()
 
         def assign(target, q, fingerprint):
-            relative = target.relative_to(root).as_posix()
+            relative = target.relative_to(video_root).as_posix()
             key = (q["group"], label_of(q))
             ensure(key not in numbers, f"{name} 第{key[0]}组 {key[1]} 重复分配视频。")
             key_path = fold(str(target))
@@ -537,21 +552,21 @@ def prepare(root, books, assigned, sources):
         for entry in items:
             schema(entry, ("file", "sha256", "label"), ("group",))
             q = number_in(rows, entry["label"], entry.get("group"))
-            path = file_in(root, entry["file"], ".mp4")
-            originals[path] = video.identity(path)
+            path = file_in(video_root, entry["file"], ".mp4")
+            originals[video_root, path] = video.identity(path)
             ensure(verified_clip(path, entry["sha256"]) == entry["sha256"], f"成片已改变 {path.name}")
             video.probe(path)
             assign(path, q, entry["sha256"])
 
         for recording in recordings:
             schema(recording, ("file", "sourceSha256", "clips"))
-            src = file_in(root, recording["file"], ".mp4")
+            src = file_in(video_root, recording["file"], ".mp4")
             key_path = fold(str(src))
             ensure(key_path not in assigned, f"同一视频不能既当原片又当成片 {src.name}")
             ensure(isinstance(recording["clips"], list) and 1 <= len(recording["clips"]) <= 500,
                    f"原片请提供 1 至 500 个剪辑项 {src.name}")
-            originals[src] = video.identity(src)
-            parent = inside(root, Path(name).stem + "（逐题）")
+            originals[video_root, src] = video.identity(src)
+            parent = inside(video_root, Path(name).stem + "（逐题）")
             ensure(not parent.exists() or parent.is_dir(), "成片目录已被占用。")
             inside(parent, ".gewu-video")
             info = video.probe(src)
@@ -571,48 +586,61 @@ def prepare(root, books, assigned, sources):
             cuts.append((src, info, plan, parent, records))
         ensure(len(clips) <= 500, f"{name} 超出 500 个成片。")
     encoded(manifest)  # Check final size before cutting anything.
-    return dict(root=root, manifest=manifest, old=old, cuts=cuts, originals=originals)
+    return dict(root=root, manifest=manifest, old=old, cuts=cuts, originals=originals,
+                video_folder=video_folder, transient=transient)
 
 
 def apply_folder(job, apply):
     root, manifest = job["root"], job["manifest"]
+    video_root = job["video_folder"] or root
     created = reused = 0
     if apply:
         for src, info, plan, parent, records in job["cuts"]:
-            inside(root, parent.name)
-            inside(root, src.relative_to(root).as_posix())
+            inside(video_root, parent.name)
+            inside(video_root, src.relative_to(video_root).as_posix())
             inside(parent, ".gewu-video")
             result = video.split(src, info, plan, parent, apply=True)
             for record, clip in zip(records, result["clips"]):
                 record["sha256"] = clip["sha256"]
                 created += clip["status"] == "created"
                 reused += clip["status"] == "reused"
-        for path, expected in job["originals"].items():
-            inside(root, path.relative_to(root).as_posix())
+        for (owner, path), expected in job["originals"].items():
+            inside(owner, path.relative_to(owner).as_posix())
             ensure(video.identity(path) == expected, f"处理期间原件发生变化 {path.name}")
-        status = publish(root, job["old"], encoded(manifest))
+        status = "prepared" if job["transient"] else publish(root, job["old"], encoded(manifest))
     else:
         status = "preview"
-    return dict(folder=str(root), status=status, lectures=len(manifest["lectures"]),
-                videos=sum(len(doc["videos"]) for doc in manifest["lectures"]),
-                targets=[dict(file=doc["file"], videos=[v["file"] for v in doc["videos"]])
-                         for doc in manifest["lectures"]], created=created, reused=reused)
+    result = dict(folder=str(root), status=status, lectures=len(manifest["lectures"]),
+                  videos=sum(len(doc["videos"]) for doc in manifest["lectures"]),
+                  targets=[dict(file=doc["file"], videos=[v["file"] for v in doc["videos"]])
+                           for doc in manifest["lectures"]], created=created, reused=reused)
+    if job["video_folder"] is not None:
+        result["videoFolder"] = str(video_root)
+    if job["transient"] and apply:
+        result["manifest"] = manifest
+    return result
 
 
-def build(roots, plan, apply=False):
+def build(roots, plan, apply=False, *, desktop=False):
     schema(plan, ("version", "folders"))
     ensure(type(plan["version"]) is int and plan["version"] == 1 and isinstance(plan["folders"], list),
            "批次计划应为 version 1，folders 应为数组。")
     folders = {}
     for group in plan["folders"]:
-        schema(group, ("folder", "lectures"))
+        # The desktop validates both roots against the user's picker selection.
+        # CLI plans have no authority to introduce additional roots.
+        schema(group, ("folder", "lectures"), ("videoFolder",) if desktop else ())
         ensure(isinstance(group["folder"], str) and Path(group["folder"]).is_absolute(), "计划需使用绝对目录。")
-        root = Path(group["folder"]).resolve()
+        root = desktop_root(group["folder"]) if desktop else Path(group["folder"]).resolve()
         ensure(root in roots and root not in folders, "计划含重复目录或未指定的目录。")
-        folders[root] = group["lectures"]
+        folders[root] = group
     ensure(set(folders) == set(roots), "命令和计划的目录必须完全一致。")
     sources, assigned = defaultdict(list), set()
-    jobs = [prepare(root, folders[root], assigned, sources) for root in roots]
+    jobs = []
+    for root in roots:
+        group = folders[root]
+        video_folder = desktop_root(group["videoFolder"]) if "videoFolder" in group else None
+        jobs.append(prepare(root, group["lectures"], assigned, sources, video_folder=video_folder, desktop=desktop))
     for name, ranges in sources.items():
         ordered = sorted(ranges)
         ensure(all(a[1] <= b[0] for a, b in zip(ordered, ordered[1:])), f"原片在不同讲义中存在重叠区间 {name}")
@@ -620,7 +648,7 @@ def build(roots, plan, apply=False):
     for job in jobs:
         result.append(apply_folder(job, apply))
         if apply:
-            print(json.dumps({k: v for k, v in result[-1].items() if k != "targets"},
+            print(json.dumps({k: v for k, v in result[-1].items() if k not in ("targets", "manifest")},
                              ensure_ascii=False), file=sys.stderr)
     return dict(ok=True, applied=apply, folders=result)
 

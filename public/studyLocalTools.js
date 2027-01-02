@@ -159,7 +159,7 @@ async function localTools(appRoot = path.dirname(__dirname), deps = {}) {
   // process timeout would apply. Return a snapshot even in that case.
   let timer;
   try {
-    await Promise.race([Promise.all([discoverCodex(), discoverFFmpeg()]),
+    await Promise.race([Promise.all([discoverCodex(), deps.skipFFmpeg ? undefined : discoverFFmpeg()]),
       new Promise(resolve => { timer = setTimeout(resolve, Math.max(1, deadline - Date.now())); })]);
     return { ...result };
   } finally { clearTimeout(timer); }

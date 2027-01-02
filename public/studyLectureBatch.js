@@ -65,11 +65,14 @@ async function readList(dir,signal) {
   if(stat.size>16*1024**2) throw invalid();
   const bytes=await fs.readFile(file);
   if(bytes.length!==stat.size) throw invalid();
-  const books=validate(JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/,'')));
-  return books.map(b=>({dir,book:b,view:{id:randomUUID(),folder:path.basename(dir),sourceFileName:b.file,
+  return manifestItems(dir,JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/,'')));
+}
+// Directory authority always comes from the native picker, never the manifest.
+function manifestItems(dir,list,videoDir=dir){
+  return validate(list).map(b=>({dir,videoDir,book:b,view:{id:randomUUID(),folder:path.basename(dir),sourceFileName:b.file,
     ...(b.sourceType ? {sourceType:b.sourceType} : {}),lecture:b.lecture.trim(),videoCount:b.videos.length}}));
 }
-async function openBook({dir,book},root,signal,parse=parseDocx){
+async function openBook({dir,book,videoDir=dir},root,signal,parse=parseDocx){
   check(signal);
   const {file,stat}=await regular(dir,parts(book.file,true));
   if(stat.size>sourceByteLimit('lecture',file)) throw fail('STUDY_LECTURE_TOO_LARGE');
@@ -99,14 +102,16 @@ async function openBook({dir,book},root,signal,parse=parseDocx){
     check(signal);
     const hits=parsed.questions.filter(q=>q.kind===v.kind && q.number===v.number && q.group===v.group);
     if(hits.length!==1) throw invalid();
-    const clip=await regular(dir,parts(v.file));
+    const clip=await regular(videoDir,parts(v.file));
     const id=randomUUID();
     ids.set(id,{file:clip.file,modified:clip.stat.mtimeMs,bytes:clip.stat.size,digest:v.sha256,
-      lecture:true,dir,relative:v.file});
+      lecture:true,dir:videoDir,relative:v.file});
     videos.push({id,file:v.file,kind:v.kind,number:v.number,group:v.group,sha256:v.sha256});
   }
   check(signal);
   return {ids,view:{batchId:randomUUID(),sourceFileName:book.file,lecture:book.lecture.trim(),
     bytes:new Uint8Array(bytes),questions:parsed.questions,videos,warnings}};
 }
-module.exports={readList,openBook,validate,verifyClip:entry=>regular(entry.dir,parts(entry.relative))};
+module.exports={readList,manifestItems,openBook,validate,
+  verifyClip:entry=>regular(entry.dir,parts(entry.relative)),
+  verifyDocument:(dir,name)=>regular(dir,parts(name,true))};

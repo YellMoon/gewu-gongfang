@@ -18,6 +18,7 @@ async function run() {
       path.join(path.dirname(require.resolve('react-dom')),'umd/react-dom.production.min.js'),
       require.resolve('dayjs'),require.resolve('antd/dist/antd.min.js'),require.resolve('@ant-design/icons/dist/index.umd.min.js'),
     ]) await page.addScriptTag({path:file});
+    await page.addStyleTag({path:path.join(__dirname,'StudyLocalLecture.css')});
     const script=ts.transpileModule(fs.readFileSync(path.join(__dirname,'StudyLocalLecture.tsx'),'utf8'),{
       compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.React,esModuleInterop:true},
     }).outputText;
@@ -86,14 +87,15 @@ async function run() {
     const box=name=>page.getByRole('checkbox',{name});
     const submit=page.getByRole('button',{name:'开始自动处理'});
     const submitDisabled=async()=>assert.ok(await submit.isDisabled());
-    await click('选择资料文件夹');
+    await click('选择 Word 文件夹');
     await box('动量.docx').waitFor();
     await submitDisabled();
     const recursive=box('包含所有子文件夹');
     assert.ok(await recursive.isChecked());
     assert.equal(await page.locator('input:checked').count(),1);
     await page.getByText(/完整副本只处理一次/).waitFor();
-    await page.getByText(/未识别的题型还会发送所选讲义的小标题和题干片段/).waitFor();
+    await page.getByText(/未识别的题型时会附上小标题/).waitFor();
+    await page.getByText('自动处理规则与题型分析').click();
     await page.getByText(/桌面端只列建议，不修改分类树/).waitFor();
     await recursive.uncheck();
     await box('动量.docx').check();
@@ -105,6 +107,13 @@ async function run() {
     await box('全选讲义').check();
     await box('备课笔记.docx').uncheck();
     await box('全选视频').check();
+    const secondSource=page.getByRole('combobox',{name:'高三选考复习的视频来源'});
+    await secondSource.selectOption('one');
+    await page.getByRole('group',{name:'高二秋季同步视频'}).last().getByRole('checkbox',{name:'课堂.mp4'}).check();
+    await page.getByText(/同一个视频选在了多组/).waitFor();
+    await submitDisabled();
+    await secondSource.selectOption('two');
+    await box('复习-例3.mp4').check();
     await box('其他录屏.mp4').uncheck();
     await page.getByText('自定义讲义归属（可选）').click();
     const title=page.getByRole('textbox',{name:'动量.docx讲义归属'});
@@ -147,7 +156,7 @@ async function run() {
     });
     assert.deepEqual(events('ready')[0][3],['题型分析 · 2 题','力学 · 整体法']);
     assert.deepEqual(events('ready')[0][4],['逐题打标预览 · 2 题','例1 · 动量']);
-    assert.deepEqual(events('scan'),[['scan',{recursive:true}],['scan',{recursive:false}]]);
+    assert.deepEqual(events('scan'),[['scan',{recursive:true,kind:'mixed'}],['scan',{recursive:false,kind:'mixed'}]]);
     assert.deepEqual(events('plan').at(-1)[1].folders,[
       {id:'one',documents:['动量.docx'],videos:['课堂.mp4'],protectedDocuments:['动量.docx']},
       {id:'two',documents:['动量专题.docx'],videos:['复习-例3.mp4']},
@@ -155,11 +164,11 @@ async function run() {
     assert.deepEqual(events('apply'),[['apply',{id:'p',titles:['选考复习','2025年秋季高二同步讲义 · 动量专题']}]]);
     assert.equal(events('ready')[0][1].length,2);
     const feedback=events('ready')[0][2].join(' ');
-    for (const t of ['规则检查 2 题','模型检查 1 题','例3 题干','重复字词','小车的的动量','练习6','00:20–03:11','复习-例3.mp4','其他目录']) assert.ok(feedback.includes(t));
+    for (const t of ['规则检查 2 题','模型检查 1 题','例3 题干','重复字词','小车的的动量','练习6','00:20–03:11','复习-例3.mp4']) assert.ok(feedback.includes(t));
     assert.equal(events('busy').at(-1)[1],false);
     assert.equal(events('cancel').length,1);
     await page.evaluate(()=>{window.toolsOff=true;delete window.dbService;window.mount();});
-    await click('选择资料文件夹');
+    await click('选择 Word 文件夹');
     await page.getByText('未检测到 Codex').waitFor();
     await box('动量.docx').check();
     await submit.click();
@@ -167,7 +176,7 @@ async function run() {
     assert.deepEqual(await page.evaluate(()=>window.events.filter(([t])=>t==='plan').at(-1)[1].folders[0].videos),[]);
     assert.deepEqual(await page.evaluate(()=>window.events.filter(([t])=>t==='plan').at(-1)[1].taxonomy),{});
     await page.evaluate(()=>{window.many=true;window.mount();});
-    await click('选择资料文件夹');
+    await click('选择 Word 文件夹');
     await box('video-0.mp4').waitFor();
     assert.equal(await page.getByRole('checkbox',{name:/video-/}).count(),16);
     await box('全选视频').check();
@@ -177,7 +186,7 @@ async function run() {
     await page.locator('.ant-modal-close').click();
     await page.waitForFunction(()=>window.events.filter(([type])=>type==='clear').length===3);
     await page.evaluate(()=>{window.tree=true;window.mount();});
-    await click('选择资料文件夹');
+    await click('选择 Word 文件夹');
     await page.getByText('资料/0/力学',{exact:true}).waitFor();
     await page.getByText(/已忽略 3 份 PDF/).waitFor();
     await box('全选讲义').check();

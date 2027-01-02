@@ -4,7 +4,7 @@ const path=require('node:path');
 const {spawn,execFile}=require('node:child_process');
 const {randomUUID}=require('node:crypto');
 const {fail,check}=require('./studyLanFiles');
-const {readList}=require('./studyLectureBatch');
+const {readList,manifestItems}=require('./studyLectureBatch');
 const {localTools}=require('./studyLocalTools');
 const changed=()=>fail('STUDY_LOCAL_CHANGED');
 const stop=child=>{
@@ -26,7 +26,7 @@ const runner=[
   'else:',
   ' import study_batch',
   ' p=json.load(sys.stdin)',
-  ' print(json.dumps(study_batch.build([pathlib.Path(f["folder"]) for f in p["folders"]],p,True),ensure_ascii=False))'
+  ' print(json.dumps(study_batch.build([pathlib.Path(f["folder"]) for f in p["folders"]],p,True,desktop=True),ensure_ascii=False))'
 ].join('\n');
 
 function runPython(root,mode,input,tools,signal){
@@ -64,8 +64,10 @@ function runPython(root,mode,input,tools,signal){
 }
 
 const selected=(input,known)=>{
-  if(!Array.isArray(input) || input.some(s=>!known.includes(s)) || new Set(input).size!==input.length) throw changed();
-  return input;
+  if(!Array.isArray(input) || input.length>known.length)throw changed();
+  const allowed=new Set(known);
+  for(const file of input)if(!allowed.delete(file))throw changed();
+  return [...input];
 };
 const clipLabel=v=>(v.group>1?'第'+v.group+'组 · ':'')+v.label;
 function describe(plan,folders,labels){
@@ -73,7 +75,7 @@ function describe(plan,folders,labels){
   if(plan?.version!==1 || !Array.isArray(plan.folders)) throw changed();
   for(const collection of plan.folders){
     const source=folders.find(f=>f.folder===collection.folder);
-    if(!source || visited.has(source.folder)) throw changed();
+    if(!source || visited.has(source.folder) || source.videoFolder!==collection.videoFolder) throw changed();
     visited.add(source.folder);
     const files=new Set();
     for(const book of collection.lectures){
@@ -102,11 +104,12 @@ const locationKey=dir=>process.platform==='win32'?dir.toLowerCase():dir;
 const clipsDir=/(?:^逐题|[（(]逐题[）)])$/u;
 const excludedDir=/^(?:__pycache__|node_modules|\$RECYCLE\.BIN|System Volume Information)$/i;
 const hidden=/^(?:~\$|\.)/;
-async function scanFolders(picked,recursive,locations,signal) {
+async function scanFolders(picked,recursive,locations,signal,kind) {
   const folders=[],warnings=[],added=[],known=new Map(),labels=new Set();
   let totalFiles=0,traversed=0,entries=0,pdfs=0,legacy=0,ignored=0,repeated=0,omitted=0;
-  for(const {dir,view} of locations.values()){
-    known.set(locationKey(dir),view.folder);
+  let newLocations=0;
+  for(const [id,{dir,view}] of locations){
+    known.set(locationKey(dir),{id,view});
     labels.add(view.folder.split('/')[0]);
     totalFiles+=view.documents.length+view.videos.length;
   }
@@ -121,7 +124,7 @@ async function scanFolders(picked,recursive,locations,signal) {
   };
   for(const dir of new Set(picked)){
     const prior=known.get(locationKey(dir));
-    if(prior){enqueue(dir,prior);continue;}
+    if(prior){enqueue(dir,prior.view.folder);continue;}
     const name=path.basename(dir)||'根目录';
     let label=name;
     for(let n=2;labels.has(label);n++)label=name+'（'+n+'）';
@@ -150,14 +153,16 @@ async function scanFolders(picked,recursive,locations,signal) {
   }
   for(const {dir,label} of queue){
     const documents=[],videos=[],nested=[],clips=[];
-    const existing=known.has(locationKey(dir));
-    if(existing)repeated++;
+    // Legacy scans append new folders. An explicit role can reselect an
+    // authorized directory, including after removing it from the view.
+    const existing=known.get(locationKey(dir));
+    if(existing && !kind)repeated++;
     try{
       for await(const e of read(dir)){
         if(e.isDirectory()){
           if(clipsDir.test(e.name))clips.push(e.name);
           else if(recursive)nested.push(e.name);
-        } else if(!existing && e.isFile()){
+        } else if((kind || !existing) && e.isFile()){
           if(/\.docx$/i.test(e.name))documents.push(e.name);
           else if(/\.mp4$/i.test(e.name))videos.push(e.name);
           else if(/\.pdf$/i.test(e.name))pdfs++;
@@ -170,7 +175,7 @@ async function scanFolders(picked,recursive,locations,signal) {
       if(child.length>1024){warn(label+' 下有路径过长的子文件夹，已跳过。');continue;}
       enqueue(path.join(dir,name),child);
     }
-    if(existing)continue;
+    if(existing && !kind)continue;
     for(const name of clips){
       try{
         for await(const part of read(path.join(dir,name))){
@@ -178,22 +183,26 @@ async function scanFolders(picked,recursive,locations,signal) {
         }
       }catch(error){handleError(error,label+'/'+name);}
     }
-    if(!documents.length){
-      if(videos.length)warn(label+' 中没有 DOCX，已跳过 '+videos.length+' 个视频。');
+    const eligible=kind==='video'?videos.length:kind==='mixed'?documents.length+videos.length:documents.length;
+    if(!eligible){
+      if(!kind && videos.length)warn(label+' 中没有 DOCX，已跳过 '+videos.length+' 个视频。');
       continue;
     }
     if(documents.length>128 || videos.length>2500){
       warn(label+' 超过单目录上限（128 份 DOCX、2500 个视频），已跳过，请拆分目录。');
       continue;
     }
+    if(existing)totalFiles-=existing.view.documents.length+existing.view.videos.length;
+    else newLocations++;
     totalFiles+=documents.length+videos.length;
-    if(totalFiles>30000 || locations.size+added.length>=2048)throw fail('STUDY_LOCAL_SCAN_FULL');
-    const id=randomUUID(),view={folder:label,documents:documents.sort(),videos:videos.sort()};
-    folders.push({id,...view});
+    if(totalFiles>30000 || locations.size+newLocations>2048)throw fail('STUDY_LOCAL_SCAN_FULL');
+    const id=existing?.id||randomUUID(),view={folder:existing?.view.folder||label,documents:documents.sort(),videos:videos.sort()};
+    folders.push({id,folder:view.folder,documents:[...view.documents],videos:[...view.videos]});
     added.push([id,{dir,view}]);
   }
   check(signal);
-  if(!folders.length)warnings.unshift(repeated?'没有新的资料文件夹。':'未找到可选的 DOCX 文件。');
+  const formats=kind==='video'?'MP4':kind==='mixed'?'DOCX 或 MP4':'DOCX';
+  if(!folders.length)warnings.unshift(repeated?'没有新的资料文件夹。':'未找到可选的 '+formats+' 文件。');
   if(omitted)warnings.push('另有 '+omitted+' 条目录提示未列出，请缩小范围检查。');
   if(pdfs)warnings.push('已忽略 '+pdfs+' 份 PDF，只读取 Word 文档和 MP4 视频。');
   if(legacy)warnings.push('跳过 '+legacy+' 份旧版 DOC，请另存为 DOCX 后重试。');
@@ -226,6 +235,7 @@ function taxonomySnapshot(value){
 // local writer state. Never rewrite it or implicitly add unselected files.
 // These rows still require confirmation and openBook's content checks.
 async function preparedSelection(folders, labels, needsEncoder, signal){
+  if(folders.some(f=>f.videoFolder || !f.videos.length))return null;
   const items=[];
   try {
     for(const source of folders){
@@ -250,6 +260,30 @@ async function preparedSelection(folders, labels, needsEncoder, signal){
   } catch(e){check(signal);return null;}
   return items;
 }
+async function checkRoots(groups,signal){
+  for(const dir of new Set(groups.flatMap(f=>[f.folder,f.videoFolder]).filter(Boolean))){
+    check(signal);
+    const stat=await fs.lstat(dir).catch(()=>null);
+    if(!stat?.isDirectory() || stat.isSymbolicLink() || path.relative(dir,await fs.realpath(dir)))throw changed();
+  }
+  check(signal);
+}
+function matchesVideos(book,videos){
+  const direct=book.videos||[];
+  const cuts=(book.sources||[]).flatMap(s=>s.clips);
+  if(videos.length!==direct.length+cuts.length)return false;
+  // The builder emits direct clips first, then cuts under the selected book.
+  const child=path.parse(book.file).name+'（逐题）/';
+  return videos.every((video,i)=>{
+    const original=direct[i],expected=original||cuts[i-direct.length];
+    const label=(video.kind==='example'?'例':'T')+video.number;
+    const intended=/^[0-9]/.test(expected.label)?'T'+expected.label:expected.label;
+    if(intended!==label || (expected.group!==undefined && expected.group!==video.group))return false;
+    if(original)return video.file===original.file && video.sha256===original.sha256;
+    return video.file.startsWith(child) && video.file.lastIndexOf('/')===child.length-1 &&
+      video.file.endsWith('-第'+video.group+'组-'+label+'.mp4');
+  });
+}
 function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
   const locations=new Map();
   let pending;
@@ -258,26 +292,32 @@ function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
   // Both review and automatic processing use only the original picker handles.
   const resolveSelection=f=>{
     const e=locations.get(f?.id);
-    if(!e || e.expires<Date.now() || !f.documents?.length) throw changed();
+    const media=f?.videoId===undefined?e:locations.get(f.videoId);
+    if(!e || !media || e.expires<Date.now() || media.expires<Date.now() || !f.documents?.length) throw changed();
     const documents=selected(f.documents,e.view.documents);
-    return {dir:e.dir,label:e.view.folder,documents,videos:selected(f.videos,e.view.videos)};
+    return {dir:e.dir,label:e.view.folder,documents,videoDir:media.dir,videos:selected(f.videos,media.view.videos)};
   };
   return {
-    clear,
+    clear,resolveSelection,
     async review(input,signal,parse){
-      const {dir,documents,videos}=resolveSelection(input);
-      if(documents.length!==1 || path.relative(dir,await fs.realpath(dir)))throw changed();
-      check(signal);
+      const {dir,documents,videos,videoDir}=resolveSelection(input);
+      if(documents.length!==1)throw changed();
+      await checkRoots([{folder:dir,videoFolder:videos.length?videoDir:undefined}],signal);
       return require('./studyLectureFolder').openLecture(dir,appRoot,signal,parse,undefined,
-        {document:documents[0],videos:new Set(videos)});
+        {document:documents[0],videos:new Set(videos),videoDir});
     },
     async folders(signal,options={}){
       if(options?.recursive!==undefined && typeof options.recursive!=='boolean')throw changed();
+      const kind=options?.kind;
+      if(kind!==undefined && !['mixed','word','video'].includes(kind))throw changed();
       const picked=await choose('localFolders');
       if(!picked?.length)return null;
       check(signal);
-      const tools=await detect(appRoot);
-      const {folders,warnings,added}=await scanFolders(picked,options?.recursive!==false,locations,signal);
+      for(const [id,entry] of locations)if(entry.expires<Date.now())locations.delete(id);
+      const {folders,warnings,added}=await scanFolders(picked,options?.recursive!==false,locations,signal,kind);
+      const tools=await detect(appRoot,{skipFFmpeg:kind==='word' || !folders.some(f=>f.videos.length)});
+      check(signal);
+      if(added.length)pending=null;
       const expires=Date.now()+ttl;
       for(const [id,record] of added)locations.set(id,{...record,expires});
       return {folders,warnings,tools:{codexVersion:tools.codex?tools.codexVersion:'',loggedIn:!!tools.loggedIn,ffmpeg:!!tools.ffmpeg}};
@@ -287,16 +327,25 @@ function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
       if(!Array.isArray(input?.folders) || !input.folders.length || input.folders.length>64) throw changed();
       const labels=new Map();
       const folders=input.folders.map(f=>{
-        const {dir,label,documents,videos}=resolveSelection(f);
+        const {dir,label,documents,videos,videoDir}=resolveSelection(f);
         labels.set(dir,label);
         const protectedDocuments=selected(f.protectedDocuments??[],documents);
         return {folder:dir,documents,videos,
+          ...(videos.length && dir!==videoDir?{videoFolder:videoDir}:{}),
           ...(protectedDocuments.length?{protectedDocuments}:{})};
       });
       if(new Set(folders.map(f=>f.folder)).size!==folders.length)throw changed();
+      const assigned=new Set();
+      for(const f of folders)for(const name of f.videos){
+        const file=locationKey(path.join(f.videoFolder||f.folder,name));
+        if(assigned.has(file))throw changed();
+        assigned.add(file);
+      }
       if(folders.reduce((sum,f)=>sum+f.documents.length,0)>512)throw fail('STUDY_LECTURE_BATCH_FULL');
-      const tools=await detect(appRoot);
-      const needsEncoder=folders.some(f=>f.videos.length) && !tools.ffmpeg;
+      await checkRoots(folders,signal);
+      const hasVideos=folders.some(f=>f.videos.length);
+      const tools=await detect(appRoot,{skipFFmpeg:!hasVideos});
+      const needsEncoder=hasVideos && !tools.ffmpeg;
       const prepared=await preparedSelection(folders,labels,needsEncoder,signal);
       if(prepared){
         const id=randomUUID();
@@ -335,17 +384,22 @@ function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
         clear();
         return job.prepared;
       }
+      await checkRoots(job.plan.folders,signal);
       const result=await run(appRoot,'apply',job.plan,job.tools,signal);
       check(signal);
       if(!result?.ok || !result.applied) throw fail('STUDY_LOCAL_BUILD_FAILED');
       const items=[];
       for(const group of job.plan.folders){
-        const loaded=await readList(group.folder,signal);
-        const built=result.folders.find(f=>f.folder===group.folder);
-        if(!built || loaded.length!==group.lectures.length) throw changed();
+        const built=result.folders?.find(f=>f.folder===group.folder);
+        if(!built || built.videoFolder!==group.videoFolder || !Array.isArray(built.targets))throw changed();
+        // A Word-only or cross-folder plan must not inherit a disk manifest
+        // from an unrelated run, including if the subprocess omits its result.
+        const transient=!!group.videoFolder || !group.lectures.some(b=>b.videos?.length || b.sources?.length);
+        const loaded=transient?manifestItems(group.folder,built.manifest,group.videoFolder):await readList(group.folder,signal);
+        if(loaded.length!==group.lectures.length || built.targets.length!==loaded.length) throw changed();
         for(const [i,item] of loaded.entries()){
           const expected=group.lectures[i], target=built.targets[i];
-          if(item.book.sourceType!==expected.sourceType || item.book.file!==expected.file || item.book.sha256!==expected.sha256 || item.book.lecture!==expected.lecture ||
+          if(!target || !matchesVideos(expected,item.book.videos) || item.book.sourceType!==expected.sourceType || item.book.file!==expected.file || item.book.sha256!==expected.sha256 || item.book.lecture!==expected.lecture ||
             target.file!==expected.file || JSON.stringify(target.videos)!==JSON.stringify(item.book.videos.map(v=>v.file))) throw changed();
           item.view.folder=job.labels.get(group.folder);
           items.push(item);

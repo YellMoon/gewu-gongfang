@@ -18,7 +18,8 @@ function compile(file) {
 async function run() {
   const pageSource = name => fs.readFileSync(path.join(__dirname,'../pages/'+name+'.tsx'),'utf8');
   const importer = pageSource('QuestionBankImport');
-  assert.match(importer,/studyAdmin &&[\s\S]*?<StudyLectureImport[\s\S]*?<StudyBatchVideos/);
+  assert.match(importer,/studyAdmin &&[\s\S]*?<StudyLectureImport/);
+  assert.doesNotMatch(importer,/StudyBatchVideos/);
   assert.doesNotMatch(pageSource('QuestionBankPreview'),/StudyLectureImport|StudyBatchVideos/);
 
   const browser = await chromium.launch({ headless: true });
@@ -176,9 +177,9 @@ async function run() {
         && dimensions.bottom <= dimensions.height, JSON.stringify(dimensions));
     };
     const start = async () => {
-      await click('讲义入库');
+      await click('资料导入');
       assert.equal(await page.getByText(/选择批量清单文件夹|选择讲义文件夹|本机 Codex 自动处理/).count(),0);
-      await click('选择资料文件夹');
+      await click('选择 Word 文件夹');
       await page.getByRole('checkbox',{name:'力学.docx'}).check();
       await page.getByRole('checkbox',{name:'例1.mp4'}).check();
       await click('逐题核对后入库');
@@ -241,25 +242,26 @@ async function run() {
     assert.equal((await receipts()).length,1);
     assert.equal((await receipts())[0].length,223);
     assert.equal((await receipts())[0][0].placements[0].lecture,'电磁感应练习');
-    await click('讲义入库');
+    await click('资料导入');
     await page.evaluate(()=>{window.multi=true;});
-    await click('选择资料文件夹');
+    await click('选择 Word 文件夹');
     await page.getByRole('checkbox',{name:/全选讲义/}).check();
     assert.equal(await page.getByRole('button',{name:'逐题核对后入库'}).count(),0);
     await click('开始自动处理');
     await see('2025年秋季高二同步讲义 · 动量专题');
     await see('2026届选考复习讲义 · 动量专题');
     assert.equal((await receipts()).length,1);
-    await click('确认批量入库并绑定');
+    assert.equal(await page.getByText('视频',{exact:true}).count(),0);
+    await click('确认批量入库');
     await page.getByText('归属已核验 223',{exact:false}).nth(1).waitFor();
     assert.equal((await receipts()).length,3);
     assert.deepEqual((await receipts()).slice(1).map(rows=>rows[0].placements[0].lecture),
       ['2025年秋季高二同步讲义 · 动量专题','2026届选考复习讲义 · 动量专题']);
     await layout();
     await page.locator('.ant-modal-close').click();
-    await click('讲义入库');
+    await click('资料导入');
     await page.evaluate(()=>{window.multi=false;});
-    await click('选择资料文件夹');
+    await click('选择 Word 文件夹');
     await page.getByRole('checkbox',{name:'力学.docx'}).check();
     await click('开始自动处理');
     await see('题型分析 · 1 份讲义');
@@ -283,7 +285,7 @@ async function run() {
     await see('动量 · 碰撞 · 1 题');
     await layout();
     await click('移除');
-    await page.getByRole('button',{name:'选择资料文件夹'}).waitFor();
+    await page.getByRole('button',{name:'选择 Word 文件夹'}).waitFor();
     assert.equal(await page.getByText('题型分析 · 1 份讲义').count(),0);
     assert.equal(await page.getByText('逐题打标预览 · 61 题').count(),0);
     await page.locator('.ant-modal-close').click();

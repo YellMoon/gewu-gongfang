@@ -65,6 +65,7 @@ function LectureDialog({ close, checkOwner }: { close: () => void; checkOwner: (
   const handle = useRef<string>();
   const active = useRef<AbortController>();
   const [rows,setRows] = useState<Row[]>([]);
+  const [reviewVideos,setReviewVideos]=useState(false);
   const [name,setName] = useState('');
   const [warnings,setWarnings] = useState<string[]>([]);
   const [stage,setStage] = useState('');
@@ -148,7 +149,7 @@ function LectureDialog({ close, checkOwner }: { close: () => void; checkOwner: (
           if(!book.sourceType && result.unverified) incomplete=true;
           const summary=(book.sourceType ? '补解析 '+explanations+'，已核验 '+result.checked :
             '新增 '+count('create')+'，补答案 '+answers+'，补解析 '+explanations+'，保留 '+count('keep')+
-            '，归属已核验 '+result.verified+'（新增 '+result.added+'），绑定视频 '+result.bound)+
+            '，归属已核验 '+result.verified+'（新增 '+result.added+'）'+(book.videoCount?'，绑定视频 '+result.bound:''))+
             (problems.length?'，待核对 '+problems.length:'')+(result.unverified?'，完工核验未通过 '+result.unverified:'')+(result.failed?'，未完成 '+result.failed:'');
           update(book.id,{done:!result.failed && !result.unverified,summary,notes:[...problems.map(r=>r.label+' · '+(r.problem || r.videoProblem || r.outcome)+' · '+r.stem.slice(0,45)),...plan.warnings]});
         } catch(e){
@@ -186,6 +187,7 @@ function LectureDialog({ close, checkOwner }: { close: () => void; checkOwner: (
     handle.current = folder.batchId;
     setLocal(false);
     setName(folder.sourceFileName);
+    setReviewVideos(!!folder.videos?.length);
     setTitle(customTitle || folder.sourceFileName.replace(/\.docx$/i,''));
     try {
       checkOwner();
@@ -212,7 +214,7 @@ function LectureDialog({ close, checkOwner }: { close: () => void; checkOwner: (
       setTagReport('已回读 '+result.checked+' 道试题，核验 '+result.verified+' 个讲义归属，新增 '+result.added+' 个。'+(result.unverified?'完工核验未通过 '+result.unverified+' 道，请重试或重新预览。':''));
       setRows(result.rows);
       setRetry(result.failed>0 || result.unverified>0);
-      setReport('已处理讲义，成功绑定 '+result.bound+' 个视频'+(result.failed?'，未完成 '+result.failed+' 个。':'。'));
+      setReport(!reviewVideos?'讲义已处理。':'已处理讲义，成功绑定 '+result.bound+' 个视频'+(result.failed?'，未完成 '+result.failed+' 个。':'。'));
       if (!result.failed && !result.unverified) await discard();
       await (window as any).dbService?.refreshAuthorityProjection?.({businessOnly:true,notifyConsumers:true})
         ?.catch(()=>setWarnings(prev=>[...prev,'题库列表稍后同步，可重新打开查看。']));
@@ -221,9 +223,10 @@ function LectureDialog({ close, checkOwner }: { close: () => void; checkOwner: (
     } finally { active.current=undefined; setStage(''); setProgress(undefined); }
   };
   const review = (r: Row) => (r.action==='review' && !r.duplicateLabel) || !!r.videoProblem || (!!r.outcome && r.outcome!=='已绑定');
+  const videoCount=books.reduce((n,b)=>n+b.videoCount,0);
   const videos = rows.filter(r=>r.video && !r.hasVideo && r.action!=='review').length;
   const changes = rows.some(r=>r.action==='create'||r.action==='fill'||(r.action==='keep' && r.position)) || videos>0;
-  return <Modal open title="讲义入库与视频绑定" width={990} style={{top:16}} styles={{body:{maxHeight:'calc(100vh - 130px)',overflowY:'auto'}}} footer={null} onCancel={close} maskClosable={false} keyboard={!busy} closable={!busy}>
+  return <Modal open title="资料导入" width={990} style={{top:16}} styles={{body:{maxHeight:'calc(100vh - 130px)',overflowY:'auto'}}} footer={null} onCancel={close} maskClosable={false} keyboard={!busy} closable={!busy}>
     {local ? <StudyLocalLecture checkOwner={checkOwner} onReview={reviewBook} onReady={ready} onBusy={setAnalyzing}/> :
     <Space direction="vertical" size={12} style={{width:'100%'}}>
       {!books.length && <Space wrap>
@@ -231,18 +234,18 @@ function LectureDialog({ close, checkOwner }: { close: () => void; checkOwner: (
         {name && <Typography.Text>{name}</Typography.Text>}
       </Space>}
       {books.length>0 && <>
-        {!books.some(b=>b.summary) && !busy && <Alert type="info" showIcon message="已读取原有匹配，请核对讲义归属和视频后确认入库。"/>}
-        <Typography.Text>共 {books.length} 份资料，{books.reduce((n,b)=>n+b.videoCount,0)} 个视频。先处理讲义，再用题集和试卷补解析。原有答案、解析和视频都会保留。</Typography.Text>
+        {!books.some(b=>b.summary) && !busy && <Alert type="info" showIcon message="已读取原有匹配，请核对资料后确认入库。"/>}
+        <Typography.Text>共 {books.length} 份资料{videoCount?'，'+videoCount+' 个视频':''}。先处理讲义，再用题集和试卷补解析。</Typography.Text>
         <Table<Book> size="small" dataSource={books} rowKey="id" pagination={{pageSize:6,showSizeChanger:false,hideOnSinglePage:true}}
           scroll={{x:680,y:270}} columns={[
             {title:'讲义归属',width:300,render:(_,b)=><><strong>{b.lecture}</strong>{b.sourceType && <Tag color="cyan">仅补解析</Tag>}<br/><Typography.Text type="secondary">{b.folder} / {b.sourceFileName}</Typography.Text></>},
-            {title:'视频',dataIndex:'videoCount',width:60},
+            {title:'视频',hidden:!videoCount,dataIndex:'videoCount',width:60},
             {title:'处理结果',render:(_,b)=><>{b.summary || '待导入'}{!!b.notes?.length && <details><summary>查看明细（{b.notes.length}）</summary>
               <div style={{maxHeight:140,overflowY:'auto'}}>{b.notes.map((n,i)=><div key={i}>{n}</div>)}</div></details>}</>},
             {title:'操作',width:70,render:(_,b)=><Button size="small" type="link" disabled={busy} onClick={()=>{if(books.length===1){reset();return;}releaseBook(b.id);setBooks(old=>old.filter(x=>x.id!==b.id));}}>移除</Button>}
           ]}/>
         <Space wrap>
-          {books.some(b=>!b.done) && <Button type="primary" disabled={busy} onClick={()=>void runBooks()}>{books.some(b=>b.summary)?'继续未完成讲义':'确认批量入库并绑定'}</Button>}
+          {books.some(b=>!b.done) && <Button type="primary" disabled={busy} onClick={()=>void runBooks()}>{books.some(b=>b.summary)?'继续未完成讲义':videoCount?'确认批量入库并绑定':'确认批量入库'}</Button>}
           <Button disabled={busy} onClick={reset}>重新选择资料</Button>
           <Typography.Text type="secondary">已入库的内容会保留，不会自动向学生开放。</Typography.Text>
         </Space>
@@ -270,15 +273,15 @@ function LectureDialog({ close, checkOwner }: { close: () => void; checkOwner: (
           <strong>共 {rows.length} 题</strong>
           {(Object.keys(labels) as Row['action'][]).map(a=><Tag key={a} color={colors[a]}>{a==='fill' && !rows.some(r=>r.fillExplanation)?'补答案':labels[a]} {rows.filter(r=>r.action===a && !r.duplicateLabel).length}</Tag>)}
           {rows.some(r=>r.duplicateLabel) && <Tag>合并重复 {rows.filter(r=>r.duplicateLabel).length}</Tag>}
-          {!report && <span>可绑定 {videos} 个视频</span>}
+          {reviewVideos && !report && <span>可绑定 {videos} 个视频</span>}
           <Button type="link" size="small" onClick={()=>setReviewOnly(!reviewOnly)}>{reviewOnly?'显示全部':'只看需核对项'}</Button>
         </Space>
         <Table<Row> size="small" dataSource={reviewOnly?rows.filter(review):rows} rowKey="itemIndex"
-          scroll={{x:735,y:'clamp(110px, calc(100vh - 495px), 37vh)'}} pagination={{pageSize:10,showSizeChanger:false,hideOnSinglePage:true}} columns={[
+          scroll={{x:reviewVideos?735:490,y:'clamp(110px, calc(100vh - 495px), 37vh)'}} pagination={{pageSize:10,showSizeChanger:false,hideOnSinglePage:true}} columns={[
             {title:'讲义编号',dataIndex:'label',width:88},
             {title:'题干',dataIndex:'stem',ellipsis:true},
             {title:'题库处理',width:178,render:(_,r)=>r.duplicateLabel?'与'+r.duplicateLabel+'合并':<><Tag color={colors[r.action]}>{r.action==='fill' ? r.fillExplanation ? r.fillAnswer?'补答案和解析':'补解析' : '补答案' : labels[r.action]}</Tag>{r.problem}</>},
-            {title:'讲解视频',width:240,render:(_,r)=><div style={{overflowWrap:'anywhere'}}>{r.choices && !report && !retry && !r.hasVideo && r.action!=='review' ?
+            {title:'讲解视频',hidden:!reviewVideos,width:240,render:(_,r)=><div style={{overflowWrap:'anywhere'}}>{r.choices && !report && !retry && !r.hasVideo && r.action!=='review' ?
                 <select aria-label={r.label+'选择视频'} value={r.video?.id || ''} disabled={busy} style={{width:'100%',font:'inherit'}}
                   onChange={e=>{
                     try { if (job.current) setRows(job.current.selectVideo(r.itemIndex,e.target.value)); }
@@ -290,9 +293,9 @@ function LectureDialog({ close, checkOwner }: { close: () => void; checkOwner: (
                 r.outcome || r.videoProblem || (r.hasVideo?'保留已有视频':r.action==='review'?'暂不绑定':r.video?.file || '—')}</div>}
           ]}/>
         <Space wrap>
-          {changes && (!report || retry) && <Button type="primary" loading={busy} onClick={start}>{retry?'继续未完成项':'确认入库并绑定'}</Button>}
+          {changes && (!report || retry) && <Button type="primary" loading={busy} onClick={start}>{retry?'继续未完成项':reviewVideos?'确认入库并绑定':'确认入库'}</Button>}
           <Button disabled={busy} onClick={close}>关闭</Button>
-          <Typography.Text type="secondary">跳过冲突题，保留已有答案和视频。</Typography.Text>
+          <Typography.Text type="secondary">跳过冲突题，保留原有内容。</Typography.Text>
         </Space>
       </>}
     </Space>}
@@ -308,7 +311,7 @@ export function StudyLectureImport({disabled=false}: {disabled?:boolean}) {
     } catch(e) { message.error(problemText(e)); }
   };
   return <>
-    <Button disabled={disabled} aria-label="讲义入库" icon={<FolderOpenOutlined />} onClick={open}>讲义入库</Button>
+    <Button disabled={disabled} type="primary" aria-label="资料导入" icon={<FolderOpenOutlined />} onClick={open}>资料导入</Button>
     {owner && <LectureDialog close={()=>setOwner(undefined)} checkOwner={owner} />}
   </>;
 }

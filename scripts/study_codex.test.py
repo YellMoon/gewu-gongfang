@@ -154,6 +154,40 @@ Path('result.json').write_bytes(json.dumps(dict(findings=hits)).encode())
         self.assertEqual(stale["checked"], 1)
         self.assertTrue(stale["truncated"])
 
+    def test_word_only_skips_old_video_state_and_ffmpeg_even_on_apply(self):
+        saved = self.root / local.batch.MANIFEST
+        saved.write_bytes(b"untouched")
+        with patch.object(local.batch, "current_digest", side_effect=AssertionError), \
+                patch.object(video, "engine", side_effect=AssertionError), \
+                patch.object(video, "split", side_effect=AssertionError), contextlib.redirect_stderr(None):
+            result = local.plan(self.request)
+            built = local.batch.build([self.root], result["plan"], True, desktop=True)["folders"][0]
+        self.assertEqual((built["status"], built["videos"]), ("prepared", 0))
+        self.assertEqual(len(built["manifest"]["lectures"]), 2)
+        self.assertEqual(saved.read_bytes(), b"untouched")
+
+    def test_separate_finished_clip_is_bound_directly_without_splitting(self):
+        folder = self.base / "2026 视频"
+        folder.mkdir()
+        name = "privateA-T1.mp4"
+        movie(folder / name)
+        (self.root / name).write_bytes(b"wrong root")
+        self.group.update(videoFolder=str(folder), videos=[name])
+        with patch.object(local.batch, "current_digest", side_effect=AssertionError), \
+                patch.object(video, "split", side_effect=AssertionError), self.mock_process() as calls, \
+                contextlib.redirect_stderr(None):
+            result = local.plan(self.request)
+            group = result["plan"]["folders"][0]
+            self.assertEqual(group["videoFolder"], str(folder))
+            built = local.batch.build([self.root], result["plan"], True, desktop=True)["folders"][0]
+        self.assertFalse(calls)
+        self.assertFalse(result["review"])
+        first = built["manifest"]["lectures"][0]
+        self.assertEqual(first["lecture"], "privateA")
+        self.assertEqual(first["videos"][0]["sha256"], video.sha256(folder / name))
+        self.assertEqual((built["videos"], built["created"]), (1, 0))
+        self.assertFalse((folder / local.batch.MANIFEST).exists())
+
     def test_local_only_without_cli_or_ffmpeg(self):
         self.request["codex"] = None
         self.group["documents"].append("never_send.docx")

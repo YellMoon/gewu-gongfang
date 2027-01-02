@@ -7,9 +7,10 @@ const account = { login: 'alice', nickname: 'Ada', enabled: true, mustChange: tr
 const lanCalls = [];
 let scenario = 'success';
 const controller = new AbortController();
+const selection = { id: 'docs', documents: ['专题.docx'], videoId: 'clips', videos: ['专题（逐题）/例2.mp4'] };
 const studyLan = {
   async folder(input) {
-    assert.deepEqual(input, { token: currentSession.token });
+    assert.deepEqual(input, { token: currentSession.token, ...(scenario === 'selected-folder' ? { selection } : {}) });
     lanCalls.push('folder');
     return { batchId: 'opaque-batch', rows: [], warnings: [] };
   },
@@ -137,6 +138,17 @@ scenario = 'stale-folder';
 lanCalls.length = 0;
 await assert.rejects(invoke({ resource, action: 'folder', isCurrent: () => false }), /ONLINE_DESKTOP_SESSION_REQUIRED/);
 assert.deepEqual(lanCalls, ['folder', 'discard']);
+scenario = 'selected-folder';
+lanCalls.length = 0;
+const beforePreview = calls.length;
+for (const badSession of [{ ...currentSession, offline: true }, { ...currentSession, session: { activeRole: 'teacher' } }]) {
+  await assert.rejects(invoke({ resource, action: 'folder', selection, currentSession: badSession }),
+    badSession.offline ? /ONLINE_DESKTOP_SESSION_REQUIRED/ : /STUDY_ADMIN_REQUIRED/);
+}
+assert.deepEqual(lanCalls, []);
+assert.equal((await invoke({ resource, action: 'folder', selection })).batchId, 'opaque-batch');
+assert.deepEqual(lanCalls, ['folder']);
+assert.equal(calls.length, beforePreview);
 scenario = 'success';
 await invoke({ resource, action: 'unbind' });
 assert.equal(calls.at(-1).url, baseUrl + '/api/business/study/questions/a%3Ab/video');

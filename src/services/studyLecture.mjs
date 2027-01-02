@@ -316,7 +316,7 @@ export function lectureJob(folder, deps={}) {
       const checked=rows.filter(r=>r.action!=='review' && (solutionsOnly || r.position));
       let unverified=0,verified=0;
       if(checked.length){
-        progress(solutionsOnly?'正在回读题目与解析':'正在回读题目、解析、讲义归属和视频绑定');
+        progress(solutionsOnly?'正在回读题目与解析':targets.length?'正在回读题目、解析、讲义归属和视频绑定':'正在回读题目、解析和讲义归属');
         const proof=checkMatches(await post('preview',{verify:true,...sourceFlags,
           candidates:checked.map(row=>candidates[row.itemIndex])}),checked.length,false);
         checkpoint();

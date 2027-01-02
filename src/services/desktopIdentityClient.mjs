@@ -1161,14 +1161,14 @@ export function createDesktopIdentityClient({
   }
 
   // Account secrets and MP4s must never enter the offline command queue.
-  async function manageStudy({ baseUrl, currentSession, resource, id, action, shared, signal, onStage, isCurrent, batch, replace } = {}) {
+  async function manageStudy({ baseUrl, currentSession, resource, id, action, shared, signal, onStage, isCurrent, batch, replace, selection } = {}) {
     if (!currentSession?.token || currentSession.offline) throw identityError('ONLINE_DESKTOP_SESSION_REQUIRED');
     if ((currentSession.session?.activeRole || currentSession.profile?.activeRole) !== 'super_admin') {
       throw identityError('STUDY_ADMIN_REQUIRED');
     }
     if (resource === 'questions' && action === 'folder') {
       if (!studyLan?.folder || !studyLan.discard) throw identityError('STUDY_LAN_UNAVAILABLE');
-      const folder = await studyLan.folder({ token: currentSession.token });
+      const folder = await studyLan.folder({ token: currentSession.token, ...(selection === undefined ? {} : { selection }) });
       if (!folder) return null;
       if (isCurrent && !isCurrent()) {
         await studyLan.discard(folder.batchId);

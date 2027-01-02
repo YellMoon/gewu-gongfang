@@ -67,6 +67,38 @@ class Batch(unittest.TestCase):
             return batch.main(["build", str(self.a), str(self.b), "--plan", str(path)]
                               + (["--apply"] if apply else []))
 
+    def test_desktop_separate_recording_root_and_idempotent_cuts(self):
+        raw = movie(self.b / "整课.mp4")
+        (self.a / raw.name).write_bytes(b"must not be read")
+        saved = self.a / batch.MANIFEST
+        saved.write_bytes(b"untouched")
+        doc = dict(file=self.energy.name, lecture=batch.title_for(self.energy), sha256=video.sha256(self.energy),
+                   sources=[source(raw, clip("例1", 0, 2), clip("T1", 2, 4))])
+        group = dict(folder=str(self.a), videoFolder=str(self.b), lectures=[doc])
+        plan = dict(version=1, folders=[group])
+        with self.assertRaisesRegex(ValueError, "计划字段"):
+            batch.build([self.a], plan, True)
+        with contextlib.redirect_stderr(io.StringIO()), patch.object(batch, "current_digest", side_effect=AssertionError):
+            built = batch.build([self.a], plan, True, desktop=True)["folders"][0]
+            replay = batch.build([self.a], plan, True, desktop=True)["folders"][0]
+        self.assertEqual((built["created"], replay["reused"]), (2, 2))
+        self.assertEqual(built["manifest"], replay["manifest"])
+        self.assertEqual(built["videoFolder"], str(self.b))
+        entry = built["manifest"]["lectures"][0]
+        self.assertEqual(entry["lecture"], "2025 秋 · 专题2 机械能")
+        self.assertEqual(built["targets"][0]["videos"], [item["file"] for item in entry["videos"]])
+        for item in entry["videos"]:
+            self.assertEqual(video.sha256(self.b / item["file"]), item["sha256"])
+            self.assertFalse((self.a / item["file"]).parent.exists())
+        self.assertEqual(saved.read_bytes(), b"untouched")
+        self.assertFalse((self.b / batch.MANIFEST).exists())
+        for invalid in ("..", None, str(self.a / ".." / self.b.name), str(raw)):
+            with self.assertRaises(ValueError):
+                batch.build([self.a], dict(version=1, folders=[dict(group, videoFolder=invalid)]), desktop=True)
+        doc["sources"][0]["file"] = "../2025 秋/整课.mp4"
+        with self.assertRaisesRegex(ValueError, "路径无效"):
+            batch.build([self.a], plan, desktop=True)
+
     def test_recursive_versions_and_authorized_roots(self):
         base = self.root / "课程资料"
         one = base / "讲义" / "动量"

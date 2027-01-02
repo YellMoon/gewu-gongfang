@@ -262,11 +262,9 @@ def key(doc, q):
 
 
 def process_folder(folder, binary, deadline, review):
-    batch.schema(folder, ("folder", "documents", "videos"), ("protectedDocuments",))
-    directory = folder["folder"]
-    batch.ensure(isinstance(directory, str) and Path(directory).is_absolute(), "目录无效。")
-    root = Path(directory)
-    batch.ensure(root.resolve() == root and root.is_dir() and not root.is_symlink(), "目录无效。")
+    batch.schema(folder, ("folder", "documents", "videos"), ("protectedDocuments", "videoFolder"))
+    root = batch.desktop_root(folder["folder"])
+    video_root = batch.desktop_root(folder["videoFolder"]) if "videoFolder" in folder else root
     docs, books, questions = {}, {}, []
     for name in dict.fromkeys(folder["documents"]):
         try:
@@ -288,7 +286,7 @@ def process_folder(folder, binary, deadline, review):
     # Read only this program's previously verified control file, never other
     # lecture bodies. Keep an exact match ahead of a second cut of its source.
     prior = {}
-    if batch.current_digest(root):
+    if folder["videos"] and video_root == root and batch.current_digest(root):
         for book in batch.read_json(root / batch.MANIFEST)["lectures"]:
             current = books.get(book["file"])
             if current is not None and current["sha256"] == book["sha256"]:
@@ -300,7 +298,7 @@ def process_folder(folder, binary, deadline, review):
     for name in dict.fromkeys(folder["videos"]):
         try:
             require(bool(docs), "当前目录没有可匹配视频的讲义。")
-            path = batch.file_in(root, name, ".mp4")
+            path = batch.file_in(video_root, name, ".mp4")
             require(time.monotonic() < deadline, "分析时间不足，保留视频待核对。")
             before = video.identity(path)
             info = video.probe(path)
@@ -316,7 +314,7 @@ def process_folder(folder, binary, deadline, review):
                                                      label=batch.label_of(q), group=q["group"]))
                     continue
             report = video.inspect(path, info)
-            selection = None if saved else explicit(root, path, docs, report)
+            selection = None if saved else explicit(video_root, path, docs, report)
             if selection is None:
                 selection = analyze(binary, path, report, questions, deadline)
             require(video.identity(path) == before, "视频已变化，保留待核对。")
@@ -343,9 +341,11 @@ def process_folder(folder, binary, deadline, review):
         for doc, clips in per_book.items():
             books[doc]["sources"].append(dict(file=name, sourceSha256=fingerprint, clips=clips))
     group = dict(folder=str(root), lectures=list(books.values()))
+    if "videoFolder" in folder:
+        group["videoFolder"] = str(video_root)
     # Reuse exactly the same path, digest, source/timing, destination and
     # chapter guards as the actual cut/import, with all writes disabled.
-    batch.build([root], dict(version=1, folders=[group]), apply=False)
+    batch.build([root], dict(version=1, folders=[group]), apply=False, desktop=True)
     return group
 
 
@@ -400,7 +400,7 @@ def plan(data):
         else:
             messages[-1] = "另有未处理项目，建议缩小范围分批处理。"
 
-    skip, expected, versions = batch.select_versions(data["folders"])
+    skip, expected, versions = batch.select_versions(data["folders"], desktop=True)
     for item in versions:
         path = Path(item["file"])
         review(path, path.parent.name + " · " + item["reason"])

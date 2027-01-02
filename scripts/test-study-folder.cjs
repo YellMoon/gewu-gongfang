@@ -98,6 +98,64 @@ async function checkLectureSelection(root,temp,movie) {
   await assert.rejects(openLecture(dir,root,undefined,undefined,()=>answer),/LECTURE_NO_QUESTIONS/);
 }
 
+async function checkBindingSelection(root,temp,movie,request) {
+  const docs=path.join(temp,'已选资料'), clips=path.join(temp,'分开的讲解');
+  const chapter='第2组（逐题）', book='讲义.docx', single='前缀-例01.mp4', nested=chapter+'/物理-1.mp4';
+  await fs.mkdir(docs);
+  await fs.mkdir(path.join(clips,chapter),{recursive:true});
+  await fs.copyFile(path.join(temp,'高一 第3讲.docx'),path.join(docs,book));
+  await fs.writeFile(path.join(docs,'无关.docx'),'invalid');
+  for(const file of [path.join(docs,single),path.join(docs,'另一个-例1.mp4'),
+    path.join(clips,nested),path.join(clips,'未选-1.mp4')]) await fs.writeFile(file,movie);
+  const dialogs=[],routes=[];
+  const service=createStudyLan({appRoot:root,choose:async kind=>{
+    dialogs.push(kind);
+    assert.equal(kind,'localFolders');
+    return [docs,clips];
+  },request:async (route,token,body,...args)=>{
+    routes.push(route);
+    assert.equal(route,'match');
+    assert.equal(token,'mock');
+    assert.equal(body.questions.length,1);
+    assert.ok(!JSON.stringify(body).includes('.mp4'));
+    return request(route,token,body,...args);
+  }});
+  const {folders}=await service.localFolders({kind:'mixed',recursive:false});
+  const id=folders.find(f=>f.documents.includes(book)).id;
+  const videoId=folders.find(f=>f.videos.includes(nested)).id;
+  const same={id,documents:[book],videos:[single]};
+  const split={...same,videoId,videos:[nested]};
+  const preview=selection=>service.folder({token:'mock',selection});
+  for(const invalid of [null,{...same,documents:[book,'无关.docx']},{...same,videos:[]},
+    {...same,id:docs},{...same,documents:[path.join(docs,book)]},{...split,videoId:clips},
+    {...split,videos:['../'+single]},{...same,videos:[nested]},{...split,videos:[single]}]){
+    await assert.rejects(preview(invalid),/STUDY_(?:LOCAL_CHANGED|LAN_FOLDER_INVALID)/);
+  }
+  assert.deepEqual(routes,[]);
+  const first=await preview(same);
+  assert.deepEqual(first.rows.map(r=>[r.file,r.questionId]),[[single,'q1']]);
+  const second=await preview(split);
+  assert.deepEqual(second.rows.map(r=>[r.file,r.questionId]),[[nested,'q2']]);
+  assert.ok(!JSON.stringify(second).includes(temp));
+  const select=(view,id=view.rows[0].id)=>service.selectAndHash({batchId:view.batchId,id},()=>{});
+  await assert.rejects(select(first),/FOLDER_INVALID/);
+  await assert.rejects(select(second,'未选-1.mp4'),/FOLDER_INVALID/);
+  const hash=await select(second);
+  assert.equal(hash.bytes,movie.length);
+  await assert.rejects(service.write(hash.id,{questionId:'q1'},()=>{}),/ADMIN_REQUIRED/);
+  service.discard(hash.id);
+  // Substituting a junction keeps the file size and mtime intact but is unsafe.
+  const dir=path.join(clips,chapter), original=path.join(clips,'original');
+  await fs.rename(dir,original);
+  await fs.symlink(original,dir,'junction');
+  await assert.rejects(select(second),/MANIFEST_INVALID|FILE_CHANGED/);
+  await assert.rejects(preview(split),/FILE_CHANGED/);
+  service.localClear();
+  await assert.rejects(preview(same),/LOCAL_CHANGED/);
+  assert.deepEqual(dialogs,['localFolders']);
+  assert.deepEqual(routes,['match','match']);
+}
+
 async function checkSourceMatching() {
   const {planRows,lectureJob}=await import('../src/services/studyLecture.mjs');
   const question=(paragraph,group,number=1)=>({kind:'exercise',number,group,stem:'plain',
@@ -205,6 +263,7 @@ async function test(){
       if(!response.ok) throw Object.assign(Error(result.code),{code:result.code});
       return result;
     };
+    await checkBindingSelection(root,temp,movie,request);
     const service=createStudyLan({appRoot:root,choose:async ()=>temp,request,share:async()=>temp});
     const preview=await service.folder({token:'mock'});
     assert.equal(preview.rows.length,5);
