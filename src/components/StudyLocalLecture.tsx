@@ -32,7 +32,12 @@ function physicsTaxonomy(): Taxonomy {
     return {taxonomy_systems:selected.map(({id,name,subject})=>({id,name,subject})),taxonomy_nodes:nodes};
   } catch {return {};}
 }
-export type Evidence={id:string;name:string;quote:string};
+const {matchRecordingEvidence}=require('../../shared/studyVideoLookup');
+type Evidence={id:string;name:string;quote:string};
+export type BankHit={record:Evidence;findWord?:boolean} & (
+  {problem:string;selection?:undefined} |
+  {selection:{evidenceId:string;questionId:string;stem:string;options:string[]};problem?:undefined}
+);
 export type ImportKind='files'|'folders';
 type Plan={proofreading?:Proofreading;taxonomyNotes?:string[];tagNotes?:string[];id:string;
   books:(Source & {clips:string[]})[];review:string[];unmatchedVideos?:Evidence[]};
@@ -40,6 +45,7 @@ export type Book=Source & {id:string;videoCount:number;summary?:string;done?:boo
 type LocalBridge={
   localFolders(input:{recursive:true;kind:ImportKind}):Promise<{folders:Folder[];tools:Tools;warnings:string[]}|null>;
   localPlan(input:{folders:Selection[];auto:true;proofread:true;taxonomy:Taxonomy}):Promise<Plan>;
+  localPlan(input:{id:string;wordLookup:string[]}):Promise<Pick<Plan,'books'|'review'> & {notes:string[]}>;
   localApply(input:{id:string;titles:string[]}):Promise<{books:Book[];warnings:string[]}>;
   discard(id:string):Promise<void>;
 };
@@ -83,6 +89,36 @@ export async function prepareStudyImport(kind:ImportKind,signal:AbortSignal,chec
   const plan=await lan.localPlan({folders,auto:true,proofread:true,taxonomy:physicsTaxonomy()});
   check();
   warn(plan.review);
+  const evidence=plan.unmatchedVideos || [];
+  let hits:BankHit[]=[],wordNotes:string[]=[];
+  if(evidence.length){
+    stage('正在题库中查找视频对应的试题');
+    try {
+      const bank=await window.desktopIdentitySessionProvider!.listCloudQuestions();
+      check();
+      hits=matchRecordingEvidence(evidence,bank);
+    } catch(e) {
+      check();
+      // An unavailable service is not proof that a question is absent.
+      if(!plan.books.length)throw e;
+      warn(['题库暂时无法查询，未确认的讲解片段请稍后重试。']);
+    }
+    const misses=hits.filter(h=>h.findWord);
+    if(plan.books.length && misses.length){
+      stage('正在从 Word 查找原题，疑难匹配交给 AI 核对');
+      try {
+        const fallback=await lan.localPlan({id:plan.id,wordLookup:misses.map(h=>h.record.id)});
+        check();
+        plan.books=fallback.books;
+        wordNotes=fallback.notes;
+        warn(fallback.review);
+        hits=hits.filter(h=>!h.findWord);
+      } catch {
+        check();
+        warn(['未能核对视频与 Word 原题，仍会导入已识别的文档和明确匹配的视频。']);
+      }
+    }
+  }
   let books:Book[]=[];
   if(plan.books.length){
     stage(plan.books.some(b=>b.clips?.length)?'正在核验原件并准备逐题视频':'正在核验 Word 原件');
@@ -95,8 +131,7 @@ export async function prepareStudyImport(kind:ImportKind,signal:AbortSignal,chec
     books=built.books;
     warn(built.warnings);
   }
-  const unmatched=plan.unmatchedVideos || [];
-  if(!books.length && !unmatched.length)throw Error('STUDY_NOT_RECOGNIZED');
-  return {books,unmatched,proof:proofNotes(plan.proofreading),taxonomyNotes:plan.taxonomyNotes || [],
+  if(!books.length && !hits.length)throw Error('STUDY_NOT_RECOGNIZED');
+  return {books,hits,wordNotes,proof:proofNotes(plan.proofreading),taxonomyNotes:plan.taxonomyNotes || [],
     tagNotes:plan.tagNotes || [],clips:plan.books.flatMap(b=>(b.clips||[]).map(c=>b.lecture+' · '+c))};
 }

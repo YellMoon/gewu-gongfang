@@ -88,11 +88,31 @@ async function standalone(lectureJob, sourceType, options={}) {
     incoming(1,'这不是题目',{stem:'知识点一 牛顿第二定律',lecture_needs_review:true}),
     incoming(12)],mediaBytes:[[],[Uint8Array.of(1)]]};
   const state={bank:[],creates:0,archives:0,preparations:0,uploaded:0,checks:0,drafts:[],defer:options.defer};
+  if(options.mixed){
+    parsed.candidates.push(incoming(16,'磁通量发生变化。',{stem:'问闭合线圈中何时产生感应电流？',answer:'磁通量变化时'}));
+    parsed.mediaBytes.push([Uint8Array.of(2)]);
+    if(options.duplicateNumber)parsed.candidates[2].candidate.number=12;
+    if(options.duplicateVideo)folder.videos.push({...video,id:'duplicate-12'});
+    if(options.known){
+      const item=options.known==='same'?1:2;
+      state.bank.push({id:'existing',...parsed.candidates[item].candidate,explanation:null,subject:'物理',
+        status:'published',content_version:'1',video_revision:'0',has_video:false,videoSha256:null});
+    }
+  }
+  state.fills=0;
   const query=async()=>({rows:state.bank});
   const fetch=async(url,request)=>{
-    assert.ok(url.endsWith('/preview'),'ordinary exams cannot call lecture apply or placements');
     const body=JSON.parse(request.body);
-    assert.equal(body.studySolutionsOnly,undefined);
+    if(options.mixed && url.endsWith('/apply')){
+      assert.equal(body.taskId,'question_import_task_companion');
+      const matches=await previewLecture({query,tenantId:'t',candidates:state.solutions,studySolutionsOnly:true});
+      assert.equal(matches.length,1);assert.equal(matches[0].action,'fill');
+      state.bank[0]={...mergeLectureQuestion(state.bank[0],state.solutions[0].candidate,true).question,content_version:'2'};
+      state.fills++;
+      return {ok:true,json:async()=>({ok:true,matches})};
+    }
+    assert.ok(url.endsWith('/preview'),'ordinary exams cannot call lecture apply or placements');
+    if(!options.mixed)assert.equal(body.studySolutionsOnly,undefined);
     if(body.verify)state.checks++;
     return {ok:true,json:async()=>({ok:true,matches:await previewLecture({...body,query,tenantId:'t'})})};
   };
@@ -100,7 +120,17 @@ async function standalone(lectureJob, sourceType, options={}) {
     parseFromWord:async input=>{assert.equal(input.sourceType,sourceType);return parsed;},
     list:async()=>state.task?[structuredClone(state.task)]:[],
     createFromParsed:async (input,controls)=>{
+      if(input.metadata.studySolutionsOnly){
+        assert.ok(options.mixed && options.known);
+        assert.equal(input.metadata.studyLecture,true);
+        assert.deepEqual(input.metadata.studySolutionTargets,['existing']);
+        state.solutions=input.parsed.candidates;
+        assert.deepEqual(state.solutions,[parsed.candidates[options.known==='same'?1:2]]);
+        return {taskId:'question_import_task_companion',status:'candidates_ready',
+          sourceStorageState:'verified',mediaStorageState:'verified'};
+      }
       state.archives++;
+      assert.equal(input.metadata.studyPaperVideoScope,options.mixed?'1':undefined);
       assert.equal(typeof controls.awaitArchive,'function');
       assert.equal(input.metadata.sourceArchive,undefined);
       assert.equal(input.sourceType,sourceType==='exam'?'exam':'lecture');
@@ -135,6 +165,7 @@ async function standalone(lectureJob, sourceType, options={}) {
     },
     read:async taskId=>{assert.equal(taskId,state.task.taskId);return structuredClone(state.task);},
     prepareDrafts:async taskId=>{
+      if(taskId==='question_import_task_companion')return {taskId,status:'drafts_prepared'};
       assert.equal(taskId,state.task.taskId);state.preparations++;
       state.task.status='drafts_prepared';state.task.items[0].status='draft_prepared';
       if(options.loseResponse)throw Error('lost-response');
@@ -143,7 +174,7 @@ async function standalone(lectureJob, sourceType, options={}) {
   };
   state.sync=()=>{
     const q=state.drafts[0];
-    state.bank=[{...q,id:'stable-12',stem:q.content,has_video:false,status:'published',content_version:'1',video_revision:'0',videoSha256:null}];
+    state.bank.push({...q,id:'stable-12',stem:q.content,has_video:false,status:'published',content_version:'1',video_revision:'0',videoSha256:null});
     state.task.items[0].status='submitted';state.task.status='submitted';
   };
   const createDraft=async(db,question)=>{
@@ -155,12 +186,15 @@ async function standalone(lectureJob, sourceType, options={}) {
     if(!state.defer)state.sync();
   };
   const upload=async(id,clip)=>{
-    assert.equal(id,'stable-12');assert.equal(clip.batchId,'local');assert.equal(clip.id,video.id);
-    assert.equal(state.task.status,'submitted');state.uploaded++;
-    Object.assign(state.bank[0],{has_video:true,video_revision:'1',videoSha256:options.badVideo?'8'.repeat(64):video.sha256});
+    assert.equal(id,options.known==='same'?'existing':'stable-12');assert.equal(clip.batchId,'local');assert.equal(clip.id,video.id);
+    if(options.known==='same')assert.equal(state.fills,1);
+    else assert.equal(state.task.status,'submitted');
+    state.uploaded++;
+    Object.assign(state.bank.find(q=>q.id===id),{has_video:true,video_revision:'1',videoSha256:options.badVideo?'8'.repeat(64):video.sha256});
   };
-  state.run=async()=>{
-    const job=lectureJob(folder,{session,client,fetch,db:{getAllQuestions:()=>state.drafts},createDraft,importPaper:true,wait:async()=>{}});
+  state.run=async(extra={})=>{
+    const job=lectureJob(folder,{session,client,fetch,db:{getAllQuestions:()=>state.drafts},createDraft,
+      importPaper:!options.mixed,wait:async()=>{},...extra});
     const plan=await job.prepare();
     assert.equal(plan.rows[0].action,'review');
     return job.submit(()=>{},upload);
@@ -291,6 +325,57 @@ async function run() {
     assert.equal((await state.run()).bound,1);
     assert.deepEqual([state.archives,state.preparations,state.creates,state.uploaded],[1,1,1,1]);
   }
+  for(const type of ['exam','topic']){
+    const state=await standalone(lectureJob,type,{mixed:true,known:'other',video:true});
+    const index=solutionIndex();
+    await assert.rejects(state.run({solutionIndex:index,collectOnly:true}),/STUDY_LAN_LECTURE_INVALID/);
+    assert.deepEqual([state.fills,state.archives,state.uploaded],[0,0,0]);
+    const result=await state.run({solutionIndex:index});
+    assert.deepEqual(result.rows.map(row=>row.action),['review','create','fill']);
+    assert.deepEqual([result.checked,result.bound,result.queued,result.failed],[2,1,0,0]);
+    assert.deepEqual([state.fills,state.archives,state.creates,state.uploaded],[1,1,1,1]);
+    assert.equal(state.bank[0].explanation,'磁通量发生变化。');
+    await state.run();
+    assert.deepEqual([state.fills,state.archives,state.creates,state.uploaded],[1,1,1,1]);
+  }
+  {
+    const state=await standalone(lectureJob,'exam',{mixed:true,known:'same',video:true});
+    const result=await state.run();
+    assert.deepEqual(result.rows.map(row=>row.action),['review','fill','review']);
+    assert.equal(result.rows[1].fillExplanation,true);
+    assert.deepEqual([result.checked,result.bound,state.archives,state.creates],[1,1,0,0]);
+  }
+  for(const settings of [{duplicateNumber:true},{duplicateVideo:true}]){
+    const state=await standalone(lectureJob,'topic',{mixed:true,video:true,...settings});
+    const result=await state.run();
+    assert.deepEqual([result.checked,state.archives,state.creates,state.uploaded],[0,0,0,0]);
+  }
+  {
+    const state=await standalone(lectureJob,'exam',{mixed:true,known:'same',video:true});
+    const index=solutionIndex();
+    index.reject('existing');
+    await state.run({solutionIndex:index});
+    assert.deepEqual([state.fills,state.archives,state.uploaded],[0,0,0]);
+  }
+  {
+    const state=await standalone(lectureJob,'exam',{mixed:true,video:true,defer:true,loseResponse:true});
+    await assert.rejects(state.run(),/lost-response/);
+    state.task.metadata.studyPaperIndices=[2]; // not approved by the clip scope
+    await assert.rejects(state.run(),/STUDY_LAN_LECTURE_INVALID/);
+    state.task.metadata.studyPaperIndices=[1];
+    delete state.task.metadata.studyPaperVideoScope;
+    assert.equal((await state.run()).queued,1);
+    assert.deepEqual([state.archives,state.creates,state.uploaded],[1,0,0]);
+    state.task.metadata.studyPaperVideoScope='1';
+    assert.equal((await state.run()).queued,1);
+    assert.equal((await state.run()).queued,1);
+    assert.deepEqual([state.archives,state.creates,state.uploaded],[1,1,0]);
+    state.sync();
+    const result=await state.run();
+    assert.deepEqual([result.checked,result.bound,state.archives,state.creates],[1,1,1,1]);
+    assert.deepEqual(result.rows.map(row=>row.action),['review','keep','review']);
+  }
+  console.log('Companion videos passed: existing explanation fills, scoped missing questions, collection only, duplicates, conflicts and retry.');
   console.log('Standalone exams and topic collections passed: media alignment, native draft replay, source labels, skipped notes and verified video mapping.');
 }
 

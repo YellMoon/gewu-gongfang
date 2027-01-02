@@ -653,6 +653,78 @@ def proofread(folders, binary, deadline, preview=None):
     return checker.report
 
 
+def recover_word(data):
+    """Recheck only private, previously transcribed clips from this import."""
+    from study_word_match import choose_word
+
+    batch.schema(data, ("plan", "records", "codex"))
+    binary = Path(data["codex"]) if data["codex"] else None
+    deadline = time.monotonic() + 117 * 60
+    candidates, positions, warnings = [], [], []
+    book_count = 0
+    for group in data["plan"]["folders"]:
+        root = batch.desktop_root(group["folder"])
+        require(group["auto"] is True)
+        for book in group["lectures"]:
+            index = book_count
+            book_count += 1
+            name, kind = book["file"], book.get("sourceType")
+            try:
+                if kind:
+                    doc = batch.file_in(root, name, ".docx")
+                    before = video.identity(doc)
+                    rows = batch.solution_rows(root, name, kind)
+                    require(video.sha256(doc) == book["sha256"] and video.identity(doc) == before)
+                else:
+                    digest, rows, _ = batch.book(root, name)
+                    require(digest == book["sha256"])
+            except (Review, *batch.ERRORS):
+                warnings.append(name + " · 原件或题号无法核准，未用于匹配视频。")
+                continue
+            for row in rows:
+                if row.get("stem") and row.get("number") and row.get("group"):
+                    candidates.append(row["stem"])
+                    positions.append((index, batch.label_of(row), row["group"]))
+
+    # One integrity check per source even for a long multi-question recording.
+    verified, answers = {}, []
+    for record in data["records"]:
+        try:
+            require(candidates, "所选 Word 中没有可核准的试题。")
+            require(time.monotonic() < deadline, "核对时间不足，已跳过。")
+            root = batch.desktop_root(record["videoFolder"])
+            path = batch.file_in(root, record["file"], ".mp4")
+            if path not in verified:
+                identity = video.identity(path)
+                verified[path] = (identity, video.sha256(path), video.probe(path))
+            identity, digest, info = verified[path]
+            require(digest == record["sha256"] and video.identity(path) == identity,
+                    "视频原件已变化，已跳过。")
+            part, = record["segments"]
+            transcript_part({k: v for k, v in part.items() if k != "index"}, info["duration"])
+            consulted = False
+
+            def ask(prompt, schema):
+                nonlocal consulted
+                consulted = True
+                first, last = part["firstFrame"], part["lastFrame"]
+                times = sorted({first, (first + last) / 2, last})
+                return read_frames(binary, path, info, times, prompt, deadline, schema=schema)
+
+            chosen, reason = choose_word(part["quote"], candidates, ask if binary else None)
+            require(chosen is not None, reason or "Word 中没有找到唯一对应的题目。")
+            require(type(chosen) is int and 0 <= chosen < len(positions))
+            require(video.identity(path) == identity, "视频原件已变化，已跳过。")
+            book, label, group = positions[chosen]
+            answers.append(dict(book=book, label=label, group=group, ai=consulted,
+                                whole=part["start"] == 0 and part["end"] == info["duration"]))
+        except Review as exc:
+            answers.append(dict(problem=str(exc)))
+        except (*batch.ERRORS, subprocess.SubprocessError, TypeError, RecursionError):
+            answers.append(dict(problem="无法核对视频与 Word 原题，已跳过。"))
+    return dict(answers=answers, warnings=warnings)
+
+
 def plan(data):
     batch.schema(data, ("folders",), ("codex", "proofread", "taxonomy", "auto"))
     auto = data.get("auto", False)

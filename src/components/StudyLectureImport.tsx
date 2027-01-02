@@ -1,12 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Pagination, Space, Spin, Table, Typography } from 'antd';
 import { CheckCircleFilled, FileAddOutlined, FolderOpenOutlined, ExclamationCircleFilled } from '@ant-design/icons';
-import { type Book, type Evidence, type ImportKind, localProblem, prepareStudyImport } from './StudyLocalLecture';
+import { type Book, type BankHit, type ImportKind, localProblem, prepareStudyImport } from './StudyLocalLecture';
 import { describeError, provider, StudyVideoProgress, StudyVideoStatus, uploadStudyVideo } from './StudyManagement';
 import './StudyLocalLecture.css';
 
 const { lectureJob,lectureOwnerCheck,solutionIndex } = require('../services/studyLecture.mjs');
-const { matchRecordingEvidence } = require('../../shared/studyVideoLookup');
 type Row = {
   fillAnswer?:boolean; fillExplanation?:boolean; itemIndex: number; label: string; stem: string; action: 'create' | 'fill' | 'keep' | 'review';
   position?: object; hasVideo?: boolean; problem?: string; videoProblem?: string; video?: { id: string; file: string }; outcome?: string;
@@ -117,7 +116,8 @@ async function runBooks(batchBooks:Book[],hooks:Hooks) {
           const answers=result.rows.filter(r=>r.action==='fill' && (r.fillAnswer || !r.fillExplanation)).length;
           const explanations=result.rows.filter(r=>r.action==='fill' && r.fillExplanation && r.outcome!=='完工核验未通过').length;
           if(!book.sourceType && result.unverified) incomplete=true;
-          const summary=(importPaper ? '已核验 '+result.checked+' 题'+(result.queued?'，待同步 '+result.queued:'')+(book.videoCount?'，绑定视频 '+result.bound:'') : book.sourceType ? '补解析 '+explanations+'，已核验 '+result.checked :
+          const summary=(importPaper ? '已核验 '+result.checked+' 题'+(result.queued?'，待同步 '+result.queued:'')+(book.videoCount?'，绑定视频 '+result.bound:'') : book.sourceType ? '补解析 '+explanations+'，已核验 '+result.checked+
+              (book.videoCount?'，补录 '+count('create')+'，绑定视频 '+result.bound:'')+(result.queued?'，待同步 '+result.queued:'') :
             '新增 '+count('create')+'，补答案 '+answers+'，补解析 '+explanations+'，保留 '+count('keep')+
             '，归属已核验 '+result.verified+'（新增 '+result.added+'）'+(book.videoCount?'，绑定视频 '+result.bound:''))+
             (problems.length?'，待核对 '+problems.length:'')+(result.unverified?'，完工核验未通过 '+result.unverified:'')+(result.failed?'，未完成 '+result.failed:'');
@@ -133,17 +133,11 @@ async function runBooks(batchBooks:Book[],hooks:Hooks) {
       }
 }
 
-async function searchBank(evidence:Evidence[],hooks:Hooks,feedback:(name:string,problem?:string)=>void) {
-  if(!evidence.length)return;
-  check(hooks);
-  hooks.setStage('正在题库中检索视频画面里的试题');
-  const bank=await window.desktopIdentitySessionProvider!.listCloudQuestions();
-  check(hooks);
-  const hits=matchRecordingEvidence(evidence,bank);
+async function bindBankHits(hits:BankHit[],hooks:Hooks,feedback:(name:string,problem?:string)=>void) {
   for(const [index,hit] of hits.entries()){
     check(hooks);
     const name=hit.record.name;
-    if(hit.problem){ feedback(name,hit.problem); continue; }
+    if(!hit.selection){ feedback(name,hit.problem || '无法确认唯一题目'); continue; }
     hooks.setStage('核对讲解视频 '+(index+1)+' / '+hits.length+' · '+name);
     let batchId:string|undefined;
     try {
@@ -264,7 +258,7 @@ export function StudyLectureImport({onPickerActive,restoring,recoveryError,retry
       setAnalysis(job);setBooks(job.books);
       check(hooks);
       if(job.books.length)await runBooks(job.books,hooks);
-      await searchBank(job.unmatched,hooks,(name,problem)=>{
+      await bindBankHits(job.hits,hooks,(name,problem)=>{
         if(problem)warn([name+' · '+problem]);
         else setReports(prev=>[...prev,name+' · 已找到库内试题并核验视频绑定']);
       });
@@ -313,6 +307,7 @@ export function StudyLectureImport({onPickerActive,restoring,recoveryError,retry
       {warnings.length>0 && <PreviewList notes={['文件提示与待核对项（'+warnings.length+'）',...warnings]} title="查看原因"/>}
       {reports.length>0 && <PreviewList notes={['从题库中匹配并核验 '+reports.length+' 个视频',...reports]} title="查看视频"/>}
       {analysis && <>
+        {!!analysis.wordNotes.length && <PreviewList notes={['从 Word 找到 '+analysis.wordNotes.length+' 道对应试题',...analysis.wordNotes]} title="查看原题匹配"/>}
         {!!analysis.clips.length && <PreviewList notes={['已识别的讲解片段',...analysis.clips]} title="查看匹配明细"/>}
         <PreviewList notes={analysis.proof} title="查看文字校对建议"/>
         <PreviewList notes={analysis.taxonomyNotes} title="查看题型与分类建议"/>

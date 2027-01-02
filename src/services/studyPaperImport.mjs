@@ -61,8 +61,7 @@ function nativeQuestion(item,taskId) {
     import_task_id:taskId,import_item_id:item.itemId,import_item_index:item.itemIndex,import_content_hash:item.contentHash};
 }
 
-function planPaper(folder,parsed,matches,normalized) {
-  const warnings=[...(folder.warnings || [])];
+function videoMap(folder,parsed,warnings) {
   const counts=new Map(),videos=new Map();
   for (const item of parsed.candidates) {
     const n=item.candidate.number;
@@ -75,6 +74,31 @@ function planPaper(folder,parsed,matches,normalized) {
     }
     videos.set(video.number,videos.has(video.number)?null:video);
   }
+  return videos;
+}
+
+// A companion can supply explanations for any matched question, but only
+// unique, authenticated clips may extend the ordinary import scope.
+export function companionVideoIndices(folder,parsed,warnings){
+  const videos=videoMap(folder,parsed,warnings);
+  const indices=[];
+  for(const [i,item] of parsed.candidates.entries()){
+    const number=item.candidate.number;
+    if(!videos.has(number))continue;
+    const clip=videos.get(number);
+    if(!clip?.id || !/^[a-f0-9]{64}$/.test(clip.sha256) ||
+       folder.videos.some(v=>v!==clip && (v.id===clip.id || v.sha256===clip.sha256))){
+      warnings.push('第'+number+'题的视频重复或未核验，已跳过补录和绑定。');
+      continue;
+    }
+    indices.push(i);
+  }
+  return indices;
+}
+
+function planPaper(folder,parsed,matches,normalized) {
+  const warnings=[...(folder.warnings || [])];
+  const videos=videoMap(folder,parsed,warnings);
   for (const group of parsed.qualityReport?.topic_collection?.skipped_groups || [])
     warnings.push('第 '+group.numbers.join('、')+' 题共用材料或答案，未拆分录入。');
   const rows=matches.map((m,i)=>{
@@ -95,20 +119,38 @@ function planPaper(folder,parsed,matches,normalized) {
 // uncertain sections. Use ordinary, source-bound native drafts, never the
 // lecture apply endpoint for an exam or topic collection.
 export function paperJob(folder,{client,ensure,preview,normalized,db=globalThis.dbService,
-    createDraft=createNativeQuestionDraft,wait:pause=wait}) {
+    createDraft=createNativeQuestionDraft,wait:pause=wait,companion}) {
   const {sourceType:format,sourceFileName,bytes}=folder;
   const sourceType=format==='exam'?'exam':'lecture';
   let rows,parsed,submitting=false,taskId;
   const created=new Set();
+  const scope=companion?.indices;
+  const scopeKey=scope?.join(',');
+  const inScope=row=>!scope || scope.includes(row.itemIndex);
+  const eligible=row=>inScope(row) && row.action!=='review';
   async function prepare(){
     if(rows) throw invalid();
     ensure();
-    parsed=await client.parseFromWord({sourceType:format,sourceFileName,bytes});
+    parsed=companion?.parsed || await client.parseFromWord({sourceType:format,sourceFileName,bytes});
     ensure();
     if(!parsed.candidates.length || parsed.candidates.length!==parsed.mediaBytes.length ||
         !/^[a-f0-9]{64}$/.test(parsed.sourceSha256)) throw invalid();
     const plan=planPaper(folder,parsed,await preview(parsed.candidates),normalized);
     rows=plan.rows;
+    // Keep all stems in the preflight to catch duplicate questions, but
+    // never promote an existing solution target to a new paper draft.
+    if(companion){
+      for(const i of scope){
+        const row=rows[i], prior=companion.previous[i];
+        if(row.action==='review')continue;
+        if(row.action==='fill' || (prior.questionId && row.questionId!==prior.questionId) ||
+           (!row.hasVideo && !row.video)){
+          row.action='review';
+          row.problem='辅助资料的题目或解析已变化，未自动补录和绑定';
+        }
+      }
+      return {...plan,rows:rows.filter(inScope)};
+    }
     return plan;
   }
 
@@ -136,29 +178,42 @@ export function paperJob(folder,{client,ensure,preview,normalized,db=globalThis.
       const task=await client.read(taskId);
       checkpoint();
       if(task.taskId!==taskId || task.sourceType!==sourceType || task.metadata?.importFormat!==format ||
-          task.metadata?.studyPaperSha256!==parsed.sourceSha256 || task.metadata?.studyLecture) throw invalid();
+          task.metadata?.studyPaperSha256!==parsed.sourceSha256 || task.metadata?.studyLecture ||
+          task.metadata?.studyPaperVideoScope!==scopeKey) throw invalid();
       return task;
     };
     submitting=true;
     try {
       checkpoint();
-      const writable=rows.filter(r=>r.action!=='review');
-      const needsWork=writable.some(row=>row.action!=='keep') || (format==='exam' && writable.length);
+      const writable=rows.filter(eligible);
+      const addExamLabels=!companion && format==='exam';
+      const needsWork=writable.some(row=>row.action!=='keep') || (addExamLabels && writable.length);
       const queued=new Set();
       if(needsWork){
         // Reopening a partially submitted paper must resume the same task,
         // even if already submitted rows are now classified as existing.
         const history=taskId ? [] : await client.list(100);
         checkpoint();
-        const previous=history.find(t=>t.metadata?.studyPaperSha256===parsed.sourceSha256 &&
+        const sameSource=history.filter(t=>t.metadata?.studyPaperSha256===parsed.sourceSha256 &&
           t.metadata?.importFormat===format && t.sourceType===sourceType && !t.metadata.studyLecture &&
           t.sourceFileName===sourceFileName && (active.has(t.status) || t.status==='submitted'));
+        const previous=sameSource.find(t=>t.metadata.studyPaperVideoScope===scopeKey);
         if(previous && active.has(previous.status))taskId=previous.taskId;
         let task=taskId ? await read() : null;
+        // A narrower selection must not take over an earlier whole-paper
+        // task, nor submit another draft while its original is syncing.
+        if(!task){
+          for(const other of sameSource){
+            if(!active.has(other.status) || !Array.isArray(other.metadata.studyPaperIndices))continue;
+            for(const i of other.metadata.studyPaperIndices){
+              if(Number.isSafeInteger(i) && rows[i] && eligible(rows[i]))queued.add(i);
+            }
+          }
+        }
         const indices=task ? task.metadata.studyPaperIndices : writable
-          .filter(r=>r.action!=='keep' || (format==='exam' && !previous)).map(r=>r.itemIndex);
+          .filter(r=>!queued.has(r.itemIndex) && (r.action!=='keep' || (addExamLabels && !previous))).map(r=>r.itemIndex);
         if(!Array.isArray(indices) || new Set(indices).size!==indices.length ||
-          indices.some(i=>!Number.isSafeInteger(i) || !rows[i] || rows[i].action==='review')) throw invalid();
+          indices.some(i=>!Number.isSafeInteger(i) || !rows[i] || !eligible(rows[i]))) throw invalid();
         if(indices.length){
           const subset={...parsed,candidates:indices.map(i=>parsed.candidates[i]),mediaBytes:indices.map(i=>parsed.mediaBytes[i])};
           progress('正在归档原件和题目图片');
@@ -167,7 +222,8 @@ export function paperJob(folder,{client,ensure,preview,normalized,db=globalThis.
           // original digest, parser and ordered candidates before resuming.
           if(!task || (task.metadata.sourceArchive && task.mediaStorageState!=='verified')){
             const metadata=task ? {...task.metadata}
-              : {...paperMeta(folder,db),studyPaperSha256:parsed.sourceSha256,studyPaperIndices:indices};
+              : {...paperMeta(folder,db),studyPaperSha256:parsed.sourceSha256,studyPaperIndices:indices,
+                ...(companion?{studyPaperVideoScope:scopeKey}:{})};
             delete metadata.sourceArchive;
             const createdTask=await client.createFromParsed({sourceType,sourceFileName,bytes,parsed:subset,metadata,
               sourceMimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'},{checkpoint,awaitArchive});
@@ -196,6 +252,7 @@ export function paperJob(folder,{client,ensure,preview,normalized,db=globalThis.
             checkpoint();
             const original=indices[i];
             if(item.itemIndex!==i || !item.itemId || !item.contentHash)throw invalid();
+            if(companion && item.candidate?.number!==parsed.candidates[original].candidate.number)throw invalid();
             if(item.status==='submitted')continue;
             if(item.status!=='draft_prepared'){
               rows[original]={...rows[original],action:'review',problem:'云端未核准该题，已跳过'};
@@ -209,7 +266,7 @@ export function paperJob(folder,{client,ensure,preview,normalized,db=globalThis.
           checkpoint();
           if(queued.size){
             globalThis.dispatchEvent?.(new Event('desktop-authority-drafts-changed'));
-            const tries=rows.some(row=>row.video)?12:3;
+            const tries=writable.some(row=>row.video)?12:3;
             for(let n=0;n<tries && queued.size;n++){
               if(n)await pause(1500);
               task=await read();
@@ -218,7 +275,7 @@ export function paperJob(folder,{client,ensure,preview,normalized,db=globalThis.
           }
         }
       }
-      const ready=rows.filter(r=>r.action!=='review' && !queued.has(r.itemIndex));
+      const ready=rows.filter(r=>eligible(r) && !queued.has(r.itemIndex));
       let checked=0,unverified=0,bound=0,failed=0;
       if(ready.length){
         checkpoint();
@@ -255,7 +312,7 @@ export function paperJob(folder,{client,ensure,preview,normalized,db=globalThis.
           }
         }
       }
-      return {rows:rows.map(row=>({...row})),bound,failed,checked,unverified,queued:queued.size,added:0,verified:0};
+      return {rows:rows.filter(inScope).map(row=>({...row})),bound,failed,checked,unverified,queued:queued.size,added:0,verified:0};
     }finally{submitting=false;}
   }
   return {prepare,submit,selectVideo(){throw invalid();}};

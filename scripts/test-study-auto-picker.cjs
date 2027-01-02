@@ -164,7 +164,10 @@ test('real Python auto imports and delayed cut use only the approved cross-folde
   const p=createProcessor({appRoot,choose:async()=>picked,detect:async()=>({ffmpeg:stdout.trim(),loggedIn:false}),
     run:async (...args)=>{
       const result=await runPython(...args);
-      if(args[1]==='plan' && injectTranscript){
+      if(args[1]==='plan' && injectTranscript==='companion'){
+        result.unmatchedVideos=[{file:'未命名.mp4',videoFolder:dir,sha256:fingerprint,
+          segments:[{index:1,quote:'测量通过小灯泡的电流大小',confidence:1,complete:true,start:0,end:8,firstFrame:0,lastFrame:7.7}]}];
+      }else if(args[1]==='plan' && injectTranscript){
         if(result.plan.folders.length){
           const book=result.plan.folders[0].lectures[0];
           book.sources=[{file:path.basename(mp4),videoFolder:dir,sourceSha256:fingerprint,
@@ -204,6 +207,28 @@ test('real Python auto imports and delayed cut use only the approved cross-folde
   assert.equal((await p.resolveEvidence(papers.unmatchedVideos[0].id,signal)).digest,clip.digest);
   assert.equal(sha(await fs.readFile(mp4)),fingerprint);
   await testEvidenceBridge(t,dir,mp4,fingerprint,stdout.trim());
+  // A lecture is present, so the ordinary lecture pass did not consider
+  // question 12 of the companion exam. Only its video may be added here.
+  picked=[doc,exam,path.join(dir,'未命名.mp4')];
+  injectTranscript='companion';
+  const both=await plan();
+  const ref=both.unmatchedVideos[0].id;
+  const lookup=wordLookup=>p.plan({id:both.id,wordLookup},signal);
+  await assert.rejects(lookup([ref,ref]),/CHANGED/);
+  await assert.rejects(lookup(['unknown']),/CHANGED/);
+  await assert.rejects(p.plan({id:both.id,wordLookup:[ref],quote:'伪造的试题'},signal),/CHANGED/);
+  const revised=await lookup([ref]);
+  assert.equal(revised.review.length,0,revised.review.join());
+  assert.match(revised.notes[0],/Word 原题匹配.*试卷.*T12/);
+  assert.equal(revised.books.find(b=>b.sourceType==='exam').clips.length,1);
+  assert.equal(revised.books.find(b=>!b.sourceType).clips.length,0);
+  await assert.rejects(lookup([ref]),/CHANGED/);
+  await assert.rejects(p.resolveEvidence(ref,signal),/CHANGED/);
+  const final=await apply(both);
+  const checked=await batch.openBook(final.find(item=>item.book.sourceType==='exam'),appRoot,signal);
+  assert.equal(checked.view.videos[0].number,12);
+  assert.equal(checked.view.videos[0].sha256,fingerprint);
+
   assert.deepEqual((await fs.readdir(word)).sort(),[path.basename(doc),path.basename(exam)].sort());
 });
 

@@ -162,10 +162,10 @@ async function run() {
         return values;
       };
       modules['./StudyManagement'] = load(management);
+      modules['../../shared/studyVideoLookup']={};
       modules['./StudyLocalLecture'] = load(local);
       modules['../services/studyLecture.mjs'] = load(service);
       modules['./studyPaperImport.mjs']={};
-      modules['../../shared/studyVideoLookup']={};
       ReactDOM.createRoot(document.querySelector('#root')).render(React.createElement(load(ui).StudyLectureImport));
     }, [compile('StudyManagement.tsx'),compile('../services/studyLecture.mjs'),compile('StudyLectureImport.tsx'),compile('StudyLocalLecture.tsx')]);
 

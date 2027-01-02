@@ -23,6 +23,9 @@ const runner=[
   'if sys.argv[2]=="plan":',
   ' sys.argv=["study_codex.py","plan"]',
   ' runpy.run_module("study_codex",run_name="__main__")',
+  'elif sys.argv[2]=="word":',
+  ' import study_codex',
+  ' print(json.dumps(study_codex.recover_word(json.load(sys.stdin)),ensure_ascii=False))',
   'elif sys.argv[2]=="cut":',
   ' import study_codex',
   ' print(json.dumps(study_codex.cut_matches(json.load(sys.stdin)),ensure_ascii=False))',
@@ -48,7 +51,7 @@ function runPython(root,mode,input,tools,signal){
     const buffers=[];
     let size=0,aborted=false;
     const abort=()=>{ if(!aborted){aborted=true;stop(child);} };
-    const timeout=setTimeout(abort,mode==='plan'?7200000:21600000);
+    const timeout=setTimeout(abort,mode==='plan'||mode==='word'?7200000:21600000);
     signal.addEventListener('abort',abort,{once:true});
     const cleanup=()=>{clearTimeout(timeout);signal.removeEventListener('abort',abort);};
     const failure=()=>fail(signal.aborted?'STUDY_LAN_CANCELLED':mode==='plan'?'STUDY_LOCAL_PLAN_FAILED':'STUDY_LOCAL_BUILD_FAILED');
@@ -328,6 +331,63 @@ function matchesVideos(book,videos){
       video.file.endsWith('-第'+video.group+'组-'+label+'.mp4');
   });
 }
+// A second pass may refer only to private evidence from this exact picker
+// session. The renderer and model cannot supply paths, stems or cut ranges.
+async function recoverWord(job,ids,evidence,run,signal){
+  if(!job?.autoRoots || !job.plan?.folders.length || !Array.isArray(ids) || !ids.length ||
+      ids.length>evidence.size || new Set(ids).size!==ids.length)throw changed();
+  const records=ids.map(id=>{
+    const item=evidence.get(id);
+    if(!item || item.expires<Date.now())throw changed();
+    return item.request;
+  });
+  await checkRoots([...job.plan.folders,...records.map(v=>({folder:v.videoFolder}))],signal);
+  const result=await run({records,plan:job.plan,codex:job.tools.loggedIn?job.tools.codex:null});
+  check(signal);
+  if(!Array.isArray(result?.answers) || result.answers.length!==records.length ||
+      !Array.isArray(result.warnings) || result.warnings.some(s=>typeof s!=='string'))throw changed();
+  const plan=structuredClone(job.plan);
+  const books=plan.folders.flatMap(f=>f.lectures);
+  const notes=[],review=[...result.warnings];
+  const key=({book,group,label})=>[book,group,label].join(':');
+  const occupied=new Set(),counts=new Map();
+  for(const [i,b] of books.entries()){
+    for(const it of [...b.videos,...b.sources.flatMap(s=>s.clips)])
+      occupied.add(key({...it,book:i}));
+  }
+  for(const a of result.answers){
+    if(typeof a?.problem==='string' && a.problem)continue;
+    if(!Number.isSafeInteger(a?.book) || !books[a.book] || !Number.isSafeInteger(a.group) || a.group<1 || a.group>500 ||
+       !/^(T|例)[1-9]\d{0,4}$/.test(a.label) || typeof a.whole!=='boolean' || typeof a.ai!=='boolean')throw changed();
+    const dest=key(a);
+    counts.set(dest,(counts.get(dest)||0)+1);
+  }
+  for(const [i,a] of result.answers.entries()){
+    const {file,videoFolder,sha256,segments:[part]}=records[i];
+    const prefix=file+' · 第 '+part.index+' 段 · ';
+    if(a.problem){review.push(prefix+a.problem);continue;}
+    if(occupied.has(key(a)) || counts.get(key(a))!==1){
+      review.push(prefix+'同一题有多个视频，已跳过本次追加。');continue;
+    }
+    const book=books[a.book],target={group:a.group,label:a.label};
+    if(a.whole){
+      if(part.start!==0)throw changed();
+      book.videos.push({file,videoFolder,sha256,...target});
+    }else{
+      let source=book.sources.find(v=>v.file===file && v.videoFolder===videoFolder);
+      if(!source){
+        source={file,videoFolder,sourceSha256:sha256,clips:[]};
+        book.sources.push(source);
+      }
+      if(source.sourceSha256!==sha256)throw changed();
+      source.clips.push({...target,ranges:[[part.start,part.end]]});
+      source.clips.sort((x,y)=>x.ranges[0][0]-y.ranges[0][0]);
+    }
+    notes.push((a.ai?'AI 对照画面确认':'Word 原题匹配')+' · '+prefix+book.file+' · '+clipLabel(target));
+  }
+  const booksView=describe(plan,job.batch,job.labels,true);
+  return {plan,view:{books:booksView,review,notes}};
+}
 function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
   const locations=new Map();
   let pending;
@@ -414,6 +474,16 @@ function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
       return {folders,warnings,tools:{codexVersion:tools.codex?tools.codexVersion:'',loggedIn:!!tools.loggedIn,ffmpeg:!!tools.ffmpeg}};
     },
     async plan(input,signal){
+      if(input?.wordLookup!==undefined){
+        const job=pending;
+        if(!job || job.id!==input.id || job.expires<Date.now() || Object.keys(input).length!==2)throw changed();
+        const retry=await recoverWord(job,input.wordLookup,evidence,
+          payload=>run(appRoot,'word',payload,job.tools,signal),signal);
+        if(pending!==job || job.expires<Date.now())throw changed();
+        job.plan=retry.plan;
+        for(const id of input.wordLookup)evidence.delete(id);
+        return retry.view;
+      }
       pending=null;evidence.clear();
       const auto=input?.auto===true;
       if(input?.auto!==undefined && typeof input.auto!=='boolean')throw changed();
@@ -496,7 +566,7 @@ function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
       }
       for(const [key,item] of staged)evidence.set(key,item);
       const autoRoots=auto?new Set(batch.filter(f=>f.videos.length).map(f=>f.folder)):undefined;
-      pending={id,plan,labels,tools,expires,autoRoots};
+      pending={id,plan,labels,tools,expires,autoRoots,batch};
       const notes=[...warnings,...(Array.isArray(review)?review.filter(r=>typeof r==='string'):[])];
       if(notes.length>500)notes.splice(500,notes.length-500,'另有 '+(notes.length-500)+' 条提示未列出，请分批核对。');
       const lines=values=>Array.isArray(values)?values.filter(line=>typeof line==='string' && line.trim()):[];

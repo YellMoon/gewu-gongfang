@@ -1,7 +1,7 @@
 import { createDesktopQuestionImportClient } from './desktopQuestionImportClient.mjs';
 import { readDesktopAuthorizationSession } from './desktopAuthorizationSession.mjs';
 import { resolveDesktopIdentityBaseUrl } from './managedSyncConfig.mjs';
-import { paperJob } from './studyPaperImport.mjs';
+import { companionVideoIndices, paperJob } from './studyPaperImport.mjs';
 
 const invalid = () => new Error('STUDY_LAN_LECTURE_INVALID');
 const normalized = text => String(text || '').replace(/<\/?(?:span|i|p|br|strong|em|b|sup|sub|font|u|img)\b[^>]*>/gi,'')
@@ -152,7 +152,7 @@ export function lectureJob(folder, deps={}) {
   const sourceFlags = solutionsOnly ? {studySolutionsOnly:true} : {};
   let parsed, rows, subset, pending, archive, applied = false, uploading = false;
   const bound = new Set();
-  let receipt, title, candidates;
+  let receipt, title, candidates, companion, scopedJob;
   const client = deps.client || createDesktopQuestionImportClient({}, {readSession:ensure});
   async function post(action,body) {
     const current = ensure();
@@ -173,13 +173,12 @@ export function lectureJob(folder, deps={}) {
     if (action==='placements') return result;
     return result.matches;
   }
-  // A standalone paper follows the normal desktop draft workflow. Mixed
-  // imports retain the server's explanation-only contract for companions.
+  const nativePaper=scope=>paperJob(folder,{...deps,client,ensure,normalized,companion:scope,
+    preview:async (candidates,verify=false) => checkMatches(
+      await post('preview',{candidates,verify}),candidates.length,false)});
   if (deps.importPaper === true) {
     if (!solutionsOnly || deps.collectOnly || deps.solutionIndex) throw invalid();
-    return paperJob(folder,{...deps,client,ensure,normalized,
-      preview:async (candidates,verify=false) => checkMatches(
-        await post('preview',{candidates,verify}),candidates.length,false)});
+    return nativePaper();
   }
   async function prepare() {
     if (rows) throw invalid();
@@ -190,7 +189,7 @@ export function lectureJob(folder, deps={}) {
     const matches = checkMatches(await post('preview',{candidates,...sourceFlags}),candidates.length,false);
     let plan;
     if (solutionsOnly) {
-      if (folder.videos?.length || folder.questions?.length) throw invalid();
+      if (folder.questions?.length) throw invalid();
       const planned=[];
       for (const [i,match] of matches.entries()) {
         const c=candidates[i].candidate;
@@ -207,6 +206,16 @@ export function lectureJob(folder, deps={}) {
         planned.push(r);
       }
       plan={rows:planned,warnings:[...(folder.warnings||[])]};
+      if(!deps.collectOnly && folder.videos?.length){
+        // An unrecognised item may be a new video question. A conflicting
+        // answer or an inconsistent cross-book explanation must stay blocked.
+        const indices=companionVideoIndices(folder,parsed,plan.warnings).filter(i=>{
+          const row=planned[i];
+          return !row.conflictQuestionId && (row.action!=='review' ||
+            (matches[i].action==='review' && !row.questionId));
+        });
+        if(indices.length)companion={parsed,indices};
+      }
     } else plan=planRows(folder,parsed.candidates,matches);
     rows = plan.rows;
     pending = rows.filter(changes).map(row=>row.itemIndex);
@@ -345,9 +354,35 @@ export function lectureJob(folder, deps={}) {
           }
         }
       }
-      return {rows:rows.map(row=>({...row})),added:receipt.added,verified,unverified,checked:checked.length-unverified,
+      const result={rows:rows.map(row=>({...row})),added:receipt.added,verified,unverified,checked:checked.length-unverified,
         bound:targets.filter(r=>bound.has(r.itemIndex) && r.outcome==='已绑定').length,
         failed:targets.filter(r=>!bound.has(r.itemIndex)).length};
+      if(!companion || unverified)return result;
+
+      // Complete the restricted explanation transaction first. A second
+      // preflight sees the updated bank. Its drafts are never allowed to
+      // include a companion question outside this batch's video scope.
+      checkpoint();
+      progress('正在核对辅助资料中的视频题');
+      if(!scopedJob){
+        const next=nativePaper({...companion,previous:rows});
+        await next.prepare();
+        scopedJob=next;
+      }
+      const scoped=await scopedJob.submit(progress,upload,stop);
+      for(const row of scoped.rows){
+        const prior=result.rows[row.itemIndex];
+        if(prior.action==='review')result.rows[row.itemIndex]=row;
+        else if(row.action==='review')prior.videoProblem=row.problem || '视频对应题目需核对';
+        else {
+          // This item was verified once as a solution target and again as a
+          // video target. Report one checked question and preserve the fill.
+          result.checked--;
+          result.rows[row.itemIndex]={...prior,...row,action:prior.action};
+        }
+      }
+      return {...result,checked:result.checked+scoped.checked,unverified:scoped.unverified,
+        bound:scoped.bound,failed:scoped.failed,queued:scoped.queued};
     } finally {uploading=false;}
   }
   function selectVideo(index,id) {
