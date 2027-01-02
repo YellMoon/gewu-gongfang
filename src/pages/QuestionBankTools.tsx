@@ -79,7 +79,12 @@ function statusColor(status: string): string {
   return 'blue';
 }
 
-const QuestionBankTools: React.FC<QuestionBankToolsProps> = ({ onNavigate, context }) => {
+// A direct import opens the picker immediately. Issue review is a separate
+// navigation destination and does not need to inspect the bank during intake.
+const QuestionBankTools: React.FC<QuestionBankToolsProps> = props =>
+  props.context?.mode === 'problem-questions' ? <ReviewTools {...props}/> : <QuestionBankImport />;
+
+const ReviewTools: React.FC<QuestionBankToolsProps> = ({ onNavigate, context }) => {
   const [stats, setStats] = useState<QuestionBankStats>(EMPTY_STATS);
   const [activeTab, setActiveTab] = useState(context?.mode === 'problem-questions' ? 'quality' : 'import');
 

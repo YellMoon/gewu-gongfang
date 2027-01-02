@@ -9,7 +9,7 @@ const { createDesktopQuestionIntake } = require('../../public/desktopQuestionInt
 const { createQuestionImportTaskRepository } = require('../../cloud-business-api/src/questionImportTaskRepository');
 const crypto = require('node:crypto');
 const root = path.resolve(__dirname, '../..');
-const output = path.join(root, 'output/playwright/question-intake-20261006');
+const output = path.join(root, 'output/study-verification/design855/offline');
 fs.mkdirSync(output, { recursive: true });
 const absolute = file => path.join(root, file).replace(/\\/g, '/');
 const entry = path.join(output, 'fixture.tsx');
@@ -71,7 +71,7 @@ async function verify(page, carrier) {
   await page.locator('.rich-question-editor').first().locator('input[type=file]').setInputFiles({ name: '新增图片.png', mimeType: 'image/png', buffer: uploadedImage });
   await page.locator('img[alt="新增图片.png"]').waitFor();
   await page.screenshot({ path: path.join(output, carrier + '-offline-editor.png'), fullPage: true });
-  await page.locator('.ant-modal-content:visible').getByRole('button', { name: /确\s*定/ }).click();
+  await page.locator('.ant-modal-content:visible').getByRole('button', { name: /保\s*存/ }).click();
   await page.locator('.ant-modal-content:visible').waitFor({ state: 'hidden' });
   assert((await page.locator('tbody').innerText()).includes('本地校对完成'));
   await page.getByRole('button', { name: '编辑', exact: true }).click();
@@ -105,21 +105,24 @@ async function verifyDraftRecovery(page) {
       return ok(fixture.task);
     };
   });
-  const generate=page.locator('button').filter({hasText:'生成待提交草稿'});
-  await generate.click();await page.waitForFunction(()=>document.body.textContent.includes('原件与图片正在归档')||document.body.textContent.includes('生成待提交草稿失败:'));
+  const generate=page.locator('button').filter({hasText:'确认导入'});
+  await generate.click();await page.waitForFunction(()=>document.body.textContent.includes('原件与图片正在归档')||document.body.textContent.includes('草稿生成未完成'));
   assert((await page.locator('body').innerText()).includes('原件与图片正在归档'),(await page.locator('body').innerText()).slice(-1500));
   assert.equal(await page.evaluate(()=>window.fixture.drafts.length),0,'storage receipt gate prevents drafts');
   await page.evaluate(()=>{window.fixture.task.sourceStorageState='verified';window.fixture.task.phase='candidates_ready'});
-  await generate.click();await page.getByText(/fixture dropped prepared HTTP response/).waitFor();
+  // The second receipt must resume draft preparation without another user action.
+  await page.getByText(/fixture dropped prepared HTTP response/).waitFor({timeout:12000});
   await generate.click({timeout:5000}).catch(async error=>{throw Error(error.message+'\n'+await page.locator('body').innerText())});await page.getByText(/fixture interrupted second draft/).waitFor();
   assert.equal(await page.evaluate(()=>window.fixture.drafts.length),1);
-  await generate.click();await page.getByText(/待提交草稿已生成：2 题/).waitFor();
+  await generate.click({timeout:5000}).catch(async error=>{throw Error(error.message+'\n'+await page.locator('body').innerText())});
+  await page.getByText(/正在自动提交.*2\s*题/).waitFor({timeout:6000});
   const result=await page.evaluate(()=>({drafts:window.fixture.drafts,prepareCalls:window.fixture.prepareCalls,taskCreates:window.fixture.taskCreates,attempts:window.fixture.createAttempts}));
   assert.equal(result.drafts.length,2);assert.equal(result.prepareCalls,1);assert.equal(result.taskCreates,1);
   assert.equal(new Set(result.drafts.map(draft=>draft.import_item_id)).size,2);
   assert(!JSON.stringify(result.drafts).includes('question-asset://image-'),'staged canonical references survive draft creation');
   assert.equal(await generate.isDisabled(),true,'completed batch cannot duplicate drafts');
-  fs.writeFileSync(path.join(output,'draft-recovery-report.json'),JSON.stringify({...result,verifiedAt:new Date().toISOString(),pass:true},null,2));
+  assert.equal(result.attempts,3,'replaying the second item must not create the first item again');
+  fs.writeFileSync(path.join(output,'draft-recovery-report.json'),JSON.stringify({...result,drafts:result.drafts.length,verifiedAt:new Date().toISOString(),pass:true},null,2),'utf8');
   console.log('actual import page: receipt gate, lost prepare response, partial local failure, rejected item exclusion and duplicate prevention passed');
 }
 async function verifyActualSource(page, carrier) {
@@ -182,11 +185,11 @@ async function verifyActualSource(page, carrier) {
       return ok(fixture.task);
     };
   });
-  const generate = page.locator('button').filter({ hasText: '\u751f\u6210\u5f85\u63d0\u4ea4\u8349\u7a3f' });
+  const generate = page.getByRole('button',{name:'确认导入',exact:true});
   await generate.click(); await page.getByText('\u8349\u7a3f\u751f\u6210\u672a\u5b8c\u6210', { exact: true }).waitFor();
   assert.equal(await page.evaluate(()=>window.fixture.drafts.length),0);
   await page.screenshot({ path: path.join(output, carrier + '-actual-source-rejected.png'), fullPage: true });
-  await generate.click(); await page.getByText(/\u5f85\u63d0\u4ea4\u8349\u7a3f\u5df2\u751f\u6210\uff1a7 \u9898/).waitFor();
+  await generate.click(); await page.getByText(/正在自动提交.*7\s*题/).waitFor();
   assert.equal(await page.evaluate(()=>window.fixture.drafts.length),7);
   assert.equal(await generate.isDisabled(),true);
   await page.screenshot({ path: path.join(output, carrier + '-actual-source-drafts.png'), fullPage: true });

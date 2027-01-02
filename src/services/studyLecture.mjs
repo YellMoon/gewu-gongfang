@@ -1,6 +1,7 @@
 import { createDesktopQuestionImportClient } from './desktopQuestionImportClient.mjs';
 import { readDesktopAuthorizationSession } from './desktopAuthorizationSession.mjs';
 import { resolveDesktopIdentityBaseUrl } from './managedSyncConfig.mjs';
+import { paperJob } from './studyPaperImport.mjs';
 
 const invalid = () => new Error('STUDY_LAN_LECTURE_INVALID');
 const normalized = text => String(text || '').replace(/<\/?(?:span|i|p|br|strong|em|b|sup|sub|font|u|img)\b[^>]*>/gi,'')
@@ -171,6 +172,14 @@ export function lectureJob(folder, deps={}) {
     }
     if (action==='placements') return result;
     return result.matches;
+  }
+  // A standalone paper follows the normal desktop draft workflow. Mixed
+  // imports retain the server's explanation-only contract for companions.
+  if (deps.importPaper === true) {
+    if (!solutionsOnly || deps.collectOnly || deps.solutionIndex) throw invalid();
+    return paperJob(folder,{...deps,client,ensure,normalized,
+      preview:async (candidates,verify=false) => checkMatches(
+        await post('preview',{candidates,verify}),candidates.length,false)});
   }
   async function prepare() {
     if (rows) throw invalid();

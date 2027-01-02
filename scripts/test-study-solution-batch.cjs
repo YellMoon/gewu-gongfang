@@ -79,6 +79,95 @@ function fixture(lectureJob, initial={}) {
   return state;
 }
 
+async function standalone(lectureJob, sourceType, options={}) {
+  const {applyImportLabels}=require('../shared/questionImportMetadata');
+  const video={kind:'exercise',number:12,group:1,id:'video-12',file:'第12题.mp4',sha256:'d'.repeat(64)};
+  const folder={sourceType,sourceFileName:'2026年杭州高二上学期期末试卷.docx',bytes:Uint8Array.of(1,2),batchId:'local',
+    warnings:[],questions:[],videos:options.video?[video]:[]};
+  const parsed={sourceSha256:'b'.repeat(64),candidates:[
+    incoming(1,'这不是题目',{stem:'知识点一 牛顿第二定律',lecture_needs_review:true}),
+    incoming(12)],mediaBytes:[[],[Uint8Array.of(1)]]};
+  const state={bank:[],creates:0,archives:0,preparations:0,uploaded:0,checks:0,drafts:[],defer:options.defer};
+  const query=async()=>({rows:state.bank});
+  const fetch=async(url,request)=>{
+    assert.ok(url.endsWith('/preview'),'ordinary exams cannot call lecture apply or placements');
+    const body=JSON.parse(request.body);
+    assert.equal(body.studySolutionsOnly,undefined);
+    if(body.verify)state.checks++;
+    return {ok:true,json:async()=>({ok:true,matches:await previewLecture({...body,query,tenantId:'t'})})};
+  };
+  const client={
+    parseFromWord:async input=>{assert.equal(input.sourceType,sourceType);return parsed;},
+    list:async()=>state.task?[structuredClone(state.task)]:[],
+    createFromParsed:async (input,controls)=>{
+      state.archives++;
+      assert.equal(typeof controls.awaitArchive,'function');
+      assert.equal(input.metadata.sourceArchive,undefined);
+      assert.equal(input.sourceType,sourceType==='exam'?'exam':'lecture');
+      assert.equal(input.metadata.importFormat,sourceType);
+      assert.equal(input.metadata.studyLecture,undefined);
+      assert.equal(input.metadata.studySolutionsOnly,undefined);
+      assert.deepEqual(input.metadata.studyPaperIndices,[1]);
+      assert.deepEqual(input.parsed.candidates,[parsed.candidates[1]]);
+      assert.deepEqual(input.parsed.mediaBytes,[parsed.mediaBytes[1]]);
+      if(sourceType==='exam'){
+        assert.equal(input.metadata.grade,'高二');
+        assert.equal(input.metadata.year,'2026-2027');
+        assert.equal(input.metadata.semester,'上学期');
+        assert.equal(input.metadata.region,'杭州');
+        assert.equal(input.metadata.exam_type,'期末考试');
+      }else assert.equal(input.metadata.exam_type,undefined);
+      state.task={taskId:'question_import_task_paper',sourceFileName:input.sourceFileName,sourceType:input.sourceType,
+        metadata:input.metadata,status:'candidates_ready',sourceStorageState:'verified',mediaStorageState:options.badMedia?'queued':'verified',
+        items:[{itemId:'item-12',itemIndex:0,contentHash:'c'.repeat(64),status:'accepted',
+          candidate:applyImportLabels(input.parsed.candidates[0].candidate,input.metadata,input.sourceType)}]};
+      if(options.multipart && state.archives===1){
+        state.task.metadata={...input.metadata,sourceArchive:{version:1,parts:[]}};
+        state.task.status='awaiting_source_storage';
+        state.task.mediaStorageState='queued';
+        throw Error('part-interrupted');
+      }
+      if(options.multipart){
+        state.task.mediaTargets=[{storageState:'verified'}];
+        await controls.awaitArchive(state.task.taskId,1);
+      }
+      return structuredClone(state.task);
+    },
+    read:async taskId=>{assert.equal(taskId,state.task.taskId);return structuredClone(state.task);},
+    prepareDrafts:async taskId=>{
+      assert.equal(taskId,state.task.taskId);state.preparations++;
+      state.task.status='drafts_prepared';state.task.items[0].status='draft_prepared';
+      if(options.loseResponse)throw Error('lost-response');
+      return structuredClone(state.task);
+    },
+  };
+  state.sync=()=>{
+    const q=state.drafts[0];
+    state.bank=[{...q,id:'stable-12',stem:q.content,has_video:false,status:'published',content_version:'1',video_revision:'0',videoSha256:null}];
+    state.task.items[0].status='submitted';state.task.status='submitted';
+  };
+  const createDraft=async(db,question)=>{
+    assert.equal(question.import_task_id,state.task.taskId);assert.equal(question.import_item_id,'item-12');
+    assert.equal(question.import_content_hash,'c'.repeat(64));assert.equal(question.import_item_index,0);
+    assert.equal(question.answer,answer);assert.equal(question.analysis,explanation);
+    if(sourceType==='exam')assert.equal(question.source,'2026年杭州高二上学期期末试卷');
+    state.creates++;state.drafts.push(question);
+    if(!state.defer)state.sync();
+  };
+  const upload=async(id,clip)=>{
+    assert.equal(id,'stable-12');assert.equal(clip.batchId,'local');assert.equal(clip.id,video.id);
+    assert.equal(state.task.status,'submitted');state.uploaded++;
+    Object.assign(state.bank[0],{has_video:true,video_revision:'1',videoSha256:options.badVideo?'8'.repeat(64):video.sha256});
+  };
+  state.run=async()=>{
+    const job=lectureJob(folder,{session,client,fetch,db:{getAllQuestions:()=>state.drafts},createDraft,importPaper:true,wait:async()=>{}});
+    const plan=await job.prepare();
+    assert.equal(plan.rows[0].action,'review');
+    return job.submit(()=>{},upload);
+  };
+  return state;
+}
+
 async function run() {
   const {lectureJob,solutionIndex}=await import('../src/services/studyLecture.mjs');
   {
@@ -165,6 +254,44 @@ async function run() {
     await assert.rejects(submit(job),/STUDY_LAN_LECTURE_INVALID/);
   }
   console.log('Solution-only jobs passed: different numbering, selective intake, conflicts, replay and readback.');
+  for (const type of ['topic','exam']) {
+    const state=await standalone(lectureJob,type,{video:true});
+    const result=await state.run();
+    assert.equal(result.checked,1);
+    assert.equal(result.queued,0);
+    assert.equal(result.bound,1);
+    assert.equal(result.failed,0);
+    assert.equal(state.checks,2);
+    assert.equal((await state.run()).checked,1);
+    assert.deepEqual([state.archives,state.preparations,state.creates,state.uploaded],[1,1,1,1]);
+  }
+  {
+    const state=await standalone(lectureJob,'exam',{badMedia:true});
+    await assert.rejects(state.run(),/STUDY_LECTURE_ARCHIVE/);
+    assert.deepEqual([state.preparations,state.creates],[0,0]);
+  }
+  {
+    const state=await standalone(lectureJob,'topic',{multipart:true});
+    await assert.rejects(state.run(),/part-interrupted/);
+    assert.equal((await state.run()).checked,1);
+    assert.deepEqual([state.archives,state.preparations,state.creates],[2,1,1]);
+  }
+  {
+    const state=await standalone(lectureJob,'topic',{badVideo:true,video:true});
+    const result=await state.run();
+    assert.deepEqual([result.checked,result.failed,result.bound],[1,1,0]);
+  }
+  {
+    const state=await standalone(lectureJob,'exam',{video:true,loseResponse:true,defer:true});
+    await assert.rejects(state.run(),/lost-response/);
+    assert.equal((await state.run()).queued,1);
+    assert.equal((await state.run()).queued,1);
+    assert.deepEqual([state.archives,state.preparations,state.creates,state.uploaded],[1,1,1,0]);
+    state.sync();
+    assert.equal((await state.run()).bound,1);
+    assert.deepEqual([state.archives,state.preparations,state.creates,state.uploaded],[1,1,1,1]);
+  }
+  console.log('Standalone exams and topic collections passed: media alignment, native draft replay, source labels, skipped notes and verified video mapping.');
 }
 
 run().catch(err=>{console.error(err);process.exitCode=1;});

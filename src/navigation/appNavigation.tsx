@@ -80,7 +80,7 @@ const baseNavGroups: NavGroup[] = [
     label: '题库',
     icon: <DatabaseOutlined />,
     items: [
-      { key: 'question-bank-tools', label: '试题导入', description: '导入试题、处理问题和查看统计', icon: <ToolOutlined /> },
+      { key: 'question-bank-tools', label: '试题导入', description: '选择文件或文件夹，自动导入试题并匹配讲解视频', icon: <ToolOutlined /> },
       { key: 'question-bank-preview', label: '题库', description: '检索题目内容', icon: <FileTextOutlined /> },
       { key: 'question-bank-edit', label: '编辑与打标', description: '编辑试题并逐题或批量关联体系节点', icon: <BookOutlined /> },
       { key: 'question-bank-paper', label: '组卷', description: '从题篮生成试卷', icon: <FileWordOutlined /> },

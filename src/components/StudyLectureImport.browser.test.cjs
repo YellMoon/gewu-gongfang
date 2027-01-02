@@ -18,7 +18,7 @@ function compile(file) {
 async function run() {
   const pageSource = name => fs.readFileSync(path.join(__dirname,'../pages/'+name+'.tsx'),'utf8');
   const importer = pageSource('QuestionBankImport');
-  assert.match(importer,/studyAdmin &&[\s\S]*?<StudyLectureImport/);
+  assert.match(importer,/if \(studyAdmin\) return <StudyLectureImport/);
   assert.doesNotMatch(importer,/StudyBatchVideos/);
   assert.doesNotMatch(pageSource('QuestionBankPreview'),/StudyLectureImport|StudyBatchVideos/);
 
@@ -35,6 +35,7 @@ async function run() {
       require.resolve('dayjs'), require.resolve('antd/dist/antd.min.js'), require.resolve('@ant-design/icons/dist/index.umd.min.js'),
     ]) await page.addScriptTag({ path: file });
 
+    await page.addStyleTag({path:path.join(__dirname,'StudyLocalLecture.css')});
     // Execute the actual component, planner, submission loop and progress bridge.
     // Only OS dialogs, parser, cloud transport and NAS are fixtures.
     await page.evaluate(([management, service, ui, local]) => {
@@ -56,13 +57,14 @@ async function run() {
       window.receipts=[];
       window.studyLan = {
         localFolders:async options=>{
+          if(!['files','folders'].includes(options.kind))throw Error('Legacy picker');
           if(!options.recursive) throw Error('Subfolders disabled');
           return {folders: window.multi
             ? titles.map((_,i)=>({id:'root'+i,folder:'目录'+i,documents:['动量.docx'],videos:[]}))
             : [{id:'root',folder:'资料/物理',documents:['力学.docx'],videos:['例1.mp4','忽略.mp4']}],
             tools:{codexVersion:'',loggedIn:false,ffmpeg:false},warnings:[]};
         },
-        localPlan:async input=>window.multi
+        localPlan:async input=>!input.auto?Promise.reject(Error('missing auto')):window.multi
           ? {id:'multiple',confirm:true,review:[],books:input.folders.map((entry,i)=>({
             lecture:titles[i],folder:'目录'+i,sourceFileName:entry.documents[0],clips:[],
           }))}
@@ -72,7 +74,7 @@ async function run() {
         tagNotes:['逐题打标预览 · 61 题',...Array.from({length:61},(_,i)=>'例'+(i+1)+' · 动量 · 碰撞模型 · 整体法')]}),
         localClear:async()=>{},
         localApply:async input=>({books:input.titles.map((lecture,i)=>({
-          lecture,id:'book'+i,folder:'目录'+i,sourceFileName:window.multi?'动量.docx':'力学.docx',videoCount:0
+          lecture,id:'book'+i,folder:'目录'+i,sourceFileName:window.multi?'动量.docx':'力学.docx',videoCount:window.multi?0:2
         })),warnings:[]}),
         lecture: async id => {
           if (typeof id!=='string') {
@@ -83,7 +85,7 @@ async function run() {
             ...(id ? {lecture:titles[+id.slice(-1)]} : {}),
             batchId: 'batch-' + ++batch, sourceFileName: '电磁感应练习.docx',
             questions:questions.map(q=>({...q,kind:q.kind==='practice'?'exercise':q.kind})),
-            videos:id ? [] : videos.map(q=>({...q,kind:q.kind==='practice'?'exercise':q.kind})), warnings:['未识别的录屏已忽略'], bytes: new Uint8Array([1]),
+            videos:window.multi ? [] : videos.map(q=>({...q,kind:q.kind==='practice'?'exercise':q.kind})), warnings:['未识别的录屏已忽略'], bytes: new Uint8Array([1]),
           };
         },
         discard: async id => events.push(['discard',id]),
@@ -162,116 +164,37 @@ async function run() {
       modules['./StudyManagement'] = load(management);
       modules['./StudyLocalLecture'] = load(local);
       modules['../services/studyLecture.mjs'] = load(service);
+      modules['./studyPaperImport.mjs']={};
+      modules['../../shared/studyVideoLookup']={};
       ReactDOM.createRoot(document.querySelector('#root')).render(React.createElement(load(ui).StudyLectureImport));
     }, [compile('StudyManagement.tsx'),compile('../services/studyLecture.mjs'),compile('StudyLectureImport.tsx'),compile('StudyLocalLecture.tsx')]);
 
-    const click = name => page.getByRole('button',{name:new RegExp(name+'$')}).click();
-    const see = text => page.getByText(text,{exact:true}).waitFor();
-    const events = () => page.evaluate(()=>window.events);
-    const layout = async () => {
-      const dimensions = await page.locator('.ant-modal-content').evaluate(el=>({
-        width:el.clientWidth, scrollWidth:el.scrollWidth, bottom:Math.ceil(el.getBoundingClientRect().bottom),
-        height:innerHeight, right:Math.ceil(el.getBoundingClientRect().right), viewport:innerWidth,
-      }));
-      assert.ok(dimensions.width >= dimensions.scrollWidth && dimensions.right <= dimensions.viewport
-        && dimensions.bottom <= dimensions.height, JSON.stringify(dimensions));
-    };
-    const start = async () => {
-      await click('资料导入');
-      assert.equal(await page.getByText(/选择批量清单文件夹|选择讲义文件夹|本机 Codex 自动处理/).count(),0);
-      await click('选择 Word 文件夹');
-      await page.getByRole('checkbox',{name:'力学.docx'}).check();
-      await page.getByRole('checkbox',{name:'例1.mp4'}).check();
-      await click('逐题核对后入库');
-      assert.deepEqual(await page.evaluate(()=>window.reviewSelection),{id:'root',documents:['力学.docx'],videos:['例1.mp4']});
-      await see('共 224 题');
-      for (const text of ['新增 2','补答案 1','保留 220','待核对 1','可绑定 2 个视频','保留已有视频','暂不绑定']) await see(text);
-      const picker = page.getByRole('combobox',{name:'练习5选择视频'});
-      assert.match(await picker.textContent(),/多个同号视频/);
-      await picker.selectOption('file-4');
-      await see('可绑定 3 个视频');
-      await picker.selectOption('');
-      await see('可绑定 2 个视频');
-    };
-    await start();
-    await layout();
-    await page.locator('summary').click();
-    await see('未识别的录屏已忽略');
-    await click('只看需核对项');
-    await page.getByText('答案有冲突').waitFor();
-    assert.equal(await page.locator('.ant-table-row').count(),2);
-    await click('显示全部');
-    await page.locator('.ant-pagination-item-23').click();
-    await see('保留练习题223');
-    await page.locator('.ant-pagination-item-1').click();
-    await see('无视频的新练习题');
-    assert.deepEqual(await events(),[['preview',224]]);
-    await page.locator('.ant-modal-close').click();
-    await start();
-    assert.deepEqual(await events(),[['preview',224],['discard','batch-1'],['preview',224]]);
-    await page.evaluate(()=>{window.pause=true;});
-    await click('确认入库并绑定');
-    await see('75%');
-    assert.equal(await page.locator('.ant-modal-close:visible').count(),0);
-    await layout();
-    await page.evaluate(()=>{window.pause=false; window.allowUpload();});
-    await see('绑定未完成');
-    await see('已处理讲义，成功绑定 1 个视频，未完成 1 个。');
-    const upload = (q,f) => ['questions','upload','q'+q,'batch-2','file-'+f,String(q).repeat(64),false];
-    assert.deepEqual((await events()).slice(3),[
-      ['archive',['有视频的新例题','无视频的新练习题','已有试题缺答案'].map(v=>v+'<img src="question-asset://figure-01" width="480" />'),[[0],[1],[2]]],
-      ['status','task-1'], ['draft','task-1'], ['apply','task-1'],upload(0,0),upload(2,1),
-    ]);
-    await page.evaluate(()=>{window.pause=true;});
-    await click('继续未完成项');
-    await see('75%');
-    await click('停止后续处理');
-    await see('本次操作已停止，已入库的试题和已绑定的视频会保留。');
-    assert.equal(await page.evaluate(()=>window.listener),null);
-    assert.deepEqual((await events()).slice(9),[upload(2,1),['cancel']]);
-    await page.evaluate(()=>{window.pause=false;});
-    await click('继续未完成项');
-    await see('已处理讲义，成功绑定 2 个视频。');
-    await layout();
-    assert.deepEqual((await events()).slice(11),[upload(2,1),['discard','batch-2']]);
-    assert.equal(await page.getByText('已绑定',{exact:true}).count(),2);
-    assert.equal(await page.getByText('继续未完成项').count(),0);
-    assert.equal(await page.evaluate(()=>window.listener),null);
-    await page.locator('.ant-modal-close').click();
+    const click=name=>page.getByRole('button',{name,exact:true}).click();
+    const see=text=>page.getByText(text,{exact:true}).waitFor();
     const receipts=()=>page.evaluate(()=>window.receipts);
-    assert.equal((await receipts()).length,1);
+    const events=()=>page.evaluate(()=>window.events);
+    await page.evaluate(()=>{window.pause=true;});
+    await click('选择文件夹');
+    await see('75%');
+    assert.equal(await page.getByRole('dialog').count(),0);
+    assert.equal(await page.locator('input[type=checkbox]').count(),0);
+    assert.deepEqual((await events()).slice(0,5),[
+      ['preview',224],
+      ['archive',['有视频的新例题','无视频的新练习题','已有试题缺答案'].map(v=>v+'<img src="question-asset://figure-01" width="480" />'),[[0],[1],[2]]],
+      ['status','task-1'], ['draft','task-1'], ['apply','task-1']]);
     assert.equal((await receipts())[0].length,223);
-    assert.equal((await receipts())[0][0].placements[0].lecture,'电磁感应练习');
-    await click('资料导入');
-    await page.evaluate(()=>{window.multi=true;});
-    await click('选择 Word 文件夹');
-    await page.getByRole('checkbox',{name:/全选讲义/}).check();
-    assert.equal(await page.getByRole('button',{name:'逐题核对后入库'}).count(),0);
-    await click('开始自动处理');
-    await see('2025年秋季高二同步讲义 · 动量专题');
-    await see('2026届选考复习讲义 · 动量专题');
-    assert.equal((await receipts()).length,1);
-    assert.equal(await page.getByText('视频',{exact:true}).count(),0);
-    await click('确认批量入库');
-    await page.getByText('归属已核验 223',{exact:false}).nth(1).waitFor();
-    assert.equal((await receipts()).length,3);
-    assert.deepEqual((await receipts()).slice(1).map(rows=>rows[0].placements[0].lecture),
-      ['2025年秋季高二同步讲义 · 动量专题','2026届选考复习讲义 · 动量专题']);
-    await layout();
-    await page.locator('.ant-modal-close').click();
-    await click('资料导入');
-    await page.evaluate(()=>{window.multi=false;});
-    await click('选择 Word 文件夹');
-    await page.getByRole('checkbox',{name:'力学.docx'}).check();
-    await click('开始自动处理');
+    assert.equal((await receipts())[0][0].placements[0].lecture,'2025年秋季高二同步讲义 · 动量专题');
+    await page.evaluate(()=>{window.pause=false;window.allowUpload();});
+    await page.getByRole('button',{name:'重试未完成项'}).waitFor();
+    const uploads=async()=>(await events()).filter(e=>e[1]==='upload');
+    assert.deepEqual((await uploads()).map(x=>[x[2],x[4],x[6]]),[['q0','file-0',false],['q2','file-1',false]]);
+    assert.equal(await page.evaluate(()=>window.listener),null);
     await see('题型分析 · 1 份讲义');
-    await page.getByText(/本次分析未修改分类树/).waitFor();
     const summary=page.getByText('查看题型与分类建议（30 条）');
     assert.equal(await page.getByText('动量 · 碰撞 · 1 题',{exact:true}).isVisible(),false);
     await summary.click();
     await see('动量 · 碰撞 · 1 题');
     assert.ok(await summary.evaluate(el=>el.nextElementSibling.scrollHeight>el.nextElementSibling.clientHeight));
-    await see('处理记录与文件提示（1）');
     await see('逐题打标预览 · 61 题');
     const candidates=page.locator('details').filter({hasText:'查看逐题候选标签（61 条）'});
     const tag=n=>page.getByText('例'+n+' · 动量 · 碰撞模型 · 整体法',{exact:true});
@@ -283,14 +206,17 @@ async function run() {
     await tag(21).waitFor();
     assert.equal(await tag(1).count(),0);
     await see('动量 · 碰撞 · 1 题');
-    await layout();
-    await click('移除');
-    await page.getByRole('button',{name:'选择 Word 文件夹'}).waitFor();
-    assert.equal(await page.getByText('题型分析 · 1 份讲义').count(),0);
-    assert.equal(await page.getByText('逐题打标预览 · 61 题').count(),0);
-    await page.locator('.ant-modal-close').click();
+    await page.evaluate(()=>{window.multi=true;});
+    await click('选择文件');
+    await page.waitForFunction(()=>window.receipts.length===3);
+    await page.getByText(/归属已核验 223/).nth(1).waitFor();
+    assert.equal((await uploads()).length,2,'Word only never uploads a video');
+    assert.equal(await page.getByText(/题型分析 · 1 份讲义/).count(),0);
+    assert.deepEqual((await receipts()).slice(1).map(rows=>rows[0].placements[0].lecture),
+      ['2025年秋季高二同步讲义 · 动量专题','2026届选考复习讲义 · 动量专题']);
+    assert.ok(await page.locator('.auto-import').evaluate(el=>el.scrollWidth<=el.clientWidth));
     assert.deepEqual(errors,[]);
-    console.log('Lecture import passed: preview, confirmation, media alignment, conflict filtering, existing video protection, cancellation, retry, pagination and layout');
+    console.log('One action runs selection through archive, conflict filtering, auto binding and readback; Word-only and analysis pagination passed.');
   } finally {
     await browser.close();
   }

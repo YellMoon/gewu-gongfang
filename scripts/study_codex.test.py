@@ -101,6 +101,171 @@ class Planner(unittest.TestCase):
         self.assertFalse(list(self.base.rglob("*.jpg")))
         self.assertFalse((self.root / ".gewu-lecture.json").exists())
 
+    def auto_cli(self, *quotes):
+        # Only the model fixture knows the transcript; it cannot copy any
+        # candidate question wording, guessed number or file from the prompt.
+        self.request["auto"] = True
+        self.bin.write_text(CLI.split("def evidence")[0] + """
+assert set(data) == {'limits', 'times'}
+quotes = """ + repr(list(quotes)) + """
+assert all(q not in text for q in quotes)
+clips = []
+for q, start, stop in zip(quotes, data['limits'], data['limits'][1:]):
+    times = [t for t in data['times'] if start<=t<stop]
+    clips.append(dict(start=start,end=stop,firstFrame=times[0],lastFrame=times[-1],
+                      complete=True,confidence=.995,quote=q))
+Path(args[args.index('--output-last-message')+1]).write_bytes(json.dumps({'clips':clips}).encode())
+""", encoding="utf-8")
+
+    def add_video(self, folder, file="1.mp4", split=False):
+        root = self.base / folder
+        root.mkdir()
+        movie(root / file, split)
+        self.request["folders"].append(dict(folder=str(root), documents=[], videos=[file], relativeParts=[folder]))
+        return root
+
+    def test_auto_hidden_names_multiroot_and_number_collisions(self):
+        self.auto_cli(A, B)
+        lecture(self.root / "privateA.docx", A)
+        other = self.base / "second"
+        other.mkdir()
+        lecture(other / "privateA.docx", B)
+        self.group["documents"] = ["privateA.docx"]
+        self.request["folders"].append(dict(folder=str(other), documents=["privateA.docx"], videos=[]))
+        # Same basename, different source positions. No title or number can
+        # resolve which question is being explained.
+        source = self.add_video("videos", "2025整理.mp4", True)
+        with self.mock_process() as calls, patch.object(local.batch, "current_digest", side_effect=AssertionError):
+            result = local.plan(self.request)
+        self.assertEqual(calls, ["login", "exec"])
+        self.assertEqual(result["unmatchedVideos"], [])
+        self.assertTrue(any("不同版本" in w for w in result["review"]))
+        self.assertEqual(len(result["plan"]["folders"]), 2)
+        for group in result["plan"]["folders"]:
+            book = group["lectures"][0]
+            self.assertEqual(book["sources"][0]["videoFolder"], str(source))
+            self.assertEqual(book["sources"][0]["clips"][0]["label"], "T1")
+        with contextlib.redirect_stderr(None):
+            built = local.batch.build([self.root, other], result["plan"], True, desktop=True)
+        clips = [group["manifest"]["lectures"][0]["videos"][0] for group in built["folders"]]
+        self.assertEqual(len({clip["file"] for clip in clips}), 2)
+        for clip in clips:
+            self.assertEqual(clip["sha256"], video.sha256(source / clip["file"]))
+            self.assertEqual(clip["videoFolder"], str(source))
+
+    def test_auto_multi_video_roots_and_independent_evidence(self):
+        self.auto_cli(A, B)
+        lecture(self.root / "privateA.docx", A)
+        self.group["documents"] = ["privateA.docx"]
+        source = self.add_video("clips", "1.mp4", True)
+        self.add_video("more", "1.mp4")
+        with self.mock_process() as calls, patch.object(local.batch, "current_digest", side_effect=AssertionError):
+            result = local.plan(self.request)
+        self.assertEqual(calls, ["login","exec","login","exec"])
+        # Both videos point at the same lecture question. Neither is guessed.
+        self.assertTrue(any("多个候选" in s for s in result["review"]))
+        self.assertEqual(result["plan"]["folders"][0]["lectures"][0]["videos"], [])
+        unused, = result["unmatchedVideos"]
+        self.assertEqual(unused["videoFolder"], str(source))
+        part, = unused["segments"]
+        self.assertEqual((part["index"], part["quote"]), (2, B))
+        ready = local.cut_matches(unused)
+        finished = ready["clips"][0]
+        self.assertEqual(finished["index"], 2)
+        self.assertTrue(finished["file"].startswith("题库讲解-" + unused["sha256"][:16] + "（逐题）/"))
+        self.assertEqual(finished["sha256"], video.sha256(source / finished["file"]))
+        with patch.object(video, "encode", side_effect=AssertionError):
+            self.assertEqual(ready, local.cut_matches(unused))
+        with self.assertRaises(ValueError):
+            local.cut_matches(dict(unused, sha256="0"*64))
+
+    def test_auto_same_title_different_video_locations(self):
+        with zipfile.ZipFile(self.root / "privateA.docx", "w") as archive:
+            content = p(A, 20, 0) + p(B, 20, 0)
+            archive.writestr("word/document.xml", f"<w:document {NS}><w:body>{content}</w:body></w:document>")
+            archive.writestr("word/numbering.xml", f"<w:numbering {NS}>{BASE}</w:numbering>")
+        self.group["documents"] = ["privateA.docx"]
+        self.request.update(auto=True, codex=None)
+        first = self.add_video("day-one", "privateA-T1.mp4")
+        second = self.base / "day-two"
+        second.mkdir()
+        name = "privateA-T2.mp4"
+        video.capture("-f", "lavfi", "-i", "color=white:size=320x180:rate=10:duration=3",
+                      "-f", "lavfi", "-i", "sine=frequency=330:duration=3", "-c:v", "libx264",
+                      "-c:a", "aac", "-n", second / name)
+        self.request["folders"].append(dict(folder=str(second), documents=[], videos=[name]))
+        with contextlib.redirect_stderr(None):
+            result = local.plan(self.request)
+            built = local.batch.build([self.root], result["plan"], True, desktop=True)["folders"][0]
+        clips = built["manifest"]["lectures"][0]["videos"]
+        self.assertEqual([(v["videoFolder"], v["number"]) for v in clips], [(str(first), 1), (str(second), 2)])
+        for v in clips:
+            self.assertEqual(v["sha256"], video.sha256(Path(v["videoFolder"]) / v["file"]))
+
+    def test_auto_video_only_full_clip_no_recode(self):
+        self.request["folders"].clear()
+        self.auto_cli(B)
+        source = self.add_video("independent", "随便起的名字.mp4")
+        with self.mock_process(), patch.object(video, "split", side_effect=AssertionError):
+            result = local.plan(self.request)
+            self.assertEqual(result["plan"]["folders"], [])
+            unused, = result["unmatchedVideos"]
+            self.assertEqual(unused["segments"][0]["quote"], B)
+            ready, = local.cut_matches(unused)["clips"]
+            self.assertEqual(ready["file"], "随便起的名字.mp4")
+            self.assertEqual(ready["sha256"], video.sha256(source / ready["file"]))
+
+    def test_auto_ambiguous_evidence_or_formula_is_not_a_match(self):
+        other = "体积为1.5升的气体怎样变化"
+        self.assertIsNone(local.find_owner(other.replace("1.5","15"), [(1,{},local.evidence_text(other))]))
+        with self.assertRaises(local.Review):
+            local.find_owner(B, [(1,{},B),(2,{},B)])
+        self.auto_cli("F = ma")
+        self.add_video("bad")
+        with self.mock_process():
+            result = local.plan(self.request)
+        self.assertTrue(result["review"])
+        self.assertEqual(result["unmatchedVideos"], [])
+        self.assertFalse(any(b["videos"] for b in result["plan"]["folders"][0]["lectures"]))
+
+    def test_auto_offline_only_full_title_and_unique_number(self):
+        self.request.update(auto=True, codex=None)
+        self.group["documents"] = ["privateB.docx"]
+        root = self.add_video("direct", "privateB-T1.mp4")
+        self.add_video("unsigned", "1.mp4", True)
+        with patch.object(local.batch, "current_digest", side_effect=AssertionError), contextlib.redirect_stderr(None):
+            result = local.plan(self.request)
+            built = local.batch.build([self.root], result["plan"], True, desktop=True)["folders"][0]
+        self.assertTrue(any("未登录" in s for s in result["review"]))
+        self.assertTrue(built["auto"])
+        clip, = built["manifest"]["lectures"][0]["videos"]
+        self.assertEqual((clip["videoFolder"], clip["file"]), (str(root), "privateB-T1.mp4"))
+        self.assertFalse((self.root / local.batch.MANIFEST).exists())
+        with self.assertRaises(ValueError):
+            local.batch.build([self.root], result["plan"], False)
+
+    def test_auto_exam_number_and_mixed_solution_only(self):
+        self.auto_cli(B)
+        file = self.root / "试卷.docx"
+        lines = ["一、单选题", "12．" + B, "A.不变", "B.变大", "《测试卷》参考答案", "12．A", "【详解】电流保持不变。"]
+        with zipfile.ZipFile(file, "w") as archive:
+            content = "".join(p(line) for line in lines)
+            archive.writestr("word/document.xml", f"<w:document {NS}><w:body>{content}</w:body></w:document>")
+        self.group["documents"] = [file.name]
+        self.add_video("exam", "讲解.mp4")
+        with self.mock_process(), contextlib.redirect_stderr(None):
+            result = local.plan(self.request)
+            built = local.batch.build([self.root], result["plan"], True, desktop=True)["folders"][0]
+        first = built["manifest"]["lectures"][0]
+        self.assertEqual(first["sourceType"], "exam")
+        self.assertEqual(first["videos"][0]["number"], 12)
+        self.group["documents"].append("privateB.docx")
+        with self.mock_process():
+            result = local.plan(self.request)
+        exam, lecture_book = result["plan"]["folders"][0]["lectures"]
+        self.assertEqual(exam["videos"], [])
+        self.assertEqual(len(lecture_book["videos"]), 1)
+
     def test_boundaries_and_two_lectures(self):
         self.group["videos"] = ["private.mp4"]
         movie(self.root / "private.mp4", True)

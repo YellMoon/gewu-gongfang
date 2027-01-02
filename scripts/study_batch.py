@@ -108,6 +108,17 @@ def solution_book(root, name, kind):
     return result
 
 
+def solution_rows(root, name, kind):
+    """Use the same source numbers as the structured desktop parser, never row indexes."""
+    from study_solution_source import read_questions
+    ensure(kind in ("exam", "topic"), "试卷或题集类型无效。")
+    rows = read_questions(file_in(root, name, ".docx"), kind)
+    numbers = [q["number"] for q in rows]
+    ensure(1 <= len(rows) <= 500 and all(type(n) is int and 0 < n <= 99999 for n in numbers)
+           and len(set(numbers)) == len(rows), "试题编号缺失或重复，不匹配视频。")
+    return [dict(kind="exercise", group=1, number=q["number"], stem=q["stem"]) for q in rows]
+
+
 def book(root, name):
     ensure(isinstance(name, str) and "/" not in name and not name.startswith("~$"), "请选择目录内的 DOCX 正文。")
     doc = file_in(root, name, ".docx")
@@ -222,7 +233,7 @@ def desktop_root(value):
     return path
 
 
-def select_versions(folders, *, desktop=False):
+def select_versions(folders, *, desktop=False, auto=False):
     from study_word_identity import identify
     groups, families, notices = defaultdict(list), {}, []
     expected, skip = {}, set()
@@ -233,7 +244,7 @@ def select_versions(folders, *, desktop=False):
         previous = {}
         try:
             local = folder["videos"] and ("videoFolder" not in folder or desktop_root(folder["videoFolder"]) == root)
-            if (not desktop or local) and current_digest(root):
+            if not auto and (not desktop or local) and current_digest(root):
                 previous = {v["file"]: v for v in read_json(root / MANIFEST)["lectures"]}
         except ERRORS:
             pass  # The normal scan will report/reject an invalid manifest.
@@ -497,14 +508,14 @@ def publish(root, digest, payload):
     return "written"
 
 
-def prepare(root, books, assigned, sources, *, video_folder=None, desktop=False):
+def prepare(root, books, assigned, sources, *, video_folder=None, desktop=False, auto=False):
     ensure(isinstance(books, list) and 1 <= len(books) <= 128, "每个目录需选择 1 至 128 份讲义。")
     manifest = dict(version=1, lectures=[])
     cuts, used, originals = [], set(), {}
     video_root = root if video_folder is None else video_folder
     # A persisted manifest resolves every file against one folder. Never mix
     # another folder's clips into it or clear it during a Word-only import.
-    transient = desktop and (video_root != root or not any(
+    transient = desktop and (auto or video_root != root or not any(
         isinstance(item, dict) and (item.get("videos") or item.get("sources")) for item in books))
     old = None
     if not transient:
@@ -532,13 +543,16 @@ def prepare(root, books, assigned, sources, *, video_folder=None, desktop=False)
         items, recordings = item.get("videos", []), item.get("sources", [])
         ensure(isinstance(items, list) and isinstance(recordings, list), "videos 和 sources 应为数组。")
         if kind != "lecture":
-            ensure(not items and not recordings, "题集和试卷仅用于补解析，不能绑定视频。")
             manifest["lectures"][-1]["sourceType"] = kind
-            continue
+            if not items and not recordings:
+                continue
+            ensure(auto, "题集和试卷仅用于补解析，不能绑定视频。")
+            rows = solution_rows(root, name, kind)
+            ensure(video.sha256(root / name) == sha, "核对试卷或题集时文件发生变化。")
         numbers = set()
 
-        def assign(target, q, fingerprint):
-            relative = target.relative_to(video_root).as_posix()
+        def assign(media_root, target, q, fingerprint):
+            relative = target.relative_to(media_root).as_posix()
             key = (q["group"], label_of(q))
             ensure(key not in numbers, f"{name} 第{key[0]}组 {key[1]} 重复分配视频。")
             key_path = fold(str(target))
@@ -546,27 +560,34 @@ def prepare(root, books, assigned, sources, *, video_folder=None, desktop=False)
             numbers.add(key)
             assigned.add(key_path)
             record = dict(file=relative, sha256=fingerprint, **q)
+            if auto:
+                record["videoFolder"] = str(media_root)
             clips.append(record)
             return record
 
         for entry in items:
-            schema(entry, ("file", "sha256", "label"), ("group",))
+            schema(entry, ("file", "sha256", "label") + (("videoFolder",) if auto else ()), ("group",))
+            media_root = desktop_root(entry["videoFolder"]) if auto else video_root
             q = number_in(rows, entry["label"], entry.get("group"))
-            path = file_in(video_root, entry["file"], ".mp4")
-            originals[video_root, path] = video.identity(path)
+            path = file_in(media_root, entry["file"], ".mp4")
+            originals[media_root, path] = video.identity(path)
             ensure(verified_clip(path, entry["sha256"]) == entry["sha256"], f"成片已改变 {path.name}")
             video.probe(path)
-            assign(path, q, entry["sha256"])
+            assign(media_root, path, q, entry["sha256"])
 
         for recording in recordings:
-            schema(recording, ("file", "sourceSha256", "clips"))
-            src = file_in(video_root, recording["file"], ".mp4")
+            schema(recording, ("file", "sourceSha256", "clips") + (("videoFolder",) if auto else ()))
+            media_root = desktop_root(recording["videoFolder"]) if auto else video_root
+            src = file_in(media_root, recording["file"], ".mp4")
             key_path = fold(str(src))
             ensure(key_path not in assigned, f"同一视频不能既当原片又当成片 {src.name}")
             ensure(isinstance(recording["clips"], list) and 1 <= len(recording["clips"]) <= 500,
                    f"原片请提供 1 至 500 个剪辑项 {src.name}")
-            originals[video_root, src] = video.identity(src)
-            parent = inside(video_root, Path(name).stem + "（逐题）")
+            originals[media_root, src] = video.identity(src)
+            # A cross-folder recording may contain identically named handouts
+            # with different source numbers or content. Keep cuts disjoint.
+            suffix = "-" + sha[:12] if auto else ""
+            parent = inside(media_root, Path(name).stem + suffix + "（逐题）")
             ensure(not parent.exists() or parent.is_dir(), "成片目录已被占用。")
             inside(parent, ".gewu-video")
             info = video.probe(src)
@@ -581,13 +602,13 @@ def prepare(root, books, assigned, sources, *, video_folder=None, desktop=False)
             records = []
             for clip, q in zip(preview["clips"], targets):
                 target = inside(parent, clip["file"])
-                records.append(assign(target, q, clip.get("sha256", "0" * 64)))
+                records.append(assign(media_root, target, q, clip.get("sha256", "0" * 64)))
                 sources[key_path].extend(clip["ranges"])
-            cuts.append((src, info, plan, parent, records))
+            cuts.append((media_root, src, info, plan, parent, records))
         ensure(len(clips) <= 500, f"{name} 超出 500 个成片。")
     encoded(manifest)  # Check final size before cutting anything.
     return dict(root=root, manifest=manifest, old=old, cuts=cuts, originals=originals,
-                video_folder=video_folder, transient=transient)
+                video_folder=video_folder, transient=transient, auto=auto)
 
 
 def apply_folder(job, apply):
@@ -595,9 +616,9 @@ def apply_folder(job, apply):
     video_root = job["video_folder"] or root
     created = reused = 0
     if apply:
-        for src, info, plan, parent, records in job["cuts"]:
-            inside(video_root, parent.name)
-            inside(video_root, src.relative_to(video_root).as_posix())
+        for media_root, src, info, plan, parent, records in job["cuts"]:
+            inside(media_root, parent.name)
+            inside(media_root, src.relative_to(media_root).as_posix())
             inside(parent, ".gewu-video")
             result = video.split(src, info, plan, parent, apply=True)
             for record, clip in zip(records, result["clips"]):
@@ -616,6 +637,8 @@ def apply_folder(job, apply):
                            for doc in manifest["lectures"]], created=created, reused=reused)
     if job["video_folder"] is not None:
         result["videoFolder"] = str(video_root)
+    if job["auto"]:
+        result["auto"] = True
     if job["transient"] and apply:
         result["manifest"] = manifest
     return result
@@ -629,7 +652,8 @@ def build(roots, plan, apply=False, *, desktop=False):
     for group in plan["folders"]:
         # The desktop validates both roots against the user's picker selection.
         # CLI plans have no authority to introduce additional roots.
-        schema(group, ("folder", "lectures"), ("videoFolder",) if desktop else ())
+        schema(group, ("folder", "lectures"), ("videoFolder", "auto") if desktop else ())
+        ensure("auto" not in group or (group["auto"] is True and "videoFolder" not in group), "自动批次目录格式无效。")
         ensure(isinstance(group["folder"], str) and Path(group["folder"]).is_absolute(), "计划需使用绝对目录。")
         root = desktop_root(group["folder"]) if desktop else Path(group["folder"]).resolve()
         ensure(root in roots and root not in folders, "计划含重复目录或未指定的目录。")
@@ -640,7 +664,8 @@ def build(roots, plan, apply=False, *, desktop=False):
     for root in roots:
         group = folders[root]
         video_folder = desktop_root(group["videoFolder"]) if "videoFolder" in group else None
-        jobs.append(prepare(root, group["lectures"], assigned, sources, video_folder=video_folder, desktop=desktop))
+        jobs.append(prepare(root, group["lectures"], assigned, sources, video_folder=video_folder, desktop=desktop,
+                            auto=group.get("auto", False)))
     for name, ranges in sources.items():
         ordered = sorted(ranges)
         ensure(all(a[1] <= b[0] for a, b in zip(ordered, ordered[1:])), f"原片在不同讲义中存在重叠区间 {name}")

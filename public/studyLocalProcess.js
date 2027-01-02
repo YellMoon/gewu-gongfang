@@ -3,8 +3,8 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const {spawn,execFile}=require('node:child_process');
 const {randomUUID}=require('node:crypto');
-const {fail,check}=require('./studyLanFiles');
-const {readList,manifestItems}=require('./studyLectureBatch');
+const {fail,check,sha}=require('./studyLanFiles');
+const {readList,manifestItems,verifyClip,verifyDocument}=require('./studyLectureBatch');
 const {localTools}=require('./studyLocalTools');
 const changed=()=>fail('STUDY_LOCAL_CHANGED');
 const stop=child=>{
@@ -23,6 +23,9 @@ const runner=[
   'if sys.argv[2]=="plan":',
   ' sys.argv=["study_codex.py","plan"]',
   ' runpy.run_module("study_codex",run_name="__main__")',
+  'elif sys.argv[2]=="cut":',
+  ' import study_codex',
+  ' print(json.dumps(study_codex.cut_matches(json.load(sys.stdin)),ensure_ascii=False))',
   'else:',
   ' import study_batch',
   ' p=json.load(sys.stdin)',
@@ -70,24 +73,27 @@ const selected=(input,known)=>{
   return [...input];
 };
 const clipLabel=v=>(v.group>1?'第'+v.group+'组 · ':'')+v.label;
-function describe(plan,folders,labels){
+function describe(plan,folders,labels,auto=false){
   const books=[],visited=new Set();
   if(plan?.version!==1 || !Array.isArray(plan.folders)) throw changed();
   for(const collection of plan.folders){
     const source=folders.find(f=>f.folder===collection.folder);
     if(!source || visited.has(source.folder) || source.videoFolder!==collection.videoFolder) throw changed();
+    if(collection.auto!==(auto?true:undefined))throw changed();
     visited.add(source.folder);
+    const permits=v=>auto?folders.some(f=>f.folder===v.videoFolder && f.videos.includes(v.file)):
+      v.videoFolder===undefined && source.videos.includes(v.file);
     const files=new Set();
     for(const book of collection.lectures){
       if(!source.documents.includes(book.file) || files.has(book.file)) throw changed();
       files.add(book.file);
       const clips=[];
       for(const v of book.videos||[]){
-        if(!source.videos.includes(v.file)) throw changed();
+        if(!permits(v)) throw changed();
         clips.push(v.file+' → '+clipLabel(v));
       }
       for(const v of book.sources||[]){
-        if(!source.videos.includes(v.file)) throw changed();
+        if(!permits(v)) throw changed();
         for(const c of v.clips) clips.push(v.file+' '+c.ranges.map(r=>r.join('–')+' 秒').join('、')+' → '+clipLabel(c));
       }
       if(clips.length>500) throw changed();
@@ -105,6 +111,20 @@ const clipsDir=/(?:^逐题|[（(]逐题[）)])$/u;
 const excludedDir=/^(?:__pycache__|node_modules|\$RECYCLE\.BIN|System Volume Information)$/i;
 const hidden=/^(?:~\$|\.)/;
 async function scanFolders(picked,recursive,locations,signal,kind) {
+  const auto=kind==='folders'||kind==='files';
+  // A file selection authorizes exactly the chosen files. Never enumerate siblings.
+  const fileLists=kind==='files'?new Map():null;
+  if(fileLists){
+    if(picked.length>30000)throw fail('STUDY_LOCAL_SCAN_FULL');
+    for(const file of picked){
+      check(signal);
+      if(typeof file!=='string' || !path.isAbsolute(file))throw changed();
+      const dir=path.dirname(file),name=path.basename(file),key=locationKey(dir);
+      if(!fileLists.has(key))fileLists.set(key,{dir,files:new Map()});
+      fileLists.get(key).files.set(locationKey(name),name);
+    }
+    picked=Array.from(fileLists.values(),v=>v.dir);
+  }
   const folders=[],warnings=[],added=[],known=new Map(),labels=new Set();
   let totalFiles=0,traversed=0,entries=0,pdfs=0,legacy=0,ignored=0,repeated=0,omitted=0;
   let newLocations=0;
@@ -115,33 +135,52 @@ async function scanFolders(picked,recursive,locations,signal,kind) {
   }
   const warn=message=>{if(warnings.length<100)warnings.push(message);else omitted++;};
   const seen=new Set(),queue=[];
-  const enqueue=(dir,label)=>{
+  const enqueue=(dir,label,relativeParts)=>{
     const key=locationKey(dir);
     if(seen.has(key))return;
     if(queue.length>=10000) throw fail('STUDY_LOCAL_SCAN_FULL');
     seen.add(key);
-    queue.push({dir,label});
+    queue.push({dir,label,relativeParts});
   };
   for(const dir of new Set(picked)){
     const prior=known.get(locationKey(dir));
-    if(prior){enqueue(dir,prior.view.folder);continue;}
     const name=path.basename(dir)||'根目录';
+    if(prior){enqueue(dir,prior.view.folder,prior.view.relativeParts||[name]);continue;}
     let label=name;
     for(let n=2;labels.has(label);n++)label=name+'（'+n+'）';
     labels.add(label);
-    enqueue(dir,label);
+    enqueue(dir,label,[name]);
   }
   async function* read(dir) {
     check(signal);
     const stat=await fs.lstat(dir);
     if(!stat.isDirectory() || stat.isSymbolicLink() || path.relative(dir,await fs.realpath(dir)))throw changed();
     if(++traversed>10000)throw fail('STUDY_LOCAL_SCAN_FULL');
+    if(fileLists){
+      for(const name of fileLists.get(locationKey(dir)).files.values()){
+        check(signal);
+        if(hidden.test(name) || !/\.(?:docx|mp4)$/i.test(name))continue;
+        const file=path.join(dir,name),info=await fs.lstat(file).catch(()=>null);
+        if(!info?.isFile() || info.isSymbolicLink() || path.relative(file,await fs.realpath(file).catch(()=>dir))){
+          warn(name+' 无法读取或为链接，已跳过。');
+          continue;
+        }
+        yield {name,isFile:()=>true,isDirectory:()=>false};
+      }
+      return;
+    }
+    const generated=auto && clipsDir.test(path.basename(dir)) && await fs.lstat(path.join(dir,'.gewu-video')).catch(()=>null);
+    const managed=generated && generated.isDirectory() && !generated.isSymbolicLink();
     for await(const e of await fs.opendir(dir)){
       check(signal);
       if(++entries>200000)throw fail('STUDY_LOCAL_SCAN_FULL');
       if(e.isSymbolicLink() || hidden.test(e.name) || (e.isDirectory() && excludedDir.test(e.name))){
         if(e.isDirectory() || e.isSymbolicLink())ignored++;
         continue;
+      }
+      if(managed && e.isFile() && /\.mp4$/i.test(e.name)){
+        const receipt=await fs.lstat(path.join(dir,'.gewu-video',sha(Buffer.from(e.name))+'.json')).catch(()=>null);
+        if(receipt?.isFile())continue;
       }
       yield e;
     }
@@ -151,7 +190,7 @@ async function scanFolders(picked,recursive,locations,signal,kind) {
     if(error.code==='STUDY_LOCAL_SCAN_FULL') throw error;
     warn(label+' 无法读取或为链接，已跳过。');
   }
-  for(const {dir,label} of queue){
+  for(const {dir,label,relativeParts} of queue){
     const documents=[],videos=[],nested=[],clips=[];
     // Legacy scans append new folders. An explicit role can reselect an
     // authorized directory, including after removing it from the view.
@@ -160,7 +199,7 @@ async function scanFolders(picked,recursive,locations,signal,kind) {
     try{
       for await(const e of read(dir)){
         if(e.isDirectory()){
-          if(clipsDir.test(e.name))clips.push(e.name);
+          if(!auto && clipsDir.test(e.name))clips.push(e.name);
           else if(recursive)nested.push(e.name);
         } else if((kind || !existing) && e.isFile()){
           if(/\.docx$/i.test(e.name))documents.push(e.name);
@@ -173,7 +212,7 @@ async function scanFolders(picked,recursive,locations,signal,kind) {
     for(const name of nested.sort()){
       const child=label+'/'+name;
       if(child.length>1024){warn(label+' 下有路径过长的子文件夹，已跳过。');continue;}
-      enqueue(path.join(dir,name),child);
+      enqueue(path.join(dir,name),child,[...relativeParts,name]);
     }
     if(existing && !kind)continue;
     for(const name of clips){
@@ -183,25 +222,29 @@ async function scanFolders(picked,recursive,locations,signal,kind) {
         }
       }catch(error){handleError(error,label+'/'+name);}
     }
-    const eligible=kind==='video'?videos.length:kind==='mixed'?documents.length+videos.length:documents.length;
+    const eligible=kind==='video'?videos.length:(auto || kind==='mixed')?documents.length+videos.length:documents.length;
     if(!eligible){
       if(!kind && videos.length)warn(label+' 中没有 DOCX，已跳过 '+videos.length+' 个视频。');
       continue;
     }
-    if(documents.length>128 || videos.length>2500){
+    const merged=(names,key)=>fileLists && existing?[...new Set([...existing.view[key],...names])]:names;
+    const view={folder:existing?.view.folder||label,relativeParts,
+      documents:merged(documents,'documents').sort(),videos:merged(videos,'videos').sort()};
+    if(view.documents.length>128 || view.videos.length>2500){
       warn(label+' 超过单目录上限（128 份 DOCX、2500 个视频），已跳过，请拆分目录。');
       continue;
     }
     if(existing)totalFiles-=existing.view.documents.length+existing.view.videos.length;
     else newLocations++;
-    totalFiles+=documents.length+videos.length;
+    totalFiles+=view.documents.length+view.videos.length;
     if(totalFiles>30000 || locations.size+newLocations>2048)throw fail('STUDY_LOCAL_SCAN_FULL');
-    const id=existing?.id||randomUUID(),view={folder:existing?.view.folder||label,documents:documents.sort(),videos:videos.sort()};
-    folders.push({id,folder:view.folder,documents:[...view.documents],videos:[...view.videos]});
-    added.push([id,{dir,view}]);
+    const id=existing?.id||randomUUID();
+    folders.push({id,folder:view.folder,documents:documents.slice().sort(),videos:videos.slice().sort(),
+      ...(auto?{relativeParts:[...relativeParts]}:{})});
+    added.push([id,{dir,view,fileOnly:!!fileLists}]);
   }
   check(signal);
-  const formats=kind==='video'?'MP4':kind==='mixed'?'DOCX 或 MP4':'DOCX';
+  const formats=kind==='video'?'MP4':(auto || kind==='mixed')?'DOCX 或 MP4':'DOCX';
   if(!folders.length)warnings.unshift(repeated?'没有新的资料文件夹。':'未找到可选的 '+formats+' 文件。');
   if(omitted)warnings.push('另有 '+omitted+' 条目录提示未列出，请缩小范围检查。');
   if(pdfs)warnings.push('已忽略 '+pdfs+' 份 PDF，只读取 Word 文档和 MP4 视频。');
@@ -270,12 +313,13 @@ async function checkRoots(groups,signal){
 }
 function matchesVideos(book,videos){
   const direct=book.videos||[];
-  const cuts=(book.sources||[]).flatMap(s=>s.clips);
+  const cuts=(book.sources||[]).flatMap(s=>s.clips.map(c=>({...c,videoFolder:s.videoFolder})));
   if(videos.length!==direct.length+cuts.length)return false;
   // The builder emits direct clips first, then cuts under the selected book.
-  const child=path.parse(book.file).name+'（逐题）/';
+  const child=path.parse(book.file).name+(cuts[0]?.videoFolder?'-'+book.sha256.slice(0,12):'')+'（逐题）/';
   return videos.every((video,i)=>{
     const original=direct[i],expected=original||cuts[i-direct.length];
+    if(video.videoFolder!==expected.videoFolder)return false;
     const label=(video.kind==='example'?'例':'T')+video.number;
     const intended=/^[0-9]/.test(expected.label)?'T'+expected.label:expected.label;
     if(intended!==label || (expected.group!==undefined && expected.group!==video.group))return false;
@@ -287,18 +331,65 @@ function matchesVideos(book,videos){
 function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
   const locations=new Map();
   let pending;
+  const evidence=new Map();
   const ttl=8*3600000;
-  const clear=()=>{pending=null;locations.clear();};
+  const clear=()=>{pending=null;locations.clear();evidence.clear();};
   // Both review and automatic processing use only the original picker handles.
   const resolveSelection=f=>{
     const e=locations.get(f?.id);
     const media=f?.videoId===undefined?e:locations.get(f.videoId);
-    if(!e || !media || e.expires<Date.now() || media.expires<Date.now() || !f.documents?.length) throw changed();
+    if(!e || !media || e.fileOnly || media.fileOnly || e.expires<Date.now() || media.expires<Date.now() || !f.documents?.length) throw changed();
     const documents=selected(f.documents,e.view.documents);
     return {dir:e.dir,label:e.view.folder,documents,videoDir:media.dir,videos:selected(f.videos,media.view.videos)};
   };
+  const resolveAuto=async(input,signal,warn)=>{
+    check(signal);
+    const e=locations.get(input?.id);
+    if(!e || e.expires<Date.now() || input.videoId!==undefined)throw changed();
+    const documents=selected(input.documents,e.view.documents),videos=selected(input.videos,e.view.videos);
+    if(!documents.length && !videos.length)throw changed();
+    for(const file of documents){
+      check(signal);
+      await verifyDocument(e.dir,file).catch(()=>{throw changed();});
+    }
+    const available=[];
+    for(const relative of videos){
+      check(signal);
+      try{
+        await verifyClip({dir:e.dir,relative});
+        available.push(relative);
+      }catch{
+        if(!warn)throw changed();
+        warn(relative+' 已移动或无法核实，已跳过。');
+      }
+    }
+    check(signal);
+    return {dir:e.dir,videoDir:e.dir,label:e.view.folder,relativeParts:[...e.view.relativeParts],documents,videos:available};
+  };
+  // The renderer receives only a token and transcript. A clip is cut on
+  // demand using the private, immutable segment, never renderer-supplied data.
+  const resolveEvidence=async(id,signal)=>{
+    check(signal);
+    const item=evidence.get(id);
+    if(!item || item.expires<Date.now())throw changed();
+    const {file,videoFolder:dir,sha256,segments}=item.request;
+    const [part]=segments;
+    await verifyClip({dir,relative:file}).catch(()=>{throw changed();});
+    const result=await run(appRoot,'cut',item.request,item.tools,signal);
+    check(signal);
+    const clip=result?.clips?.[0];
+    if(evidence.get(id)!==item || item.expires<Date.now() || result?.clips?.length!==1 ||
+      clip?.index!==part.index || typeof clip.file!=='string' || !/^[a-f0-9]{64}$/.test(clip.sha256))throw changed();
+    const child='题库讲解-'+sha256.slice(0,16)+'（逐题）/';
+    if(clip.file===file ? (clip.sha256!==sha256 || part.start!==0) :
+      !(clip.file.startsWith(child) && clip.file.lastIndexOf('/')===child.length-1 &&
+        clip.file.endsWith('-T'+part.index+'.mp4')))throw changed();
+    const output=await verifyClip({dir,relative:clip.file}).catch(()=>{throw changed();});
+    check(signal);
+    return {file:output.file,dir,relative:clip.file,digest:clip.sha256,quote:part.quote};
+  };
   return {
-    clear,resolveSelection,
+    clear,resolveSelection,resolveAuto,resolveEvidence,
     async review(input,signal,parse){
       const {dir,documents,videos,videoDir}=resolveSelection(input);
       if(documents.length!==1)throw changed();
@@ -309,31 +400,35 @@ function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
     async folders(signal,options={}){
       if(options?.recursive!==undefined && typeof options.recursive!=='boolean')throw changed();
       const kind=options?.kind;
-      if(kind!==undefined && !['mixed','word','video'].includes(kind))throw changed();
-      const picked=await choose('localFolders');
+      if(kind!==undefined && !['mixed','word','video','files','folders'].includes(kind))throw changed();
+      const picked=await choose(kind==='files'?'localFiles':'localFolders');
       if(!picked?.length)return null;
       check(signal);
       for(const [id,entry] of locations)if(entry.expires<Date.now())locations.delete(id);
       const {folders,warnings,added}=await scanFolders(picked,options?.recursive!==false,locations,signal,kind);
       const tools=await detect(appRoot,{skipFFmpeg:kind==='word' || !folders.some(f=>f.videos.length)});
       check(signal);
-      if(added.length)pending=null;
+      if(added.length){pending=null;evidence.clear();}
       const expires=Date.now()+ttl;
       for(const [id,record] of added)locations.set(id,{...record,expires});
       return {folders,warnings,tools:{codexVersion:tools.codex?tools.codexVersion:'',loggedIn:!!tools.loggedIn,ffmpeg:!!tools.ffmpeg}};
     },
     async plan(input,signal){
-      pending=null;
+      pending=null;evidence.clear();
+      const auto=input?.auto===true;
+      if(input?.auto!==undefined && typeof input.auto!=='boolean')throw changed();
       if(!Array.isArray(input?.folders) || !input.folders.length || input.folders.length>64) throw changed();
-      const labels=new Map();
-      const folders=input.folders.map(f=>{
-        const {dir,label,documents,videos,videoDir}=resolveSelection(f);
+      const labels=new Map(),warnings=[],folders=[];
+      for(const f of input.folders){
+        const row=auto?await resolveAuto(f,signal,line=>{if(warnings.length<200)warnings.push(line);}):resolveSelection(f);
+        const {dir,label,documents,videos,videoDir,relativeParts}=row;
         labels.set(dir,label);
         const protectedDocuments=selected(f.protectedDocuments??[],documents);
-        return {folder:dir,documents,videos,
+        folders.push({folder:dir,documents,videos,
+          ...(auto?{relativeParts}:{}),
           ...(videos.length && dir!==videoDir?{videoFolder:videoDir}:{}),
-          ...(protectedDocuments.length?{protectedDocuments}:{})};
-      });
+          ...(!auto && protectedDocuments.length?{protectedDocuments}:{})});
+      }
       if(new Set(folders.map(f=>f.folder)).size!==folders.length)throw changed();
       const assigned=new Set();
       for(const f of folders)for(const name of f.videos){
@@ -346,7 +441,7 @@ function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
       const hasVideos=folders.some(f=>f.videos.length);
       const tools=await detect(appRoot,{skipFFmpeg:!hasVideos});
       const needsEncoder=hasVideos && !tools.ffmpeg;
-      const prepared=await preparedSelection(folders,labels,needsEncoder,signal);
+      const prepared=auto?null:await preparedSelection(folders,labels,needsEncoder,signal);
       if(prepared){
         const id=randomUUID();
         pending={id,prepared,expires:Date.now()+ttl};
@@ -356,17 +451,56 @@ function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
         })}));
         return {id,books,confirm:true,review:['已找到与所选文件对应的匹配记录。请确认讲义归属和视频后入库。']};
       }
-      if(needsEncoder)throw fail('STUDY_LOCAL_FFMPEG_MISSING');
+      let batch=folders;
+      const wordOnly=()=>folders.filter(f=>f.documents.length).map(f=>({...f,videos:[]}));
+      if(needsEncoder){
+        if(!auto)throw fail('STUDY_LOCAL_FFMPEG_MISSING');
+        warnings.push('未找到 FFmpeg，已跳过视频。');
+        batch=wordOnly();
+      }
       const taxonomy=taxonomySnapshot(input.taxonomy);
-      const {plan,review,proofreading,taxonomyNotes,tagNotes}=await run(appRoot,'plan',
-        {folders,proofread:input.proofread===true,codex:tools.loggedIn?tools.codex:null,taxonomy},tools,signal);
+      const analyze=()=>batch.length?run(appRoot,'plan',{folders:batch,...(auto?{auto:true}:{}),
+        proofread:input.proofread===true,codex:tools.loggedIn?tools.codex:null,taxonomy},tools,signal):
+        {plan:{version:1,folders:[]}};
+      let result;
+      try{result=await analyze();}
+      catch(error){
+        check(signal);
+        if(!auto || !hasVideos || needsEncoder || !wordOnly().length || error.code!=='STUDY_LOCAL_PLAN_FAILED')throw error;
+        warnings.push('视频分析未完成，已改为仅处理 Word。');
+        batch=wordOnly();
+        result=await analyze();
+      }
       check(signal);
-      const books=describe(plan,folders,labels),id=randomUUID();
-      pending={id,plan,labels,tools,expires:Date.now()+ttl};
-      const notes=Array.isArray(review)?review.filter(r=>typeof r==='string'):[];
+      const {plan,review,proofreading,taxonomyNotes,tagNotes}=result;
+      const books=describe(plan,batch,labels,auto),id=randomUUID(),expires=Date.now()+ttl;
+      const unmatchedVideos=[],staged=new Map(),seen=new Set();
+      if(auto)for(const v of result.unmatchedVideos||[]){
+        if(!batch.some(f=>f.folder===v.videoFolder && f.videos.includes(v.file)) || !/^[a-f0-9]{64}$/.test(v.sha256)
+          || !Array.isArray(v.segments) || !v.segments.length)throw changed();
+        const key=locationKey(path.join(v.videoFolder,v.file));
+        if(seen.has(key))throw changed();
+        seen.add(key);
+        const indexes=new Set();
+        for(const part of v.segments){
+          if(!Number.isSafeInteger(part.index) || part.index<1 || indexes.has(part.index) || part.complete!==true ||
+             !Number.isFinite(part.confidence) || part.confidence<.98 || part.confidence>1 ||
+             !Number.isFinite(part.start) || !Number.isFinite(part.end) || part.start<0 || part.end<=part.start ||
+             typeof part.quote!=='string' || part.quote.length<8 || part.quote.length>2400 ||
+             /[a-z]:[\\/]|\\\\|file:|https?:\/\//i.test(part.quote))throw changed();
+          indexes.add(part.index);
+          const handle=randomUUID();
+          staged.set(handle,{tools,expires,request:{file:v.file,videoFolder:v.videoFolder,sha256:v.sha256,segments:[part]}});
+          unmatchedVideos.push({id:handle,name:v.file,quote:part.quote});
+        }
+      }
+      for(const [key,item] of staged)evidence.set(key,item);
+      const autoRoots=auto?new Set(batch.filter(f=>f.videos.length).map(f=>f.folder)):undefined;
+      pending={id,plan,labels,tools,expires,autoRoots};
+      const notes=[...warnings,...(Array.isArray(review)?review.filter(r=>typeof r==='string'):[])];
       if(notes.length>500)notes.splice(500,notes.length-500,'另有 '+(notes.length-500)+' 条提示未列出，请分批核对。');
       const lines=values=>Array.isArray(values)?values.filter(line=>typeof line==='string' && line.trim()):[];
-      return {id,books,proofreading,review:notes,taxonomyNotes:lines(taxonomyNotes),tagNotes:lines(tagNotes)};
+      return {id,books,...(auto?{unmatchedVideos}:{}),proofreading,review:notes,taxonomyNotes:lines(taxonomyNotes),tagNotes:lines(tagNotes)};
     },
     async apply(input,signal){
       const job=pending;
@@ -385,17 +519,31 @@ function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
         return job.prepared;
       }
       await checkRoots(job.plan.folders,signal);
-      const result=await run(appRoot,'apply',job.plan,job.tools,signal);
+      let result,plan=job.plan,warning='';
+      try{
+        if(job.autoRoots)await checkRoots([...job.autoRoots].map(folder=>({folder})),signal);
+        result=await run(appRoot,'apply',plan,job.tools,signal);
+      }catch(error){
+        check(signal);
+        if(!job.autoRoots?.size || !['STUDY_LOCAL_BUILD_FAILED','STUDY_LOCAL_CHANGED'].includes(error.code))throw error;
+        // A stale source, failed encoder or unwritable clip destination must
+        // not prevent the independent Word items from reaching the queue.
+        warning='视频未能核验或剪辑，已保留 Word 资料，未绑定本批视频。';
+        plan={version:1,folders:job.plan.folders.map(f=>({...f,lectures:f.lectures.map(b=>({...b,videos:[],sources:[]}))}))};
+        result=await run(appRoot,'apply',plan,job.tools,signal);
+      }
       check(signal);
       if(!result?.ok || !result.applied) throw fail('STUDY_LOCAL_BUILD_FAILED');
       const items=[];
-      for(const group of job.plan.folders){
+      if(warning)items.warnings=[warning];
+      if(!Array.isArray(result.folders) || result.folders.length!==plan.folders.length)throw changed();
+      for(const group of plan.folders){
         const built=result.folders?.find(f=>f.folder===group.folder);
-        if(!built || built.videoFolder!==group.videoFolder || !Array.isArray(built.targets))throw changed();
+        if(!built || built.auto!==group.auto || built.videoFolder!==group.videoFolder || !Array.isArray(built.targets))throw changed();
         // A Word-only or cross-folder plan must not inherit a disk manifest
         // from an unrelated run, including if the subprocess omits its result.
-        const transient=!!group.videoFolder || !group.lectures.some(b=>b.videos?.length || b.sources?.length);
-        const loaded=transient?manifestItems(group.folder,built.manifest,group.videoFolder):await readList(group.folder,signal);
+        const transient=!!group.auto || !!group.videoFolder || !group.lectures.some(b=>b.videos?.length || b.sources?.length);
+        const loaded=transient?manifestItems(group.folder,built.manifest,group.videoFolder,job.autoRoots):await readList(group.folder,signal);
         if(loaded.length!==group.lectures.length || built.targets.length!==loaded.length) throw changed();
         for(const [i,item] of loaded.entries()){
           const expected=group.lectures[i], target=built.targets[i];
@@ -405,7 +553,8 @@ function createProcessor({appRoot,choose,detect=localTools,run=runPython}){
           items.push(item);
         }
       }
-      clear();
+      if(job.autoRoots)pending=null;
+      else clear();
       return items;
     }
   };

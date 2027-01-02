@@ -11,7 +11,7 @@ import Table from '../components/NumberedTable';
 import { StudyLectureImport } from '../components/StudyLectureImport';
 import './QuestionBankImport.css';
 import { useStudyAdmin } from '../components/StudyManagement';
-import { FolderOpenOutlined, FileWordOutlined, CheckCircleOutlined, DownloadOutlined } from '@ant-design/icons';
+import { FileWordOutlined, CheckCircleOutlined, DownloadOutlined } from '@ant-design/icons';
 import type { Question, KnowledgeNode, ImportTask, ImportTaskItem, TaxonomySystem } from '../types';
 import AutoCloseSelect from '../components/AutoCloseSelect';
 import QuestionTaxonomyFields from '../components/QuestionTaxonomyFields';
@@ -116,10 +116,6 @@ function importHistoryRow(task: any): ImportHistoryTask {
     duplicate_items: 0, created_at: task.createdAt, updated_at: task.updatedAt };
 }
 
-function stripFileExtension(fileName: string): string {
-  return fileName.replace(/\.[^.]+$/, '').trim();
-}
-
 function toSchoolYear(year?: string): string {
   const match = String(year || '').match(/(19\d{2}|20\d{2})/);
   if (!match) return String(year || '');
@@ -145,37 +141,7 @@ function getSchoolYearOptions() {
   });
 }
 
-function extractExamMetaFromFileName(fileName: string): ExamMeta {
-  const name = stripFileExtension(fileName);
-  const meta: ExamMeta = { paper_name: name };
-  const yearMatch = name.match(/(19\d{2}|20\d{2})/);
-  if (yearMatch) meta.year = toSchoolYear(yearMatch[1]);
-
-  const gradeMatch = name.match(/(高一|高二|高三|复习|初一|初二|初三)/);
-  if (gradeMatch) meta.grade = gradeMatch[1];
-
-  if (/上学期|上册|第一学期/.test(name)) meta.semester = '上学期';
-  if (/下学期|下册|第二学期/.test(name)) meta.semester = '下学期';
-
-  if (/高考真题|真题/.test(name)) meta.exam_type = '高考真题';
-  else if (/期中/.test(name)) meta.exam_type = '期中考试';
-  else if (/期末/.test(name)) meta.exam_type = '期末考试';
-  else if (/月考/.test(name)) meta.exam_type = '月考';
-  else if (/开学考/.test(name)) meta.exam_type = '开学考';
-  else if (/单元测试|单元/.test(name)) meta.exam_type = '单元测试';
-  else if (/模拟|一模|二模|三模|联考|适应性|质量检测|调研|教学测试/.test(name)) meta.exam_type = '模拟题';
-
-  const regionMatches = name.match(/(北京|天津|上海|重庆|河北|山西|辽宁|吉林|黑龙江|江苏|浙江|安徽|福建|江西|山东|河南|湖北|湖南|广东|海南|四川|贵州|云南|陕西|甘肃|青海|台湾|内蒙古|广西|西藏|宁夏|新疆|香港|澳门|杭州|宁波|温州|绍兴|嘉兴|湖州|金华|台州|丽水|衢州|南京|苏州|无锡|常州|扬州|南通|徐州|成都|深圳|广州)/g);
-  if (regionMatches) { meta.regions = [...new Set(regionMatches)]; meta.region = meta.regions.join('、'); }
-
-  const schoolMatch = name.match(/([\u4e00-\u9fa5]{2,24}(?:中学|高中|学校|外国语|实验学校|教育集团))/);
-  if (schoolMatch) meta.school = schoolMatch[1];
-
-  const allianceMatch = name.match(/([\u4e00-\u9fa5]{2,20}(?:十校联盟|联盟|联考))/);
-  if (allianceMatch) meta.alliance = allianceMatch[1];
-
-  return meta;
-}
+const {extractExamMetaFromFileName} = require('../services/studyPaperImport.mjs');
 
 function mergeDefinedMeta(current: ExamMeta, incoming: ExamMeta): ExamMeta {
   const next = { ...current };
@@ -342,6 +308,17 @@ const QuestionBankImport: React.FC = () => {
   };
   const preparedDraftItemsRef = useRef(new Set<string>());
   const intakeEpochRef = useRef(0);
+  const [pickerActive, setPickerActive] = useState(false);
+  // A selected paper may itself resume the pending task. Pause the earlier
+  // poller and read fresh history once this run finishes, even after cancel.
+  const onPickerActive = useCallback((active: boolean) => {
+    if (active) {
+      intakeEpochRef.current++;
+      setCloudImportTask(null);
+      setDraftPreparationError(null);
+    }
+    setPickerActive(active);
+  }, []);
   const historyEpochRef = useRef(0);
   const detailRequestRef = useRef(0);
   const preparationBusyRef = useRef(false);
@@ -720,17 +697,18 @@ const QuestionBankImport: React.FC = () => {
   };
 
   useEffect(() => {
+    if (pickerActive) return;
     const epoch = intakeEpochRef.current;
     void loadImportHistory().then(tasks => {
       if (epoch !== intakeEpochRef.current) return;
-      const pending = tasks?.find((task: any) => task.processingLocation === 'desktop'
+      const pending = tasks?.find((task: any) => task.processingLocation === 'desktop' && !task.metadata?.studyLecture
         && ['awaiting_source_storage', 'candidates_ready', 'drafts_prepared'].includes(task.status));
       if (pending) void restoreImportTask(pending.taskId);
     });
-  }, []);
+  }, [pickerActive]);
 
   useEffect(() => {
-    if (!cloudImportTask || committingBatch || preparationBusyRef.current || draftPreparationError
+    if (pickerActive || !cloudImportTask || committingBatch || preparationBusyRef.current || draftPreparationError
       || ['submitted', 'failed', 'cancelled', 'quarantined'].includes(cloudImportTask.status)) return;
     const ready = ['candidates_ready', 'drafts_prepared'].includes(cloudImportTask.status)
       && cloudImportTask.sourceStorageState === 'verified'
@@ -743,7 +721,7 @@ const QuestionBankImport: React.FC = () => {
       void refreshCloudImportTask().then(() => loadImportHistory());
     }, 2000);
     return () => window.clearTimeout(timer);
-  }, [cloudImportTask, committingBatch, draftPreparationError, wordResult, commitResult, validationSummary.failed]);
+  }, [pickerActive, cloudImportTask, committingBatch, draftPreparationError, wordResult, commitResult, validationSummary.failed]);
 
   useEffect(() => {
     const refresh = () => { void loadImportHistory(); };
@@ -772,6 +750,11 @@ const QuestionBankImport: React.FC = () => {
     }
   };
 
+  // Study matching and LAN media transfer are owner-only. Existing non-owner
+  // sessions retain their original limited Word client, never the local picker.
+  if (studyAdmin) return <StudyLectureImport restoring={committingBatch} onPickerActive={onPickerActive}
+      recoveryError={draftPreparationError} retryRecovery={prepareCloudImportDrafts}/>;
+
   const intakeBusy=wordImporting || committingBatch || modalVisible;
   return (
     <Row gutter={[16, 16]} className="question-bank-import-layout">
@@ -784,7 +767,7 @@ const QuestionBankImport: React.FC = () => {
                 e.preventDefault();
                 if(intakeBusy)return;
                 if(e.dataTransfer.files.length!==1){
-                  message.warning(studyAdmin?'一次只能拖入一份 Word，多份文件请用「资料导入」。':'请一次拖入一份 Word 文档。');return;
+                  message.warning('请一次拖入一份 Word 文档。');return;
                 }
                 handleSelectWordFile(e.dataTransfer.files[0]);
               }}>
@@ -801,11 +784,7 @@ const QuestionBankImport: React.FC = () => {
                 {selectedWordFile?'更换文件':'选择文件'}
               </Button>
             </section>
-            {studyAdmin && <section className="intake-source intake-folders">
-              <FolderOpenOutlined className="intake-icon"/>
-              <div><h3>按文件夹导入</h3><p>批量导入讲义、补解析、绑定视频。</p></div>
-              <StudyLectureImport disabled={intakeBusy}/>
-            </section>}
+
           </div>
           <section className="intake-settings" aria-label="单份 Word 导入设置">
             <div className="intake-line">

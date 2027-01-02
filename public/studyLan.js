@@ -63,7 +63,7 @@ function createStudyLan({appRoot,configFile,choose,request=cloud,share=locateSha
         for(const [id,record] of library) if(record.expires<Date.now()) library.delete(id);
         if(library.size+items.length>512) throw fail('STUDY_LECTURE_BATCH_FULL');
         for(const item of items) library.set(item.view.id,{...item,expires:Date.now()+ttl});
-        return {books:items.map(item=>item.view),warnings:[]};
+        return {books:items.map(item=>item.view),warnings:items.warnings||[]};
       });
     },
     lectureFolders() {
@@ -116,6 +116,29 @@ function createStudyLan({appRoot,configFile,choose,request=cloud,share=locateSha
     folder(input) {
       return exclusive(async (op,signal)=>{
         folder=null;
+        if(input?.selection?.evidenceId){
+          const {evidenceId,questionId,stem,options}=input.selection;
+          if(typeof stem!=='string'||!stem||typeof questionId!=='string'||!Array.isArray(options))throw fail('STUDY_LAN_LECTURE_INVALID');
+          const {matches}=await request('match',input.token,{questions:[{stem,options}]},op);
+          const hit=matches?.[0];
+          const skipped=problem=>({batchId:randomUUID(),rows:[],warnings:[problem]});
+          if(!hit || hit.questionId!==questionId || !/^[a-f0-9]{64}$/.test(hit.revision))
+            return skipped('云端未确认唯一试题');
+          if(hit.hasVideo!==false)return skipped('已有视频，保留原绑定');
+          if(hit.review)return skipped('云端要求复核图片、公式或选项');
+          check(signal);
+          const clip=await local.resolveEvidence(evidenceId,signal);
+          const {matchRecordingEvidence}=require('../shared/studyVideoLookup');
+          const [confirmed]=matchRecordingEvidence([{quote:clip.quote}],[{id:questionId,stem,options}]);
+          if(!confirmed.selection)return skipped('画面与题干未能交叉核验');
+          await batch.verifyClip(clip);
+          const stat=await fs.lstat(clip.file);
+          if(!stat.isFile() || stat.isSymbolicLink())throw fail('STUDY_LAN_FILE_CHANGED');
+          const id=randomUUID(),batchId=randomUUID();
+          const entry={...clip,questionId,revision:hit.revision,modified:stat.mtimeMs,bytes:stat.size};
+          folder={view:{batchId},ids:new Map([[id,entry]]),expires:Date.now()+ttl};
+          return {batchId,rows:[{id,questionId,hasVideo:false,review:false}],warnings:[]};
+        }
         const source=input?.selection===undefined ? await choose('folder') : local.resolveSelection(input.selection);
         if(!source) return null;
         check(signal);
@@ -178,7 +201,10 @@ function createStudyLan({appRoot,configFile,choose,request=cloud,share=locateSha
 function registerStudyLan({ipcMain,dialog,getWindow,localData,appRoot,devURL}) {
   const configFile=path.join(localData,'GewuStudyLAN','nas.json');
   const service=createStudyLan({appRoot,configFile,choose:async (kind,dir)=>{
-    const {canceled,filePaths}=await dialog.showOpenDialog(getWindow(),kind==='localFolders'
+    const {canceled,filePaths}=await dialog.showOpenDialog(getWindow(),kind==='localFiles'
+      ? {title:'选择 Word 资料或讲解视频（可多选）',properties:['openFile','multiSelections'],
+          filters:[{name:'Word 资料和讲解视频',extensions:['docx','mp4']}]}
+      : kind==='localFolders'
       ? {title:'选择资料文件夹（可多选）',properties:['openDirectory','multiSelections']}
       : kind==='lectureFolders'
       ? {title:'选择含批量导入清单的文件夹',properties:['openDirectory','multiSelections']}
@@ -188,7 +214,7 @@ function registerStudyLan({ipcMain,dialog,getWindow,localData,appRoot,devURL}) {
         ? {title:'文件夹中有多份 Word，请选择本次导入的讲义',defaultPath:dir,
           properties:['openFile'],filters:[{name:'Word 讲义',extensions:['docx']}]}
         : {title:kind==='folder'?'选择 Word 讲义所在的文件夹':'选择家庭 NAS 共享中的 GewuStorageAgent 文件夹',properties:['openDirectory']});
-    return canceled?null:['lectureFolders','localFolders'].includes(kind)?filePaths:filePaths[0];
+    return canceled?null:['lectureFolders','localFolders','localFiles'].includes(kind)?filePaths:filePaths[0];
   }});
   function trusted(event) {
     try {
